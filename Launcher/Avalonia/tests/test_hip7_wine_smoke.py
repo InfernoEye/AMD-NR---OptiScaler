@@ -24,6 +24,9 @@ class Hip7SmokeTests(unittest.TestCase):
         source = SCRIPT.read_text(encoding="utf-8")
         self.assertIn('shutil.copy2(dll, tmp / "amdhip64_7.dll")', source)
         self.assertNotIn('"WINEPATH": str(dll.parent)', source)
+        self.assertIn('"WINEDLLOVERRIDES": "amdhip64_7=b,n"', source)
+        self.assertIn('"WINEDLLPATH": str(unix.parent)', source)
+        self.assertIn('"relevant_wine_log": selected[-35:]', source)
 
     def test_invalid_package_never_starts_wine(self):
         with tempfile.TemporaryDirectory() as work:
