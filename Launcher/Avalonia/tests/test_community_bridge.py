@@ -521,10 +521,10 @@ class BridgeTests(unittest.TestCase):
         assets = pkg / "amdnr-linux"
         assets.mkdir(parents=True)
         (pkg / "d3d12.dll").write_bytes(b"test")
-        (assets / "run.sh").write_text("#!/bin/sh\\n")
+        (assets / "run.sh").write_text("#!/bin/sh\n")
         (assets / "SOURCE.txt").write_text(
-            f"Host/runtime: AMDNR {host}, Daniel 0.6.0\\n"
-            f"Archive SHA-256: {bridge.HOST_SPECS[host]['sha256']}\\n")
+            f"Host/runtime: AMDNR {host}, Daniel 0.6.0\n"
+            f"Archive SHA-256: {bridge.HOST_SPECS[host]['sha256']}\n")
         (assets / "components.json").write_text(
             '{"neural_runtime":"daniel","daniel":null}')
         self.assertFalse(bridge.package_is_ready(pkg, "0.6.0", host))
@@ -538,9 +538,9 @@ class BridgeTests(unittest.TestCase):
             data = (b"MZ" if name.endswith(".dll") else b"\x7fELF") + name.encode()
             target.write_bytes(data)
             hashes.append(f"{bridge.file_hash(target)}  {name}")
-        (src / "BINARY-SHA256SUMS").write_text("\\n".join(hashes) + "\\n")
+        (src / "BINARY-SHA256SUMS").write_text("\n".join(hashes) + "\n")
         build = src / "linux/build.sh"
-        build.write_text("#!/bin/sh\\nexit 0\\n")
+        build.write_text("#!/bin/sh\nexit 0\n")
         return src
 
     def test_experimental_hip7_rebuild_stages_both_halves_and_retains_dx12(self):
@@ -584,7 +584,7 @@ class BridgeTests(unittest.TestCase):
         script = src / "linux/bridge/generate.py"
         script.parent.mkdir(parents=True)
         script.write_text(
-            "API = [\\n" + bridge._HIP_GENERATOR_ANCHOR + "\\n]\\n",
+            "API = [\n" + bridge._HIP_GENERATOR_ANCHOR + "\n]\n",
             encoding="utf-8")
         self.assertTrue(bridge.apply_neuralhub_hip_exports(src))
         patched = script.read_text(encoding="utf-8")
@@ -596,7 +596,7 @@ class BridgeTests(unittest.TestCase):
         with patch.object(bridge, "VERSION", "0.3.8"):
             with self.assertRaisesRegex(ValueError, "reviewed only"):
                 bridge.apply_neuralhub_hip_exports(src)
-        script.write_text("API = []\\n", encoding="utf-8")
+        script.write_text("API = []\n", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "Unexpected HIP generator layout"):
             bridge.apply_neuralhub_hip_exports(src)
 
@@ -604,7 +604,7 @@ class BridgeTests(unittest.TestCase):
         src = self.root / "source"
         script = src / "linux/bridge/generate.py"
         script.parent.mkdir(parents=True)
-        script.write_text("API = [\\n" + bridge._HIP_GENERATOR_ANCHOR + "\\n]\\n")
+        script.write_text("API = [\n" + bridge._HIP_GENERATOR_ANCHOR + "\n]\n")
         bridge.apply_neuralhub_hip_exports(src)
         script.write_text(script.read_text().replace("hipMallocPitch", "hipMadeUpPitch"))
         with self.assertRaisesRegex(ValueError, "incomplete or modified"):
