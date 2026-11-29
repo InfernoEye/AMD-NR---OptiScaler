@@ -1947,15 +1947,32 @@ public sealed class MainWindow : Window
             return;
         }
         var gameExe = selection!;
-        var addonDaniel = new CheckBox
+        panel.Children.Add(Text("AMDNR VERSION", 12, AccentBrush, FontWeight.Bold));
+        var hostPicker = new ComboBox
         {
-            Content = "Daniel 0.6 neural runtime (optional add-on; replaces default native lmxxf)",
-            IsChecked = false, Foreground = ForegroundBrush,
+            ItemsSource = new[] { "0.3.5.8.28" },
+            SelectedItem = "0.3.5.8.28",
+            HorizontalAlignment = HorizontalAlignment.Left, MinWidth = 210,
         };
-        panel.Children.Add(Text("ADD-ONS", 12, MutedBrush, FontWeight.Bold));
-        panel.Children.Add(addonDaniel);
-        panel.Children.Add(Text("Default: AMDNR 0.3.5.8.28 + Linux bridge + lmxxf. " +
-            "Daniel 0.8 / NeuralHub is not included.", 12, MutedBrush));
+        panel.Children.Add(hostPicker);
+        var installedVersion = Text("Checking installed AMDNR host…", 12, MutedBrush);
+        panel.Children.Add(installedVersion);
+        panel.Children.Add(Text("NEURAL RUNTIME", 12, MutedBrush, FontWeight.Bold));
+        var runtimePicker = new ComboBox
+        {
+            ItemsSource = new[] { "lmxxf", "0.6.0" },
+            SelectedItem = "lmxxf",
+            HorizontalAlignment = HorizontalAlignment.Left, MinWidth = 210,
+        };
+        panel.Children.Add(runtimePicker);
+        panel.Children.Add(Text(
+            "The Linux bridge is included for every reviewed version. Runtime compatibility " +
+            "is checked against the selected host's DLLs during preparation; Daniel 0.8 " +
+            "and NeuralHub are not offered.", 12, MutedBrush));
+        panel.Children.Add(Text("OPTIONAL ADD-ONS", 12, MutedBrush, FontWeight.Bold));
+        var runtimeByHost = new Dictionary<string, string[]>(StringComparer.Ordinal);
+        string Host() => hostPicker.SelectedItem as string ?? "0.3.5.8.28";
+        string Runtime() => runtimePicker.SelectedItem as string ?? "lmxxf";
         var extraAddonOptions = new StackPanel { Spacing = 5 };
         var addonCatalogueState = Text("Checking verified optional component releases…",
             12, MutedBrush);
@@ -1970,8 +1987,6 @@ public sealed class MainWindow : Window
                       "before removal. I approve removing the recorded files.",
             Foreground = ForegroundBrush, IsChecked = false, IsVisible = false,
         };
-        string Runtime() => addonDaniel.IsChecked == true ? "0.6.0" : "lmxxf";
-
         var state = Text("Checking existing bridge and prepared packages…", 13, ForegroundBrush);
         panel.Children.Add(state);
         var compilerSource = Text("", 12, MutedBrush);
@@ -2001,6 +2016,8 @@ public sealed class MainWindow : Window
         var actions = new WrapPanel { ItemSpacing = 10, LineSpacing = 8 };
         var install = Button("INSTALL AMDNR", true);
         var uninstall = Button("UNINSTALL AMDNR");
+        var updateHost = Button("UPDATE / CHANGE VERSION", true);
+        updateHost.IsVisible = false;
         var forceUninstall = Button("FORCE REMOVE AMDNR");
         var confirmForce = new CheckBox
         {
@@ -2010,6 +2027,7 @@ public sealed class MainWindow : Window
         };
         var refresh = Button("REFRESH STATUS");
         actions.Children.Add(install);
+        actions.Children.Add(updateHost);
         actions.Children.Add(uninstall);
         panel.Children.Add(actions);
         var forcePanel = new StackPanel { Spacing = 7 };
@@ -2073,6 +2091,49 @@ public sealed class MainWindow : Window
         string finalText = "";
         bool busy = false;
         bool syncingInstalledRuntime = false;
+        bool catalogLoaded = false;
+        bool installationSynced = false;
+        string? actualInstalledHost = null;
+        string? actualInstalledRuntime = null;
+        async Task LoadHosts()
+        {
+            if (_backend is null) return;
+            try
+            {
+                var (exit, raw) = await _backend.RunAsync(new[] { "--bridge-hosts-json" });
+                if (exit != 0) throw new InvalidOperationException(raw);
+                using var doc = JsonDocument.Parse(raw);
+                var offered = doc.RootElement.GetProperty("hosts").EnumerateArray();
+                var versions = new List<string>();
+                runtimeByHost.Clear();
+                foreach (var item in offered)
+                {
+                    var version = item.GetProperty("version").GetString();
+                    if (string.IsNullOrWhiteSpace(version)) continue;
+                    runtimeByHost[version] = item.GetProperty("runtime_choices")
+                        .EnumerateArray().Select(x => x.GetString() ?? "").ToArray();
+                    versions.Add(version);
+                }
+                if (versions.Count == 0) throw new InvalidOperationException("No reviewed AMDNR hosts.");
+                syncingInstalledRuntime = true;
+                try
+                {
+                    hostPicker.ItemsSource = versions;
+                    hostPicker.SelectedItem = versions.Contains(Host()) ? Host() : versions[0];
+                    runtimePicker.ItemsSource = runtimeByHost[Host()];
+                    runtimePicker.SelectedItem = "lmxxf";
+                }
+                finally { syncingInstalledRuntime = false; }
+                catalogLoaded = true;
+                await Check();
+            }
+            catch (Exception ex)
+            {
+                installedVersion.Text = "Host catalog unavailable: " + ex.Message;
+                catalogLoaded = false;
+                Buttons();
+            }
+        }
         bool addonPreviewBusy = false;
         bool addonRequiresReplacement = false;
         bool addonHasBlockedConflicts = false;
@@ -2230,10 +2291,17 @@ public sealed class MainWindow : Window
                 !addonPreviewBusy && addonRequiresReplacement &&
                 (!addonHasBlockedConflicts || removeFirst) &&
                 (!removalModified || backupModifiedApproval.IsChecked == true);
+            updateHost.IsVisible = bridgeInstalled && catalogLoaded &&
+                actualInstalledHost is not null;
+            bool versionChanged = actualInstalledHost != Host() || actualInstalledRuntime != Runtime();
+            updateHost.IsEnabled = !busy && bridgeInstalled && catalogLoaded &&
+                !migrationPending && versionChanged &&
+                (ready || compilerApproval.IsChecked == true);
             uninstall.IsEnabled = !busy && bridgeInstalled;
             forceUninstall.IsEnabled = !busy && bridgeInstalled && confirmForce.IsChecked == true;
             refresh.IsEnabled = !busy;
-            addonDaniel.IsEnabled = !busy && !bridgeInstalled;
+            hostPicker.IsEnabled = !busy && catalogLoaded;
+            runtimePicker.IsEnabled = !busy && catalogLoaded;
             if (bridgeInstalled) install.Content = "APPLY ADD-ON CHANGES";
         }
 
@@ -2302,19 +2370,43 @@ public sealed class MainWindow : Window
             try
             {
                 var (exit, raw) = await _backend.RunAsync(
-                    new[] { "--bridge-status-json", "--bridge-runtime", Runtime(), "--exe", gameExe });
+                    new[] { "--bridge-status-json", "--bridge-runtime", Runtime(),
+                            "--bridge-host-version", Host(), "--exe", gameExe });
                 if (exit != 0) throw new InvalidOperationException(raw);
                 using var doc = JsonDocument.Parse(raw);
                 var root = doc.RootElement;
                 ready = root.GetProperty("prepared").GetBoolean();
                 bridgeInstalled = root.GetProperty("community_installed").GetBoolean();
-                if (bridgeInstalled && root.TryGetProperty("installed_runtime", out var actual) &&
-                    actual.ValueKind == JsonValueKind.String)
+                actualInstalledHost = root.TryGetProperty("installed_host_version", out var savedHost) &&
+                    savedHost.ValueKind == JsonValueKind.String ? savedHost.GetString() : null;
+                actualInstalledRuntime = root.TryGetProperty("installed_runtime", out var savedRuntime) &&
+                    savedRuntime.ValueKind == JsonValueKind.String ? savedRuntime.GetString() : null;
+                if (bridgeInstalled && !installationSynced && catalogLoaded)
                 {
                     syncingInstalledRuntime = true;
-                    try { addonDaniel.IsChecked = actual.GetString() == "0.6.0"; }
+                    try
+                    {
+                        if (actualInstalledHost is not null && runtimeByHost.ContainsKey(actualInstalledHost))
+                        {
+                            hostPicker.SelectedItem = actualInstalledHost;
+                            runtimePicker.ItemsSource = runtimeByHost[actualInstalledHost];
+                            runtimePicker.SelectedItem = runtimeByHost[actualInstalledHost]
+                                .Contains(actualInstalledRuntime) ? actualInstalledRuntime : "lmxxf";
+                        }
+                        installationSynced = true;
+                    }
                     finally { syncingInstalledRuntime = false; }
+                    // Refresh staging readiness for the now-selected installed profile.
+                    await Check();
+                    return;
                 }
+                installedVersion.Text = bridgeInstalled
+                    ? "Installed AMDNR: " + (actualInstalledHost ?? "unknown") +
+                      " · runtime: " + (actualInstalledRuntime ?? "unknown") +
+                      (actualInstalledHost != Host() || actualInstalledRuntime != Runtime()
+                          ? "\nSelected AMDNR " + Host() + " / " + Runtime() +
+                            " — change will preserve existing managed backups." : "")
+                    : "Not installed. Selected AMDNR " + Host() + " / " + Runtime();
                 migrationPending = root.GetProperty("migration_pending").GetBoolean();
                 conflicts = root.GetProperty("conflicts").GetArrayLength() > 0;
                 replaceApproval.IsVisible = conflicts && !bridgeInstalled;
@@ -2322,10 +2414,14 @@ public sealed class MainWindow : Window
                 compilerSource.IsVisible = !ready && !bridgeInstalled;
                 install.Content = bridgeInstalled ? "INSTALL CHECKED ADD-ONS" :
                     ready ? "INSTALL AMDNR" : "PREPARE & INSTALL AMDNR";
-                state.Text = bridgeInstalled ? "Linux ROCm Bridge installed."
+                state.Text = bridgeInstalled
+                    ? (actualInstalledHost == Host() && actualInstalledRuntime == Runtime()
+                       ? "Linux ROCm Bridge installed; selected host is current."
+                       : ready ? "Selected version is prepared. Ready to update."
+                       : "Selected version needs preparation before updating.")
                     : migrationPending ? "Interrupted migration: recover from Advanced."
-                    : ready ? "Verified bridge is prepared. Ready to install."
-                    : "Bridge dependencies need preparation on first install.";
+                    : ready ? "Selected AMDNR version is verified and ready to install."
+                    : "Selected version needs initial bridge preparation.";
                 if (!ready && !bridgeInstalled && compiler is null)
                 {
                     var (discoveryExit, discovered) = await _backend.RunAsync(
@@ -2391,7 +2487,8 @@ public sealed class MainWindow : Window
                     state.Text = "Preparing AMDNR and the Linux bridge…";
                     var (preparedExit, prepared) = await _backend.RunAsync(new[]
                     {
-                        "--bridge-prepare", compiler!, "--bridge-runtime", Runtime()
+                        "--bridge-prepare", compiler!, "--bridge-runtime", Runtime(),
+                        "--bridge-host-version", Host()
                     });
                     if (preparedExit != 0) throw new InvalidOperationException(prepared);
                     ready = true;
@@ -2400,7 +2497,8 @@ public sealed class MainWindow : Window
                 var args = new List<string>
                 {
                     "--bridge-install", "--approve-bridge-install",
-                    "--bridge-runtime", Runtime(), "--exe", gameExe,
+                    "--bridge-runtime", Runtime(), "--bridge-host-version", Host(),
+                    "--exe", gameExe,
                 };
                 if (conflicts && replaceApproval.IsChecked == true)
                     args.Add("--bridge-backup-and-replace");
@@ -2485,6 +2583,73 @@ public sealed class MainWindow : Window
         }
 
         install.Click += async (_, _) => await RunInstall();
+        updateHost.Click += async (_, _) =>
+        {
+            if (_backend is null || busy || !bridgeInstalled ||
+                (actualInstalledHost == Host() && actualInstalledRuntime == Runtime())) return;
+            if (!ready && (compilerApproval.IsChecked != true ||
+                           string.IsNullOrWhiteSpace(compiler) || !File.Exists(compiler)))
+            {
+                feedback.Text = "Verify the compiler source to prepare this version first.";
+                return;
+            }
+            busy = true;
+            Buttons();
+            try
+            {
+                if (!ready)
+                {
+                    state.Text = "Preparing AMDNR " + Host() + " / " + Runtime() + "…";
+                    var (prepareExit, prepareResult) = await _backend.RunAsync(new[]
+                    {
+                        "--bridge-prepare", compiler!, "--bridge-runtime", Runtime(),
+                        "--bridge-host-version", Host()
+                    });
+                    if (prepareExit != 0) throw new InvalidOperationException(prepareResult);
+                    ready = true;
+                }
+                state.Text = "Updating AMDNR with rollback protection…";
+                var (exit, result) = await _backend.RunAsync(new[]
+                {
+                    "--bridge-update", "--approve-bridge-install", "--exe", gameExe,
+                    "--bridge-runtime", Runtime(), "--bridge-host-version", Host()
+                });
+                if (exit != 0) throw new InvalidOperationException(result);
+                feedback.Text = "AMDNR updated to " + Host() + " / " + Runtime() +
+                    ". Bridge and Steam wrapper remain managed.";
+                await Check();
+                await LoadOptionalAddons();
+            }
+            catch (Exception ex)
+            {
+                feedback.Text = "Version change stopped: " + ex.Message;
+                await Check();
+            }
+            finally
+            {
+                busy = false;
+                Buttons();
+            }
+        };
+        hostPicker.SelectionChanged += async (_, _) =>
+        {
+            if (!catalogLoaded || syncingInstalledRuntime) return;
+            syncingInstalledRuntime = true;
+            try
+            {
+                var previous = Runtime();
+                var options = runtimeByHost.TryGetValue(Host(), out var allowed)
+                    ? allowed : new[] { "lmxxf" };
+                runtimePicker.ItemsSource = options;
+                runtimePicker.SelectedItem = options.Contains(previous) ? previous : "lmxxf";
+            }
+            finally { syncingInstalledRuntime = false; }
+            await Check();
+        };
+        runtimePicker.SelectionChanged += async (_, _) =>
+        {
+            if (catalogLoaded && !syncingInstalledRuntime) await Check();
+        };
         replaceAddonNow.Click += async (_, _) => await RunInstall(approveReplacement: true);
         uninstall.Click += async (_, _) =>
         {
@@ -2585,10 +2750,6 @@ public sealed class MainWindow : Window
             }
         };
         confirmForce.IsCheckedChanged += (_, _) => Buttons();
-        addonDaniel.IsCheckedChanged += async (_, _) =>
-        {
-            if (!busy && !syncingInstalledRuntime) await Check();
-        };
         compilerApproval.IsCheckedChanged += (_, _) => Buttons();
         replaceApproval.IsCheckedChanged += (_, _) => Buttons();
         backupModifiedApproval.IsCheckedChanged += (_, _) => Buttons();
@@ -2599,7 +2760,7 @@ public sealed class MainWindow : Window
             if (!string.IsNullOrWhiteSpace(finalText))
                 await CopyToClipboardAsync(finalText, "Steam launch options copied.");
         };
-        _ = Check();
+        _ = LoadHosts();
         _ = LoadOptionalAddons();
     }
 
