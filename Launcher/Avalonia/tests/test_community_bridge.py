@@ -381,6 +381,18 @@ class BridgeTests(unittest.TestCase):
             self.assertIn(str(bridge.prepared_path("lmxxf", old_host)),
                           runner.call_args_list[2].args[0])
 
+
+    def test_host_catalog_cli_exposes_reviewed_choices_without_download(self):
+        entrypoint = Path(__file__).resolve().parents[1] / "amdnr_launcher.py"
+        completed = subprocess.run(
+            [sys.executable, str(entrypoint), "--bridge-hosts-json"],
+            capture_output=True, text=True, timeout=15)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        payload = json.loads(completed.stdout)
+        self.assertEqual(payload["default"], "0.3.5.8.29")
+        self.assertIn("0.3.5.8.28", [x["version"] for x in payload["hosts"]])
+        self.assertFalse((self.root / "cache").exists())
+
     def test_release_status_never_fetches_updates_implicitly(self):
         with patch.object(bridge.urllib.request, "urlopen",
                           side_effect=AssertionError("unexpected network")):
