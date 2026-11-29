@@ -146,6 +146,119 @@ static int d3d12_verify_hip_write(ID3D12Device *device, ID3D12Resource *source) 
     return 0;
 }
 
+/* Reverse direction: submit a D3D12 upload -> shared GPU buffer copy,
+   wait on the D3D12 fence, then let HIP read the imported memory.
+   This does not claim general external semaphore/ownership correctness. */
+static int d3d12_write_shared_buffer(ID3D12Device *device, ID3D12Resource *shared) {
+    D3D12_HEAP_PROPERTIES heap = {0};
+    heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+    heap.CreationNodeMask = 1;
+    heap.VisibleNodeMask = 1;
+    D3D12_RESOURCE_DESC desc = {0};
+    desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    desc.Width = 65536;
+    desc.Height = 1;
+    desc.DepthOrArraySize = 1;
+    desc.MipLevels = 1;
+    desc.SampleDesc.Count = 1;
+    desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+
+    ID3D12Resource *upload = NULL;
+    HRESULT hr = ID3D12Device_CreateCommittedResource(
+        device, &heap, D3D12_HEAP_FLAG_NONE, &desc,
+        D3D12_RESOURCE_STATE_GENERIC_READ, NULL, &IID_ID3D12Resource,
+        (void **)&upload);
+    if (FAILED(hr) || !upload) {
+        status("D3D12 CreateUploadResource", FAILED(hr) ? (long)hr : -1);
+        return 1;
+    }
+    D3D12_RANGE empty_read = {0, 0};
+    unsigned char *data = NULL;
+    hr = ID3D12Resource_Map(upload, 0, &empty_read, (void **)&data);
+    if (FAILED(hr) || !data) {
+        status("D3D12 Map upload", FAILED(hr) ? (long)hr : -1);
+        return 1;
+    }
+    memset(data, 0xa5, 16);
+    D3D12_RANGE written = {0, 16};
+    ID3D12Resource_Unmap(upload, 0, &written);
+    status("D3D12 upload buffer initialized", 0);
+
+    D3D12_COMMAND_QUEUE_DESC queue_desc = {0};
+    queue_desc.Type = D3D12_COMMAND_LIST_TYPE_COPY;
+    ID3D12CommandQueue *queue = NULL;
+    hr = ID3D12Device_CreateCommandQueue(
+        device, &queue_desc, &IID_ID3D12CommandQueue, (void **)&queue);
+    if (FAILED(hr) || !queue) {
+        status("D3D12 upload CreateCommandQueue", FAILED(hr) ? (long)hr : -1);
+        return 1;
+    }
+    ID3D12CommandAllocator *allocator = NULL;
+    hr = ID3D12Device_CreateCommandAllocator(
+        device, D3D12_COMMAND_LIST_TYPE_COPY, &IID_ID3D12CommandAllocator,
+        (void **)&allocator);
+    if (FAILED(hr) || !allocator) {
+        status("D3D12 upload CreateCommandAllocator", FAILED(hr) ? (long)hr : -1);
+        return 1;
+    }
+    ID3D12GraphicsCommandList *list = NULL;
+    hr = ID3D12Device_CreateCommandList(
+        device, 0, D3D12_COMMAND_LIST_TYPE_COPY, allocator, NULL,
+        &IID_ID3D12GraphicsCommandList, (void **)&list);
+    if (FAILED(hr) || !list) {
+        status("D3D12 upload CreateCommandList", FAILED(hr) ? (long)hr : -1);
+        return 1;
+    }
+    /* The COMMON shared resource decays from the prior COPY_SOURCE use
+       when the preceding queue execution completes. */
+    ID3D12GraphicsCommandList_CopyBufferRegion(list, shared, 0, upload, 0, 16);
+    hr = ID3D12GraphicsCommandList_Close(list);
+    if (FAILED(hr)) {
+        status("D3D12 upload CloseCommandList", (long)hr);
+        return 1;
+    }
+    ID3D12CommandList *base = (ID3D12CommandList *)list;
+    ID3D12CommandQueue_ExecuteCommandLists(queue, 1, &base);
+    ID3D12Fence *fence = NULL;
+    hr = ID3D12Device_CreateFence(
+        device, 0, D3D12_FENCE_FLAG_NONE, &IID_ID3D12Fence, (void **)&fence);
+    if (FAILED(hr) || !fence) {
+        status("D3D12 upload CreateFence", FAILED(hr) ? (long)hr : -1);
+        return 1;
+    }
+    hr = ID3D12CommandQueue_Signal(queue, fence, 1);
+    if (FAILED(hr)) {
+        status("D3D12 upload Signal", (long)hr);
+        return 1;
+    }
+    if (ID3D12Fence_GetCompletedValue(fence) < 1) {
+        HANDLE event = CreateEventA(NULL, FALSE, FALSE, NULL);
+        if (!event) {
+            status("D3D12 upload CreateEvent", GetLastError());
+            return 1;
+        }
+        hr = ID3D12Fence_SetEventOnCompletion(fence, 1, event);
+        if (FAILED(hr)) {
+            CloseHandle(event);
+            status("D3D12 upload SetEventOnCompletion", (long)hr);
+            return 1;
+        }
+        DWORD waited = WaitForSingleObject(event, 10000);
+        CloseHandle(event);
+        if (waited != WAIT_OBJECT_0) {
+            status("D3D12 upload fence timeout", (long)waited);
+            return 1;
+        }
+    }
+    ID3D12Fence_Release(fence);
+    ID3D12GraphicsCommandList_Release(list);
+    ID3D12CommandAllocator_Release(allocator);
+    ID3D12CommandQueue_Release(queue);
+    ID3D12Resource_Release(upload);
+    status("D3D12 upload to shared buffer", 0);
+    return 0;
+}
+
 typedef struct {
     int type;
     union { int fd; struct { void *handle; const void *name; } win32; } handle;
@@ -196,8 +309,9 @@ static void handle_details(const char *label, HRESULT hr, HANDLE handle, DWORD l
     if (rc) { status(step, rc); return 1; } } while (0)
 
 int main(int argc, char **argv) {
-    const int import_hip = argc > 1 && (!strcmp(argv[1], "--import-hip") || !strcmp(argv[1], "--d3d12-readback"));
-    const int d3d12_readback = argc > 1 && !strcmp(argv[1], "--d3d12-readback");
+    const int import_hip = argc > 1 && (!strcmp(argv[1], "--import-hip") || !strcmp(argv[1], "--d3d12-readback") || !strcmp(argv[1], "--bidirectional"));
+    const int d3d12_readback = argc > 1 && (!strcmp(argv[1], "--d3d12-readback") || !strcmp(argv[1], "--bidirectional"));
+    const int bidirectional = argc > 1 && !strcmp(argv[1], "--bidirectional");
     HMODULE d3d12 = LoadLibraryA("d3d12.dll");
     if (!d3d12) {
         status("LoadLibrary(d3d12.dll)", (long)GetLastError()); return 1;
@@ -320,13 +434,28 @@ int main(int argc, char **argv) {
         }
         if (d3d12_readback && d3d12_verify_hip_write(device, resource))
             return 1;
+        if (bidirectional) {
+            if (d3d12_write_shared_buffer(device, resource))
+                return 1;
+            unsigned char roundtrip[16] = {0};
+            CHECK_HIP("hipMemcpy(D3D12 written buffer D2H)",
+                      copy(roundtrip, ptr, sizeof(roundtrip), 2));
+            for (size_t i = 0; i < sizeof(roundtrip); ++i) {
+                if (roundtrip[i] != 0xa5) {
+                    status("HIP readback of D3D12 write mismatch", (long)i);
+                    return 1;
+                }
+            }
+            status("HIP readback of D3D12 write", 0);
+        }
         CHECK_HIP("hipDestroyExternalMemory", destroy(memory));
         status("HIP imported buffer round-trip", 0);
     }
     CloseHandle(handle);
     ID3D12Resource_Release(resource);
     ID3D12Device_Release(device);
-    status(d3d12_readback ? "D3D12 readback of HIP imported memory passed" :
+    status(bidirectional ? "Bidirectional D3D12 HIP shared buffer passed" :
+           d3d12_readback ? "D3D12 readback of HIP imported memory passed" :
            import_hip ? "D3D12 to HIP imported memory passed" :
            "D3D12 shared handle passed", 0);
     return 0;
@@ -351,6 +480,7 @@ def verify_package(package: Path) -> tuple[Path, Path, Path]:
 
 def probe(proton: Path, *, package: Path | None = None,
           import_hip: bool = False, d3d12_readback: bool = False,
+          bidirectional: bool = False,
           compiler: str = "winegcc",
           timeout: int = 120) -> dict:
     if timeout < 10 or timeout > 600:
@@ -358,6 +488,8 @@ def probe(proton: Path, *, package: Path | None = None,
     proton = proton.expanduser().resolve(strict=True)
     if proton.name != "proton" or not proton.is_file() or not os.access(proton, os.X_OK):
         raise ValueError("Select an executable Proton launcher named 'proton'.")
+    if bidirectional and not (d3d12_readback and import_hip):
+        raise ValueError("--bidirectional requires --d3d12-readback and --import-hip.")
     if d3d12_readback and not import_hip:
         raise ValueError("--d3d12-readback requires --import-hip.")
     if import_hip and package is None:
@@ -419,7 +551,9 @@ def probe(proton: Path, *, package: Path | None = None,
             env["LD_LIBRARY_PATH"] = str(hip.parent) + (
                 ":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
         command = [str(proton), "run", str(exe)]
-        if d3d12_readback:
+        if bidirectional:
+            command.append("--bidirectional")
+        elif d3d12_readback:
             command.append("--d3d12-readback")
         elif import_hip:
             command.append("--import-hip")
@@ -433,7 +567,9 @@ def probe(proton: Path, *, package: Path | None = None,
         handle_details_text = (detail_file.read_text(encoding="utf-8").strip()[:1000]
                                if detail_file.is_file() and not detail_file.is_symlink()
                                else None)
-        expected = ("D3D12 readback of HIP imported memory passed: 0"
+        expected = ("Bidirectional D3D12 HIP shared buffer passed: 0"
+                    if bidirectional else
+                    "D3D12 readback of HIP imported memory passed: 0"
                     if d3d12_readback else
                     "D3D12 to HIP imported memory passed: 0" if import_hip
                     else "D3D12 shared handle passed: 0")
@@ -444,6 +580,7 @@ def probe(proton: Path, *, package: Path | None = None,
             "shared_handle_details": handle_details_text,
             "import_hip_requested": import_hip,
             "d3d12_readback_requested": d3d12_readback,
+            "bidirectional_requested": bidirectional,
             "private_vkd3d_requested": d3d12_pair is not None,
             "private_vkd3d_load_log": [line[-450:] for line in result.stderr.splitlines()
                                        if ("d3d12.dll" in line.lower() or
@@ -452,7 +589,10 @@ def probe(proton: Path, *, package: Path | None = None,
             "stderr_tail": result.stderr[-2500:],
             "temporary_prefix": True,
             "game_files_modified": False,
-            "scope": ("HIP write of D3D12 shared buffer verified through D3D12 copy queue and readback; "
+            "scope": ("HIP->D3D12 and D3D12->HIP shared-buffer patterns validated with sequential fence waits; "
+                      "does not prove general cross-API ownership/semaphore synchronization or NeuralHub rendering"
+                      if bidirectional else
+                      "HIP write of D3D12 shared buffer verified through D3D12 copy queue and readback; "
                       "does not validate general external synchronization or NeuralHub rendering"
                       if d3d12_readback else
                       "HIP imported-buffer fill/readback, not D3D12 readback nor NeuralHub rendering"
@@ -470,12 +610,15 @@ def main() -> int:
                         help="Experimental D3D12 shared handle -> HIP import and readback")
     parser.add_argument("--d3d12-readback", action="store_true",
                         help="After --import-hip, copy HIP-written bytes using D3D12 and validate readback")
+    parser.add_argument("--bidirectional", action="store_true",
+                        help="After --import-hip --d3d12-readback, verify D3D12 writes read back by HIP")
     parser.add_argument("--compiler", default="winegcc")
     parser.add_argument("--timeout", type=int, default=120)
     args = parser.parse_args()
     try:
         report = probe(args.proton, package=args.package, import_hip=args.import_hip,
                        d3d12_readback=args.d3d12_readback,
+                       bidirectional=args.bidirectional,
                        compiler=args.compiler, timeout=args.timeout)
     except (ValueError, OSError, subprocess.TimeoutExpired) as error:
         print(json.dumps({"passed": False, "error": str(error)}))
