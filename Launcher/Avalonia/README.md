@@ -424,6 +424,41 @@ are implemented. Preserve modified `OptiScaler.ini` before any
 eventual managed removal. **Never** treat the prepared experimental
 lmxxf bridge package as if it were NeuralHub 0.9.
 
+### NeuralHub 0.9 original Windows installer: isolated Proton smoke test
+
+After the read-only NeuralHub 0.9 preflight, a separate experimental
+tool can **preview** or, only with two explicit flags, run the **original
+unmodified** installer under Proton with an independent, temporary
+compatdata prefix. It never uses the real game's prefix or installs
+anything in the Subnautica 2 game folder. The initial local SHA-256
+`a8923446226db558c1c4662e0308b37ec9bf17f0c89a6fd70703e0b67f4d8df4`
+is an exact-match check against the user's preflighted installer,
+**not an authenticated publisher checksum**. Different downloads are
+refused pending separate review.
+
+**Important:** Wine is not a security sandbox. The installer may access
+other host user files via Wine's mapped drives even when HOME and the
+prefix are temporary. Running vendor code has broader risks than a
+read-only inspection. Save work before experiments, do not run as root,
+do not connect it to live Steam game files, and do not enter credentials
+or select a real game location inside its GUI.
+
+Preview without running anything:
+
+```bash
+python3 Launcher/Avalonia/tools/neuralhub09_proton_installer_smoke.py \\
+  --installer "/home/forgottensin/Pobrane/NeuralHub_v0.9.0_setup.exe" \\
+  --proton "$HOME/.steam/root/compatibilitytools.d/Proton-Wineland Latest/proton"
+```
+
+With informed user consent, append `--execute --acknowledge-host-access`
+to launch the original setup GUI in the disposable prefix. The process
+has a 180-second default timeout (`--timeout` accepts 30–600 seconds),
+and no installed files or prefix are kept afterward. The result only
+proves whether the *installer* launches and exits in Proton: a successful
+exit does NOT establish any NeuralHub GPU/kernel/texture compatibility.
+This is not the final automatic game installation integration.
+
 ### Simplified Linux runtime selection
 
 The game screen now lists newer Daniel NeuralHub 0.8.0 and 0.9.0
