@@ -1143,7 +1143,13 @@ python3 Launcher/Avalonia/tools/proton_d3d12_hip_probe.py \\
 This first mode compiles a minimal Windows D3D12 PE, creates a 64 KiB
 committed shared buffer and calls `ID3D12Device::CreateSharedHandle`.
 The final JSON `stage` identifies where it fails even if the Proton
-runner redirects Windows stdout. The C probe requires Wine's D3D12
+runner redirects Windows stdout. When sharing the committed resource
+returns no usable handle, the test independently tries a shared D3D12
+heap (no HIP import) and returns its HRESULT and handle alongside the
+resource result in `shared_handle_details`. This distinguishes an
+all-sharing failure from a committed-resource-specific limitation. A
+usable heap handle does **not** make the resource test pass or enable
+the optional resource import path automatically. The C probe requires Wine's D3D12
 headers (`d3d12.h`) for `winegcc` and can fail to compile on hosts
 without those headers. That is a tooling failure, not proof of a GPU
 interop failure.
