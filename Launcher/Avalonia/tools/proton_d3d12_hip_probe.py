@@ -74,6 +74,21 @@ static void status(const char *step, long code) {
     }
     fprintf(stderr, "D3D12-HIP stage %s code %ld\n", step, code);
 }
+/* Save HRESULT and raw handle independently: vkd3d/Wine may report
+   S_OK without filling the HANDLE output from D3DKMTShareObjects. */
+static void handle_details(const char *label, HRESULT hr, HANDLE handle, DWORD last_error) {
+    char filename[MAX_PATH];
+    DWORD length = GetModuleFileNameA(NULL, filename, sizeof(filename));
+    if (!length || length >= sizeof(filename)) return;
+    char *slash = strrchr(filename, '\\');
+    if (!slash) return;
+    strcpy(slash + 1, "d3d12-hip-handle-details.txt");
+    FILE *file = fopen(filename, "ab");
+    if (!file) return;
+    fprintf(file, "%s hr=0x%08lx handle=%p last_error=%lu\\n",
+            label, (unsigned long)(uint32_t)hr, handle, (unsigned long)last_error);
+    fclose(file);
+}
 #define CHECK_HR(step, value) do { HRESULT hr = (value); \
     if (FAILED(hr)) { status(step, (long)hr); return 1; } } while (0)
 #define CHECK_HIP(step, value) do { int rc = (value); \
@@ -118,12 +133,40 @@ int main(int argc, char **argv) {
     status("CreateCommittedResource(shared-buffer)", 0);
 
     HANDLE handle = NULL;
+    SetLastError(0);
     hr = ID3D12Device_CreateSharedHandle(
         device, (ID3D12DeviceChild *)resource, NULL, GENERIC_ALL, NULL, &handle);
-    if (FAILED(hr) || !handle) {
-        status("CreateSharedHandle", FAILED(hr) ? (long)hr : -1); return 1;
+    DWORD share_error = GetLastError();
+    handle_details("resource", hr, handle, share_error);
+    if (FAILED(hr) || !handle || handle == INVALID_HANDLE_VALUE) {
+        /* A shared HEAP is a distinct D3D12 export path. Try it only in
+           diagnostics mode, never silently substitute it for the resource
+           handle expected by the optional HIP importer. */
+        if (!import_hip) {
+            D3D12_HEAP_DESC shared_heap_desc = {0};
+            shared_heap_desc.SizeInBytes = 65536;
+            shared_heap_desc.Properties = heap;
+            shared_heap_desc.Flags = flags;
+            ID3D12Heap *shared_heap = NULL;
+            HRESULT heap_hr = ID3D12Device_CreateHeap(
+                device, &shared_heap_desc, &IID_ID3D12Heap, (void **)&shared_heap);
+            handle_details("CreateHeap", heap_hr, (HANDLE)shared_heap, GetLastError());
+            if (SUCCEEDED(heap_hr) && shared_heap) {
+                HANDLE heap_handle = NULL;
+                SetLastError(0);
+                HRESULT export_hr = ID3D12Device_CreateSharedHandle(
+                    device, (ID3D12DeviceChild *)shared_heap, NULL, GENERIC_ALL,
+                    NULL, &heap_handle);
+                handle_details("heap", export_hr, heap_handle, GetLastError());
+                if (heap_handle && heap_handle != INVALID_HANDLE_VALUE)
+                    CloseHandle(heap_handle);
+                ID3D12Heap_Release(shared_heap);
+            }
+        }
+        status("CreateSharedHandle(resource)", FAILED(hr) ? (long)hr : -1);
+        return 1;
     }
-    status("CreateSharedHandle", 0);
+    status("CreateSharedHandle(resource)", 0);
 
     if (import_hip) {
         HMODULE hip = LoadLibraryA("amdhip64_7.dll");
@@ -261,12 +304,17 @@ def probe(proton: Path, *, package: Path | None = None,
         stage_file = scratch / "d3d12-hip-stage.txt"
         stage = (stage_file.read_text(encoding="utf-8").strip()[:250]
                  if stage_file.is_file() and not stage_file.is_symlink() else None)
+        detail_file = scratch / "d3d12-hip-handle-details.txt"
+        handle_details_text = (detail_file.read_text(encoding="utf-8").strip()[:1000]
+                               if detail_file.is_file() and not detail_file.is_symlink()
+                               else None)
         expected = ("D3D12 to HIP imported memory passed: 0" if import_hip
                     else "D3D12 shared handle passed: 0")
         return {
             "passed": result.returncode == 0 and stage == expected,
             "returncode": result.returncode,
             "stage": stage,
+            "shared_handle_details": handle_details_text,
             "import_hip_requested": import_hip,
             "proton": str(proton),
             "stderr_tail": result.stderr[-2500:],
