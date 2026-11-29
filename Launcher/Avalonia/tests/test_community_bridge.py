@@ -59,6 +59,37 @@ class BridgeTests(unittest.TestCase):
         path.write_bytes(fake)
         return path
 
+    def test_proton_preflight_reports_missing_capabilities_without_guessing(self):
+        failed = discovery.proton_preflight(
+            [], False, False, False, [], [])
+        self.assertEqual(failed["status"], "blocked")
+        self.assertEqual(len(failed["blockers"]), 4)
+        self.assertFalse(failed["active_proton_verified"])
+        self.assertFalse(failed["automatic_changes"])
+
+        restricted = discovery.proton_preflight(
+            [{"amd": True}], True, False, True, ["GE-Proton11-9"],
+            [{"path": "/game/d3dcompiler_47.dll"}])
+        self.assertEqual(restricted["status"], "blocked")
+        self.assertIn("/dev/kfd is not readable", restricted["blockers"][0])
+
+        possible = discovery.proton_preflight(
+            [{"amd": True}], True, True, True, ["GE-Proton11-9"],
+            [{"path": "/game/d3dcompiler_47.dll"}])
+        self.assertEqual(possible["status"], "needs_runtime_test")
+        self.assertEqual(possible["blockers"], [])
+        self.assertFalse(possible["gpu_runtime_verified"])
+        self.assertFalse(possible["game_rendering_verified"])
+        self.assertTrue(any("active runner" in line for line in possible["warnings"]))
+
+    def test_discovery_includes_preflight_without_file_changes(self):
+        exe = self.exe()
+        report = discovery.discover(exe, include_library=False)
+        self.assertIn("proton_preflight", report)
+        self.assertFalse(report["proton_preflight"]["automatic_changes"])
+        self.assertFalse(report["proton_preflight"]["active_proton_verified"])
+        self.assertFalse((self.root / "cache").exists())
+
     def test_compiler_discovery_prefers_selected_game_and_is_read_only(self):
         exe = self.exe()
         game = self.root / "steamapps/common/TestGame"
