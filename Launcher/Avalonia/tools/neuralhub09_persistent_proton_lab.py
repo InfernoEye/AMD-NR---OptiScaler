@@ -88,9 +88,11 @@ def prepare(installer: Path, proton: Path) -> tuple[Path, dict]:
     proton = proton.expanduser()
     if (installer.is_symlink() or not installer.is_file() or
             not installer.name.lower().endswith(".exe") or
-            installer.stat().st_size != 30925039 or
-            installer.open("rb").read(2) != b"MZ"):
-        raise ValueError("Installer is not the expected existing regular PE setup file.")
+            installer.stat().st_size != 30925039):
+        raise ValueError("Installer is not the expected existing regular setup file.")
+    with installer.open("rb") as source:
+        if source.read(2) != b"MZ":
+            raise ValueError("Installer is not Windows PE-format.")
     if checksum(installer) != KNOWN_LOCAL_SHA256:
         raise ValueError("Installer differs from the specific previously inventoried file.")
     if (proton.is_symlink() or not proton.is_file() or
@@ -211,9 +213,19 @@ def execute(installer: Path, proton: Path, timeout: int) -> dict:
     query = _run_logged(
         [proton_exe, "run", "reg.exe", "query", WEBVIEW_REG_KEY, "/v", "Version"],
         env, root, "webview-reg-query.log", 120)
-    if query["returncode"] != 0 or "win8" not in query["output_tail"].lower():
-        # Wine console output is sometimes suppressed; a zero exit code is
-        # evidence only that the registry query succeeded, not that win8 was read.
+    user_reg = root / "compatdata" / "pfx" / "user.reg"
+    user_reg_text = (user_reg.read_text(encoding="utf-8", errors="replace")
+                     if user_reg.is_file() and not user_reg.is_symlink() else "")
+    # Proton sometimes suppresses the console stdout of reg.exe. Wine's
+    # standard user.reg file remains a separate confirmation channel.
+    override_in_registry = (
+        "win8" in query["output_tail"].lower() or
+        (
+            'AppDefaults\\\\msedgewebview2.exe' in user_reg_text and
+            '"Version"="win8"' in user_reg_text
+        )
+    )
+    if query["returncode"] != 0 or not override_in_registry:
         return {"status": "webview_override_unverified", "registry": registry,
                 "query": query, "inventory": inventory(root)}
     run = _run_logged(
