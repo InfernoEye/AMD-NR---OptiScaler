@@ -2129,7 +2129,8 @@ public sealed class MainWindow : Window
                     hostPicker.ItemsSource = versions;
                     hostPicker.SelectedItem = versions.Contains(Host()) ? Host() : versions[0];
                     runtimePicker.ItemsSource = runtimeByHost[Host()];
-                    runtimePicker.SelectedItem = "lmxxf";
+                    runtimePicker.SelectedItem = runtimeByHost[Host()].Contains("lmxxf")
+                        ? "lmxxf" : runtimeByHost[Host()][0];
                 }
                 finally { syncingInstalledRuntime = false; }
                 catalogLoaded = true;
@@ -2404,7 +2405,7 @@ public sealed class MainWindow : Window
                             hostPicker.SelectedItem = actualInstalledHost;
                             runtimePicker.ItemsSource = runtimeByHost[actualInstalledHost];
                             runtimePicker.SelectedItem = runtimeByHost[actualInstalledHost]
-                                .Contains(actualInstalledRuntime) ? actualInstalledRuntime : "lmxxf";
+                                .Contains(actualInstalledRuntime) ? actualInstalledRuntime : runtimeByHost[actualInstalledHost][0];
                         }
                         installationSynced = true;
                     }
@@ -2683,7 +2684,7 @@ public sealed class MainWindow : Window
                 var options = runtimeByHost.TryGetValue(Host(), out var allowed)
                     ? allowed : new[] { "lmxxf" };
                 runtimePicker.ItemsSource = options;
-                runtimePicker.SelectedItem = options.Contains(previous) ? previous : "lmxxf";
+                runtimePicker.SelectedItem = options.Contains(previous) ? previous : options[0];
             }
             finally { syncingInstalledRuntime = false; }
             await Check();
@@ -3860,6 +3861,13 @@ public sealed class MainWindow : Window
                 var amd = root.GetProperty("amd_gpu_detected").GetBoolean();
                 var kfd = root.GetProperty("kfd_present").GetBoolean();
                 var render = root.GetProperty("render_nodes_present").GetBoolean();
+                var kfdAccess = root.GetProperty("kfd_accessible").GetBoolean();
+                var preflight = root.GetProperty("proton_preflight");
+                var preflightStatus = preflight.GetProperty("status").GetString() ?? "unknown";
+                var preflightBlockers = preflight.GetProperty("blockers").EnumerateArray()
+                    .Select(x => x.GetString() ?? "").Where(x => x.Length > 0).ToArray();
+                var preflightWarnings = preflight.GetProperty("warnings").EnumerateArray()
+                    .Select(x => x.GetString() ?? "").Where(x => x.Length > 0).ToArray();
                 var versions = root.GetProperty("proton_installations").EnumerateArray()
                     .Select(x => x.GetString() ?? "").Take(6).ToArray();
                 var candidates = root.GetProperty("compiler_candidates").EnumerateArray()
@@ -3882,11 +3890,14 @@ public sealed class MainWindow : Window
                 copySystemCommand.IsVisible = missingSystem.Length > 0 &&
                     suggestedSystemCommand.Length > 0;
                 hostInfo.Text = $"AMD GPU: {(amd ? "detected" : "not detected")} · " +
-                    $"/dev/kfd: {(kfd ? "present" : "missing")} · " +
+                    $"/dev/kfd: {(kfd ? (kfdAccess ? "accessible" : "permission denied") : "missing")} · " +
                     $"GPU render node: {(render ? "present" : "missing")}\n" +
                     $"Proton installs (not active versions): {(versions.Length == 0 ? "not found" : string.Join(", ", versions))}\n" +
                     $"Local x64 compiler candidates: {candidates.Length} " +
-                    "(PE architecture checked; publisher unverified).";
+                    "(PE architecture checked; publisher unverified)." +
+                    "\nBridge preflight: " + preflightStatus +
+                    (preflightBlockers.Length == 0 ? "" : "\nBLOCKERS: " + string.Join(" | ", preflightBlockers)) +
+                    (preflightWarnings.Length == 0 ? "" : "\nNOT VERIFIED: " + string.Join(" | ", preflightWarnings));
                 compilerChoices.IsVisible = candidates.Length > 0;
                 compilerChoices.ItemsSource = candidates;
                 if (candidates.Length > 0 && string.IsNullOrWhiteSpace(compilerPath.Text))
