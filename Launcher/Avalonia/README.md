@@ -1132,6 +1132,21 @@ code or PE/ROCm library load alone cannot produce a false pass. The specific Pro
 runtime facilities unavailable outside Steam; failure does not invalidate
 the already passed system Wine 11 test. Do not select an existing game prefix.
 
+For the **additional HIP7 export test**, append `--extended` to the same
+Proton-Wineland smoke command. This opt-in path checks
+`hipMemset2DAsync`, `hipMemsetD16Async` (with synchronized CPU readback),
+and creates/destroys a pitched 2D texture object through
+`hipCreateTextureObject` and `hipDestroyTextureObject`. It also exercises
+the already-tested `hipMallocPitch`, `hipMemcpy2D` and `hipMemset2D`.
+HIP descriptor layouts are fixed x86-64 ABI definitions based on AMD's
+ROCm HIP 7 headers; structural compile checks catch mismatched sizes.
+The JSON `extended_status` field identifies the last extended GPU stage
+(e.g. `hipCreateTextureObject: 98`). A GPU verification marker is written
+only after every extended stage succeeds. Existing basic mode remains
+unchanged. This is a texture **object lifecycle** test, not a texture fetch
+kernel or AMD D3D12 interop test. A failed stage means further investigation
+is required, not permission to install NeuralHub 0.8/0.9.
+
 The test confirms the C ABI for `hipInit`, `hipGetDeviceCount`,
 `hipSetDevice`, `hipMallocPitch`, `hipMemset2D`, `hipMemcpy2D`
 and `hipFree`, including a 32-byte GPU-to-host round-trip.
