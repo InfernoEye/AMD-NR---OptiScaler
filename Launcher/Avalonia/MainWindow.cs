@@ -3838,7 +3838,9 @@ public sealed class MainWindow : Window
             try
             {
                 var (exit, raw) = await _backend.RunAsync(
-                    new[] { "--bridge-status-json", "--bridge-runtime", SelectedBridgeRuntime(), "--exe", selection });
+                    new List<string> { "--bridge-status-json", "--bridge-runtime", SelectedBridgeRuntime(), "--exe", selection }
+                        .Concat(experimentalHip7Advanced.IsChecked == true
+                            ? new[] { "--bridge-experimental-hip7" } : Array.Empty<string>()).ToArray());
                 if (exit != 0) throw new InvalidOperationException(raw);
                 using var result = JsonDocument.Parse(raw);
                 var state = result.RootElement;
@@ -3953,6 +3955,10 @@ public sealed class MainWindow : Window
         {
             if (_backend is not null) await CheckStatusAsync();
         };
+        experimentalHip7Advanced.IsCheckedChanged += async (_, _) =>
+        {
+            if (_backend is not null) await CheckStatusAsync();
+        };
         scan.Click += async (_, _) =>
         {
             await CheckHostAsync();
@@ -4011,6 +4017,8 @@ public sealed class MainWindow : Window
                     "--bridge-install", "--approve-bridge-install",
                     "--bridge-runtime", SelectedBridgeRuntime(), "--exe", selection
                 };
+                if (experimentalHip7Advanced.IsChecked == true)
+                    command.Add("--bridge-experimental-hip7");
                 if (blocked && replacementConsent.IsChecked == true)
                     command.Add("--bridge-backup-and-replace");
                 var (exit, output) = await _backend.RunAsync(command);
