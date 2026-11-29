@@ -155,7 +155,12 @@ def smoke(package: Path, *, wine: str = "wine", compiler: str = "winegcc",
             # Invoke the actual Proton entry point, not just its bundled wine
             # binary. A private compatdata directory prevents any game prefix
             # writes; Proton itself adds its runtime library and DLL paths.
-            env["STEAM_COMPAT_DATA_PATH"] = str(tmp / "compatdata")
+            compatdata = tmp / "compatdata"
+            compatdata.mkdir(mode=0o700)
+            env["STEAM_COMPAT_DATA_PATH"] = str(compatdata)
+            # Proton owns compatdata/pfx; don't point WINEPREFIX at a
+            # second location created for the standalone Wine test.
+            env["WINEPREFIX"] = str(compatdata / "pfx")
             env["STEAM_COMPAT_CLIENT_INSTALL_PATH"] = str(
                 Path.home() / ".steam/root")
             env["SteamAppId"] = "0"
