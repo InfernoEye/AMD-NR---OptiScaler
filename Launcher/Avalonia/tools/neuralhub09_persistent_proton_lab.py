@@ -1,0 +1,274 @@
+#!/usr/bin/env python3
+"""Persistent disposable *test* Proton environment for the original NeuralHub 0.9 setup.
+
+Unlike the earlier smoke test this preserves an isolated test prefix,
+process logs and installed-file inventory after setup exits.
+Applies Wine's per-process Windows 8 workaround ONLY to
+msedgewebview2.exe; never changes the general prefix Windows version.
+
+WARNING: Wine is NOT a security sandbox. Vendor code can access host
+user files through mapped drives. Do not select real Steam/game paths
+in the setup GUI. Do not run with elevated privileges.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import time
+
+KNOWN_LOCAL_SHA256 = "a8923446226db558c1c4662e0308b37ec9bf17f0c89a6fd70703e0b67f4d8df4"
+LAB_NAME = "neuralhub09-webview-lab-v1"
+MARKER_NAME = ".neuralhub09-lab.json"
+WEBVIEW_REG_KEY = r"HKCU\Software\Wine\AppDefaults\msedgewebview2.exe"
+INTERESTING = ("neuralhub", "danielblnc", "dlssnr", "dlss-nr", "webview2", "edgewebview")
+MAX_INVENTORY = 150
+
+
+def checksum(path: Path) -> str:
+    sha = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            sha.update(chunk)
+    return sha.hexdigest()
+
+
+def lab_location() -> Path:
+    return Path.home() / ".cache" / "amdnr-linux" / LAB_NAME
+
+
+def _safe_lab(root: Path) -> None:
+    base = Path.home() / ".cache" / "amdnr-linux"
+    if root != base / LAB_NAME:
+        raise ValueError("Unexpected lab directory.")
+    for candidate in (base, root, root / "compatdata", root / "home"):
+        if candidate.is_symlink():
+            raise ValueError("Refusing symlinked lab path.")
+
+
+def _environment(root: Path) -> dict:
+    env = os.environ.copy()
+    env.update({
+        "HOME": str(root / "home"),
+        "XDG_CACHE_HOME": str(root / "home" / ".cache"),
+        "XDG_CONFIG_HOME": str(root / "home" / ".config"),
+        "STEAM_COMPAT_DATA_PATH": str(root / "compatdata"),
+        "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(Path.home() / ".steam" / "root"),
+        "WINEPREFIX": str(root / "compatdata" / "pfx"),
+        "WINEARCH": "win64",
+        "SteamAppId": "0", "SteamGameId": "0",
+        "WINEDEBUG": "-all,+err,+warn,+process",
+        # WebView2 rendering diagnostics. Avoid adding Chromium switches
+        # that could override publisher choices or mask the crash.
+        "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS":
+            "--enable-logging --v=0 --log-file=C:\\neuralhub09-webview.log",
+    })
+    return env
+
+
+def _read_marker(root: Path) -> dict:
+    marker = root / MARKER_NAME
+    if not marker.is_file() or marker.is_symlink():
+        raise ValueError("Missing or unsafe lab marker; do not operate on unknown prefix.")
+    data = json.loads(marker.read_text(encoding="utf-8"))
+    if data.get("lab") != LAB_NAME:
+        raise ValueError("Unexpected lab marker.")
+    return data
+
+
+def prepare(installer: Path, proton: Path) -> tuple[Path, dict]:
+    if os.geteuid() == 0:
+        raise ValueError("Refusing to run as root.")
+    installer = installer.expanduser()
+    proton = proton.expanduser()
+    if (installer.is_symlink() or not installer.is_file() or
+            not installer.name.lower().endswith(".exe") or
+            installer.stat().st_size != 30925039 or
+            installer.open("rb").read(2) != b"MZ"):
+        raise ValueError("Installer is not the expected existing regular PE setup file.")
+    if checksum(installer) != KNOWN_LOCAL_SHA256:
+        raise ValueError("Installer differs from the specific previously inventoried file.")
+    if (proton.is_symlink() or not proton.is_file() or
+            proton.name != "proton" or not os.access(proton, os.X_OK)):
+        raise ValueError("Select an existing, executable Proton runner named proton.")
+    root = lab_location()
+    _safe_lab(root)
+    if root.exists():
+        metadata = _read_marker(root)
+        if metadata.get("installer_sha256") != KNOWN_LOCAL_SHA256 or metadata.get("proton") != str(proton.resolve()):
+            raise ValueError("Lab already belongs to a different setup/Proton; inspect it first.")
+        return root, metadata
+    root.mkdir(mode=0o700, parents=True, exist_ok=False)
+    (root / "home").mkdir(mode=0o700)
+    (root / "compatdata").mkdir(mode=0o700)
+    (root / "logs").mkdir(mode=0o700)
+    (root / "input").mkdir(mode=0o700)
+    staged = root / "input" / installer.name
+    shutil.copy2(installer, staged)
+    if checksum(staged) != KNOWN_LOCAL_SHA256:
+        raise ValueError("Staged installer SHA-256 mismatch.")
+    metadata = {
+        "lab": LAB_NAME,
+        "proton": str(proton.resolve()), "installer_sha256": KNOWN_LOCAL_SHA256,
+        "staged_installer": str(staged),
+        "created_unix": int(time.time()),
+        "game_directory": None,
+        "real_steam_prefix": None,
+    }
+    (root / MARKER_NAME).write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+    return root, metadata
+
+
+def _run_logged(command: list[str], env: dict, root: Path,
+                log_name: str, timeout: int) -> dict:
+    log_file = root / "logs" / log_name
+    # Bound output on disk only by available space; Wine may be very chatty.
+    with log_file.open("w", encoding="utf-8", errors="replace") as log:
+        try:
+            finished = subprocess.run(
+                command, cwd=root, env=env, stdout=log,
+                stderr=subprocess.STDOUT, timeout=timeout, check=False)
+            rc = finished.returncode
+            status = "exited"
+        except subprocess.TimeoutExpired:
+            rc = None
+            status = "timed_out"
+    try:
+        # Logs can contain paths and other environment detail; remain local.
+        with log_file.open("rb") as log:
+            log.seek(max(0, log_file.stat().st_size - 10000))
+            tail = log.read().decode("utf-8", errors="replace")
+    except OSError:
+        tail = ""
+    alerts = [line[:420] for line in tail.splitlines()
+              if any(x in line.lower() for x in
+                     ("unimplemented function", "err:", "failed", "error", "exception"))]
+    return {"status": status, "returncode": rc, "log": str(log_file),
+            "log_size_bytes": log_file.stat().st_size,
+            "alerts_tail": alerts[-15:], "output_tail": tail[-2500:]}
+
+
+def inventory(root: Path) -> dict:
+    _safe_lab(root)
+    metadata = _read_marker(root)
+    drive = root / "compatdata" / "pfx" / "drive_c"
+    matches: list[str] = []
+    if drive.is_dir() and not drive.is_symlink():
+        for base in ("Program Files", "Program Files (x86)", "users"):
+            folder = drive / base
+            if not folder.is_dir() or folder.is_symlink():
+                continue
+            for current, dirs, files in os.walk(folder, followlinks=False):
+                # Prevent following symlinked directories and excessive scans.
+                dirs[:] = [d for d in dirs if not (Path(current) / d).is_symlink()]
+                for name in files:
+                    p = Path(current) / name
+                    if p.is_symlink():
+                        continue
+                    relative = p.relative_to(drive).as_posix()
+                    if any(token in relative.lower() for token in INTERESTING):
+                        matches.append(relative)
+                        if len(matches) >= MAX_INVENTORY:
+                            break
+                if len(matches) >= MAX_INVENTORY:
+                    break
+            if len(matches) >= MAX_INVENTORY:
+                break
+    logs = sorted(str(x) for x in (root / "logs").glob("*.log")
+                  if x.is_file() and not x.is_symlink())
+    return {
+        "status": "lab_inventory", "lab_path": str(root),
+        "proton": metadata["proton"],
+        "installed_candidate_paths": sorted(matches),
+        "inventory_truncated": len(matches) >= MAX_INVENTORY,
+        "log_paths": logs, "prefix_exists": drive.is_dir(),
+        "game_files_modified_by_script": False,
+        "steam_prefix_modified_by_script": False,
+        "installer_or_neuralhub_success": "not_inferred",
+        "warning": "Wine isn't sandboxed; the test's vendor code might have host access.",
+    }
+
+
+def execute(installer: Path, proton: Path, timeout: int) -> dict:
+    if not 30 <= timeout <= 600:
+        raise ValueError("Timeout must be between 30 and 600 seconds.")
+    root, metadata = prepare(installer, proton)
+    env = _environment(root)
+    proton_exe = metadata["proton"]
+    # Windows 8 override scoped to msedgewebview2.exe, not NeuralHub.
+    registry = _run_logged(
+        [proton_exe, "run", "reg.exe", "add", WEBVIEW_REG_KEY,
+         "/v", "Version", "/t", "REG_SZ", "/d", "win8", "/f"],
+        env, root, "webview-reg-add.log", 120)
+    if registry["returncode"] != 0:
+        return {"status": "webview_override_failed", "registry": registry,
+                "inventory": inventory(root)}
+    query = _run_logged(
+        [proton_exe, "run", "reg.exe", "query", WEBVIEW_REG_KEY, "/v", "Version"],
+        env, root, "webview-reg-query.log", 120)
+    if query["returncode"] != 0 or "win8" not in query["output_tail"].lower():
+        # Wine console output is sometimes suppressed; a zero exit code is
+        # evidence only that the registry query succeeded, not that win8 was read.
+        return {"status": "webview_override_unverified", "registry": registry,
+                "query": query, "inventory": inventory(root)}
+    run = _run_logged(
+        [proton_exe, "run", metadata["staged_installer"]],
+        env, root, "neuralhub09-setup.log", timeout)
+    return {
+        "status": "setup_test_completed" if run["status"] == "exited"
+                  else "setup_test_timeout",
+        "webview_override": "msedgewebview2.exe only: win8",
+        "registry": registry, "registry_query": query,
+        "installer_result": run, "inventory": inventory(root),
+        "important": ("Installer exit 0 does not establish install completion. "
+                      "Do not select game folders in the GUI."),
+    }
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--phase", choices=("preview", "install", "inspect"),
+                   default="preview")
+    p.add_argument("--installer", type=Path)
+    p.add_argument("--proton", type=Path)
+    p.add_argument("--approve-vendor-execution", action="store_true")
+    p.add_argument("--acknowledge-host-access", action="store_true")
+    p.add_argument("--timeout", type=int, default=300)
+    args = p.parse_args()
+    try:
+        if args.phase == "inspect":
+            report = inventory(lab_location())
+        else:
+            if not args.installer or not args.proton:
+                raise ValueError("--installer and --proton are required for preview/install.")
+            if args.phase == "preview":
+                if args.installer.is_symlink() or not args.installer.is_file():
+                    raise ValueError("Installer missing or a symlink.")
+                report = {
+                    "status": "preview_only", "installer": str(args.installer),
+                    "proton": str(args.proton),
+                    "existing_lab": lab_location().exists(),
+                    "would_run": "reg.exe add/query then original NeuralHub setup",
+                    "registry_override": "msedgewebview2.exe only: win8",
+                    "lab_path": str(lab_location()),
+                    "vendor_code_executed": False,
+                    "warning": "Wine is not a security sandbox.",
+                }
+            else:
+                if not args.approve_vendor_execution or not args.acknowledge_host_access:
+                    raise ValueError("Install requires --approve-vendor-execution and --acknowledge-host-access.")
+                report = execute(args.installer, args.proton, args.timeout)
+    except (ValueError, OSError, json.JSONDecodeError) as err:
+        report = {"status": "error", "error": str(err)}
+    print(json.dumps(report, indent=2))
+    return 0 if report["status"] not in ("error", "webview_override_failed",
+                                       "webview_override_unverified") else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
