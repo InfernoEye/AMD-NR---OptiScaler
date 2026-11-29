@@ -2588,6 +2588,75 @@ def uninstall(executable: Path) -> tuple[int, list[str]]:
     return restored, warnings
 
 
+def _community_installation_report(executable: Path, state: dict) -> dict[str, object]:
+    """Inventory the separate upstream community manager's version-1 journal.
+
+    Unlike the legacy launcher format=1 record, upstream uses version=1
+    and tracks installed paths and originals in .amdnr-linux-backup.
+    This is informational only: it never authorizes recovery or removal.
+    """
+    import community_bridge
+    root = executable.resolve().parent
+    entries = state.get("files")
+    installed = state.get("installed")
+    launcher = state.get("launcher")
+    if (state.get("version") != 1 or not isinstance(entries, list) or
+            not isinstance(installed, list) or not isinstance(launcher, dict)):
+        raise ValueError("Invalid community installation record")
+    by_path = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise ValueError("Invalid community installation entry")
+        name, digest, existed = (entry.get("path"), entry.get("sha256"),
+                                 entry.get("existed"))
+        if (not isinstance(name, str) or not _safe_member(name) or
+                name in by_path or not isinstance(digest, str) or
+                not re.fullmatch(r"[a-fA-F0-9]{64}", digest) or
+                type(existed) is not bool):
+            raise ValueError("Invalid community installation path, digest or backup flag")
+        by_path[name] = entry
+    if (any(not isinstance(name, str) or name not in by_path for name in installed)
+            or len(installed) != len(set(installed))):
+        raise ValueError("Invalid community installation journal")
+    verified = missing = modified = backup_missing = 0
+    backup = root / ".amdnr-linux-backup"
+    for name in installed:
+        entry = by_path[name]
+        target = root / name
+        _check_destination(target, root)
+        if not target.is_file() or target.is_symlink():
+            missing += 1
+        elif _digest(target).lower() != entry["sha256"].lower():
+            modified += 1
+        else:
+            verified += 1
+        if entry["existed"]:
+            previous = backup / name
+            _check_destination(previous, backup)
+            if not previous.is_file() or previous.is_symlink():
+                backup_missing += 1
+    bridge = community_bridge.status(executable)
+    return {
+        "installed": True,
+        "status": ("community_managed" if not (missing or modified or backup_missing)
+                   and len(installed) == len(entries) else "needs_attention"),
+        "record_kind": "community_bridge",
+        "record_version": 1,
+        "files": len(entries),
+        "journal_entries": len(installed),
+        "verified": verified,
+        "missing": missing,
+        "modified": modified,
+        "backups_missing": backup_missing,
+        "installed_runtime": bridge.get("installed_runtime"),
+        "installed_host_version": bridge.get("installed_host_version"),
+        "migration_pending": bridge.get("migration_pending"),
+        "rollback_prepared": bridge.get("rollback_prepared"),
+        "removal": "Use the managed --bridge-remove flow; never legacy --uninstall",
+        "note": "Inventory is read-only and does not guarantee game or GPU compatibility.",
+    }
+
+
 def installation_report(executable: Path) -> dict[str, object]:
     """Read-only file and backup inventory. Compatible with older v1 records."""
     if not executable.is_file() or executable.suffix.lower() != ".exe":
@@ -2597,7 +2666,13 @@ def installation_report(executable: Path) -> dict[str, object]:
     if not path.exists():
         return {"installed": False, "status": "not_installed", "files": 0}
     try:
+        if path.is_symlink() or path.stat().st_size > 2 * 1024 * 1024:
+            raise ValueError("Unsafe or oversized installation record")
         state = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(state, dict):
+            raise ValueError("Invalid installation record object")
+        if state.get("version") == 1 and "launcher" in state and "format" not in state:
+            return _community_installation_report(executable, state)
         if state.get("format") != 1 or not isinstance(state.get("files"), list):
             raise ValueError("Invalid installation format")
         alias = state.get("alias")
