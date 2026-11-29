@@ -37,6 +37,12 @@ class D3D12HipProbeTests(unittest.TestCase):
         self.assertIn("ID3D12Fence_SetEventOnCompletion", src)
         self.assertIn("D3D12 readback mismatch", src)
         self.assertIn("D3D12 readback of HIP imported memory passed", src)
+        self.assertIn("d3d12_write_shared_buffer(device, resource)", src)
+        self.assertIn("ID3D12Resource_Map(upload", src)
+        self.assertIn("memset(data, 0xa5, 16)", src)
+        self.assertIn("ID3D12GraphicsCommandList_CopyBufferRegion(list, shared, 0, upload, 0, 16)", src)
+        self.assertIn("HIP readback of D3D12 write mismatch", src)
+        self.assertIn("Bidirectional D3D12 HIP shared buffer passed", src)
         self.assertIn("external.size = allocation_bytes;", src)
         self.assertIn("const unsigned long long allocation_bytes = 65536;", src)
         self.assertNotIn("ID3D12Device_GetResourceAllocationInfo(", src)
@@ -69,6 +75,29 @@ class D3D12HipProbeTests(unittest.TestCase):
             with patch.object(probe.subprocess, "run") as run:
                 with self.assertRaisesRegex(ValueError, "requires --package"):
                     probe.probe(runner, import_hip=True, d3d12_readback=True)
+                run.assert_not_called()
+
+    def test_bidirectional_requires_both_prior_gpu_modes(self):
+        with tempfile.TemporaryDirectory() as work:
+            runner = Path(work) / "proton"
+            runner.write_text("#!/bin/sh\n")
+            runner.chmod(0o755)
+            with patch.object(probe.subprocess, "run") as run:
+                with self.assertRaisesRegex(ValueError, "requires --d3d12-readback"):
+                    probe.probe(runner, bidirectional=True)
+                with self.assertRaisesRegex(ValueError, "requires --d3d12-readback"):
+                    probe.probe(runner, bidirectional=True, import_hip=True)
+                run.assert_not_called()
+
+    def test_bidirectional_requires_verified_package_before_processes(self):
+        with tempfile.TemporaryDirectory() as work:
+            runner = Path(work) / "proton"
+            runner.write_text("#!/bin/sh\n")
+            runner.chmod(0o755)
+            with patch.object(probe.subprocess, "run") as run:
+                with self.assertRaisesRegex(ValueError, "requires --package"):
+                    probe.probe(runner, bidirectional=True,
+                                d3d12_readback=True, import_hip=True)
                 run.assert_not_called()
 
     def test_stage_validation_and_disposable_compatdata(self):
