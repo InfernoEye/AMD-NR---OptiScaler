@@ -710,7 +710,11 @@ def switch_version(exe: Path, approved: bool, runtime: str,
             owned.update(entry.get("files", {}))
             owned.update(entry.get("replaced", {}))
     if owned:
-        overlap = set()
+        previous_owned = data.get("installed", [])
+        if not isinstance(previous_owned, list) or not all(
+                isinstance(name, str) for name in previous_owned):
+            raise ValueError("Malformed bridge-owned file list; refusing version update.")
+        overlap = owned.intersection(previous_owned)
         for candidate in requested.rglob("*"):
             if candidate.is_file():
                 relative = candidate.relative_to(requested).as_posix()
