@@ -1117,7 +1117,9 @@ The test confirms the C ABI for `hipInit`, `hipGetDeviceCount`,
 and `hipFree`, including a 32-byte GPU-to-host round-trip.
 The tool copies the verified Windows HIP DLL beside its disposable test
 executable so Windows DLL search can find it, and points `WINEDLLPATH` to
-the paired Unix library. Because the PE has Wine's builtin marker,
+the paired Unix library by setting `WINEDLLPATH` to its **parent directory**
+(`amdnr-linux`), since Wine adds `x86_64-unix` during resolution.
+Because the PE has Wine's builtin marker,
 the test requests builtin-first loading for the Unix-call interface.
 If Wine cannot load the DLL, it reports the Windows loader error and
 filtered `+module,+loaddll` diagnostics as `relevant_wine_log` so
