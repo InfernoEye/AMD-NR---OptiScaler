@@ -1132,6 +1132,33 @@ code or PE/ROCm library load alone cannot produce a false pass. The specific Pro
 runtime facilities unavailable outside Steam; failure does not invalidate
 the already passed system Wine 11 test. Do not select an existing game prefix.
 
+To diagnose whether the **selected Proton runner exposes Vulkan's
+external-memory-FD device extension to Windows applications**, run the
+independent, disposable guest-Vulkan probe:
+
+```bash
+python3 Launcher/Avalonia/tools/proton_vulkan_fd_probe.py \\
+  --proton "$HOME/.steam/root/compatibilitytools.d/Proton-Wineland Latest/proton"
+```
+
+It compiles a minimal Windows Vulkan 1.0 PE, enumerates Vulkan physical
+devices **through Proton**, and checks for `VK_KHR_external_memory_fd`.
+Unlike inspecting Linux `vulkaninfo` or string-matching Proton DLLs,
+this checks what the actual Windows guest is allowed to see. The JSON
+field `vulkan_fd_exposed_to_guest` reports true/false. A reported
+`hidden:` status is a valid negative result, not a harness failure.
+This makes no changes to Proton, games, or existing prefixes.
+
+**Scope:** Extension visibility is necessary for one known D3D12→HIP
+interop design, but it does not demonstrate a working D3D12 shared
+resource, a Linux file descriptor, or NeuralHub rendering. An absent
+extension may require a version-pinned Wine/winevulkan patch; the
+launcher must not modify the installed Proton binary without verifying
+the exact version and maintaining rollback. A third-party research
+implementation has experimental opt-in patches for Wine and
+vkd3d-proton, but they have not been verified against Proton-Wineland
+Latest or an RX 6900 XT; no such patches are installed by this probe.
+
 For the **additional HIP7 export test**, append `--extended` to the same
 Proton-Wineland smoke command. This opt-in path checks
 `hipMemset2DAsync`, `hipMemsetD16Async` (with synchronized CPU readback),
