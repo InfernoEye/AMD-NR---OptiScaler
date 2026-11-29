@@ -1950,8 +1950,8 @@ public sealed class MainWindow : Window
         panel.Children.Add(Text("AMDNR VERSION", 12, AccentBrush, FontWeight.Bold));
         var hostPicker = new ComboBox
         {
-            ItemsSource = new[] { "0.3.5.8.28" },
-            SelectedItem = "0.3.5.8.28",
+            ItemsSource = new[] { "0.3.5.8.29" },
+            SelectedItem = "0.3.5.8.29",
             HorizontalAlignment = HorizontalAlignment.Left, MinWidth = 210,
         };
         panel.Children.Add(hostPicker);
@@ -1971,7 +1971,7 @@ public sealed class MainWindow : Window
             "and NeuralHub are not offered.", 12, MutedBrush));
         panel.Children.Add(Text("OPTIONAL ADD-ONS", 12, MutedBrush, FontWeight.Bold));
         var runtimeByHost = new Dictionary<string, string[]>(StringComparer.Ordinal);
-        string Host() => hostPicker.SelectedItem as string ?? "0.3.5.8.28";
+        string Host() => hostPicker.SelectedItem as string ?? "0.3.5.8.29";
         string Runtime() => runtimePicker.SelectedItem as string ?? "lmxxf";
         var extraAddonOptions = new StackPanel { Spacing = 5 };
         var addonCatalogueState = Text("Checking verified optional component releases…",
