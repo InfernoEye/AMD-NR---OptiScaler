@@ -2487,6 +2487,13 @@ public sealed class MainWindow : Window
         async Task RunInstall(bool approveReplacement = false)
         {
             if (busy || migrationPending) return;
+            if (experimentalHip7.IsChecked == true && ready && !bridgeInstalled)
+            {
+                feedback.Text = "A package is already prepared for this host/runtime. " +
+                    "The launcher will not silently substitute experimental HIP7 binaries. " +
+                    "Review the existing package or choose a fresh cache before preparing again.";
+                return;
+            }
             if (bridgeInstalled && !selectedAddons.Any(x =>
                     (x.Option.IsChecked == true) != installedAddons.ContainsKey(x.Release.Asset))) return;
             bool removeFirst = selectedAddons.Any(x =>
