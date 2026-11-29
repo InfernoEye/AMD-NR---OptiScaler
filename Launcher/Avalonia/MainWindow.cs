@@ -2003,6 +2003,14 @@ public sealed class MainWindow : Window
         };
         panel.Children.Add(compilerSource);
         panel.Children.Add(compilerApproval);
+        var experimentalHip7 = new CheckBox
+        {
+            Content = "Experimental: rebuild the Wine/ROCm HIP bridge with seven extra HIP 7 calls " +
+                      "during preparation (requires local Wine and ROCm build tools). " +
+                      "This does not make NeuralHub 0.8/0.9 usable yet.",
+            IsChecked = false, Foreground = ForegroundBrush,
+        };
+        panel.Children.Add(experimentalHip7);
         var replaceApproval = new CheckBox
         {
             Content = "Back up and replace existing AMDNR/ReShade hooks if needed.",
@@ -2510,11 +2518,14 @@ public sealed class MainWindow : Window
                 if (!ready)
                 {
                     state.Text = "Preparing AMDNR and the Linux bridge…";
-                    var (preparedExit, prepared) = await _backend.RunAsync(new[]
+                    var prepareArgs = new List<string>
                     {
                         "--bridge-prepare", compiler!, "--bridge-runtime", Runtime(),
                         "--bridge-host-version", Host()
-                    });
+                    };
+                    if (experimentalHip7.IsChecked == true)
+                        prepareArgs.Add("--bridge-experimental-hip7");
+                    var (preparedExit, prepared) = await _backend.RunAsync(prepareArgs);
                     if (preparedExit != 0) throw new InvalidOperationException(prepared);
                     ready = true;
                 }
@@ -3553,6 +3564,13 @@ public sealed class MainWindow : Window
             HorizontalAlignment = HorizontalAlignment.Stretch,
         };
         preparation.Children.Add(runtimeChoices);
+        var experimentalHip7Advanced = new CheckBox
+        {
+            Content = "Experimental HIP 7 bridge: compile additional Wine/ROCm forwards " +
+                      "locally for compatibility research (no NeuralHub 0.8/0.9 guarantee).",
+            IsChecked = false, Foreground = ForegroundBrush,
+        };
+        preparation.Children.Add(experimentalHip7Advanced);
         string SelectedBridgeRuntime() => runtimeChoices.SelectedItem as string ?? "lmxxf";
         preparation.Children.Add(Text(
             "Choose a native x64 Microsoft compiler from software you own. " +
@@ -3941,8 +3959,11 @@ public sealed class MainWindow : Window
                 "ROCm assets and shader compiler. Game and Steam settings remain unchanged…";
             try
             {
-                var (exit, output) = await _backend.RunAsync(
-                    new[] { "--bridge-prepare", compiler, "--bridge-runtime", SelectedBridgeRuntime() });
+                var prepArgs = new List<string>
+                { "--bridge-prepare", compiler, "--bridge-runtime", SelectedBridgeRuntime() };
+                if (experimentalHip7Advanced.IsChecked == true)
+                    prepArgs.Add("--bridge-experimental-hip7");
+                var (exit, output) = await _backend.RunAsync(prepArgs);
                 if (exit != 0) throw new InvalidOperationException(output);
                 prepareState.Text = "Bridge prepared and checked. Review the installation conflicts below.";
                 await CheckStatusAsync();
