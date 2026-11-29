@@ -281,7 +281,7 @@ class BridgeTests(unittest.TestCase):
         manager = src / "linux/manage.py"
         setup = src / "linux/setup.py"
         manager.parent.mkdir(parents=True)
-        host = "0.3.5.8R2"
+        host = "0.3.5.6"
         manager.write_text(
             "RELEASES = {\n" + bridge.UPSTREAM_HOST_ENTRY + "\n" +
             f'    "{bridge.HOST_SPECS[host]["sha256"]}": "{host}",' +
@@ -310,6 +310,16 @@ class BridgeTests(unittest.TestCase):
         (exe.parent / bridge.OWN_RECORD).write_text(json.dumps({
             "version": 1, "launcher": {"proxy_name": "winmm.dll"}, "files": [], "installed": []
         }))
+        requested = bridge.prepared_path("lmxxf", bridge.DEFAULT_HOST_VERSION)
+        bundle = requested / "amdnr-linux"
+        bundle.mkdir(parents=True)
+        (bundle / "run.sh").write_text("run")
+        (requested / "d3d12.dll").write_bytes(b"stub")
+        (bundle / "SOURCE.txt").write_text(
+            f"Host/runtime: AMDNR {bridge.HOST_VERSION}, upstream\n"
+            f"Archive SHA-256: {bridge.HOST_SHA256}\n"
+            f"lmxxf archive: upstream, SHA-256 {bridge.LMXXF_SHA256}\n")
+        (bundle / "components.json").write_text(json.dumps({"neural_runtime": "lmxxf"}))
         with self.assertRaisesRegex(ValueError, "original verified staging package"):
             bridge.switch_version(exe, True, "lmxxf", "0.3.5.8.28")
 
