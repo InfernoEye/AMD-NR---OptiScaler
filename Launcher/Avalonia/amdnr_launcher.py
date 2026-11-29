@@ -2803,8 +2803,8 @@ def main() -> int:
     parser.add_argument("--exe", type=Path, help="Full path to Windows game executable")
     parser.add_argument("--alias", default="dxgi.dll", choices=ALIASES)
     args = parser.parse_args()
-    if args.bridge_experimental_hip7 and args.bridge_prepare is None:
-        parser.error("--bridge-experimental-hip7 requires --bridge-prepare")
+    if args.bridge_experimental_hip7 and args.bridge_prepare is None and not args.bridge_status_json:
+        parser.error("--bridge-experimental-hip7 requires --bridge-prepare or --bridge-status-json")
     if args.bridge_discover_json or args.bridge_status_json or args.bridge_hosts_json or args.bridge_steam_preview_json or args.bridge_check_updates_json or args.bridge_prepare is not None or args.bridge_install or args.bridge_update or args.bridge_remove or args.bridge_recover_migration:
         try:
             import community_bridge
@@ -2815,7 +2815,8 @@ def main() -> int:
                 result = bridge_discovery.discover(args.exe)
             elif args.bridge_status_json:
                 result = community_bridge.status(args.exe, args.bridge_runtime,
-                    args.bridge_host_version or community_bridge.DEFAULT_HOST_VERSION)
+                    args.bridge_host_version or community_bridge.DEFAULT_HOST_VERSION,
+                    experimental_hip7=args.bridge_experimental_hip7)
             elif args.bridge_hosts_json:
                 result = community_bridge.hosts_catalog()
             elif args.bridge_check_updates_json:
