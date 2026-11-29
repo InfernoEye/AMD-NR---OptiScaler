@@ -1957,6 +1957,11 @@ public sealed class MainWindow : Window
         panel.Children.Add(hostPicker);
         var installedVersion = Text("Checking installed AMDNR host…", 12, MutedBrush);
         panel.Children.Add(installedVersion);
+        var updateHint = Text("", 12, AccentBrush);
+        panel.Children.Add(updateHint);
+        var chooseLatest = Button("SELECT LATEST REVIEWED AMDNR");
+        chooseLatest.IsVisible = false;
+        panel.Children.Add(chooseLatest);
         panel.Children.Add(Text("NEURAL RUNTIME", 12, MutedBrush, FontWeight.Bold));
         var runtimePicker = new ComboBox
         {
@@ -2093,6 +2098,7 @@ public sealed class MainWindow : Window
         bool busy = false;
         bool syncingInstalledRuntime = false;
         bool catalogLoaded = false;
+        string latestHost = "0.3.5.8.29";
         bool installationSynced = false;
         string? actualInstalledHost = null;
         string? actualInstalledRuntime = null;
@@ -2116,6 +2122,7 @@ public sealed class MainWindow : Window
                     versions.Add(version);
                 }
                 if (versions.Count == 0) throw new InvalidOperationException("No reviewed AMDNR hosts.");
+                latestHost = doc.RootElement.GetProperty("default").GetString() ?? versions[0];
                 syncingInstalledRuntime = true;
                 try
                 {
@@ -2294,6 +2301,9 @@ public sealed class MainWindow : Window
                 (!removalModified || backupModifiedApproval.IsChecked == true);
             updateHost.IsVisible = bridgeInstalled && catalogLoaded &&
                 actualInstalledHost is not null;
+            chooseLatest.IsVisible = bridgeInstalled && catalogLoaded &&
+                actualInstalledHost is not null && actualInstalledHost != latestHost;
+            chooseLatest.IsEnabled = !busy;
             bool versionChanged = actualInstalledHost != Host() || actualInstalledRuntime != Runtime();
             updateHost.IsEnabled = !busy && bridgeInstalled && catalogLoaded &&
                 !migrationPending && versionChanged &&
@@ -2403,6 +2413,12 @@ public sealed class MainWindow : Window
                     await Check();
                     return;
                 }
+                updateHint.Text = bridgeInstalled && actualInstalledHost is not null &&
+                    actualInstalledHost != latestHost
+                    ? "New reviewed release available: AMDNR " + latestHost +
+                      ". Use the latest-version button to choose it."
+                    : bridgeInstalled ? "The installed host is the latest reviewed version."
+                    : "Latest reviewed host: AMDNR " + latestHost;
                 installedVersion.Text = bridgeInstalled
                     ? "Installed AMDNR: " + (actualInstalledHost ?? "unknown") +
                       " · runtime: " + (actualInstalledRuntime ?? "unknown") +
@@ -2591,6 +2607,10 @@ public sealed class MainWindow : Window
         }
 
         install.Click += async (_, _) => await RunInstall();
+        chooseLatest.Click += (_, _) =>
+        {
+            if (catalogLoaded && !busy) hostPicker.SelectedItem = latestHost;
+        };
         updateHost.Click += async (_, _) =>
         {
             if (_backend is null || busy || !bridgeInstalled ||
