@@ -237,6 +237,7 @@ class BridgeTests(unittest.TestCase):
     def test_version_catalog_supports_reviewed_hosts_with_host_specific_runtimes(self):
         catalog = bridge.hosts_catalog()
         versions = {item["version"]: item for item in catalog["hosts"]}
+        self.assertIn("0.3.5.8.29", versions)
         self.assertIn("0.3.5.8.28", versions)
         self.assertIn("0.3.5.8R2", versions)
         self.assertIn("0.3.4.2", versions)
@@ -473,7 +474,7 @@ class BridgeTests(unittest.TestCase):
 
     def test_current_amdnr_host_pin_is_separate_from_bridge_version(self):
         self.assertEqual(bridge.VERSION, "0.3.7")
-        self.assertEqual(bridge.HOST_VERSION, "0.3.5.8.28")
+        self.assertEqual(bridge.HOST_VERSION, "0.3.5.8.29")
         self.assertEqual(bridge.LMXXF_VERSION, "0.4.6.2")
         self.assertEqual(len(bridge.HOST_SHA256), 64)
         self.assertEqual(len(bridge.LMXXF_SHA256), 64)
