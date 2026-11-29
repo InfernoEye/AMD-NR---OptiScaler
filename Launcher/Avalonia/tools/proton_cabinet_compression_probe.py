@@ -43,6 +43,72 @@ static void write_probe_marker(const char *text)
     }
 }
 
+/* Genuine Windows Compression API buffer-mode round trip. A Wine stub that
+   just memcpy's the input MUST fail the compressed-size check. */
+typedef BOOL (WINAPI *create_compressor_fn)(DWORD, void *, void **);
+typedef BOOL (WINAPI *compress_fn)(void *, const void *, SIZE_T,
+                                   void *, SIZE_T, SIZE_T *);
+typedef BOOL (WINAPI *decompress_fn)(void *, const void *, SIZE_T,
+                                     void *, SIZE_T, SIZE_T *);
+typedef BOOL (WINAPI *close_fn)(void *);
+
+static int probe_real_roundtrip(HMODULE cabinet, create_decompressor_fn create,
+                                close_decompressor_fn close_decompressor)
+{
+    create_compressor_fn create_compressor = (create_compressor_fn)
+        GetProcAddress(cabinet, "CreateCompressor");
+    compress_fn compress = (compress_fn)GetProcAddress(cabinet, "Compress");
+    decompress_fn decompress = (decompress_fn)GetProcAddress(cabinet, "Decompress");
+    close_fn close_compressor = (close_fn)GetProcAddress(cabinet, "CloseCompressor");
+    if (!create_compressor || !compress || !decompress || !close_compressor ||
+        !close_decompressor) {
+        write_probe_marker("roundtrip_exports_missing");
+        return 5;
+    }
+    void *compressor = NULL, *decompressor = NULL;
+    unsigned char input[4096], compressed[8192], decoded[4096];
+    SIZE_T compressed_size = 0, decoded_size = 0;
+    for (unsigned i = 0; i < sizeof(input); ++i)
+        input[i] = (unsigned char)('A' + (i % 4));
+    memset(compressed, 0, sizeof(compressed));
+    memset(decoded, 0, sizeof(decoded));
+    write_probe_marker("roundtrip_begin");
+    if (!create_compressor(2, NULL, &compressor) || !compressor) {
+        write_probe_marker("roundtrip_create_compressor_failed");
+        return 6;
+    }
+    if (!compress(compressor, input, sizeof(input), compressed,
+                  sizeof(compressed), &compressed_size)) {
+        write_probe_marker("roundtrip_compress_failed");
+        close_compressor(compressor);
+        return 7;
+    }
+    close_compressor(compressor);
+    /* A meaningful compression implementation must produce fewer bytes
+       than the highly repetitive source. Stub memcpy cannot pass. */
+    if (!compressed_size || compressed_size >= sizeof(input)) {
+        write_probe_marker("roundtrip_stub_or_no_compression");
+        return 8;
+    }
+    if (!create(2, NULL, &decompressor) || !decompressor) {
+        write_probe_marker("roundtrip_create_decompressor_failed");
+        return 9;
+    }
+    if (!decompress(decompressor, compressed, compressed_size,
+                    decoded, sizeof(decoded), &decoded_size)) {
+        write_probe_marker("roundtrip_decompress_failed");
+        close_decompressor(decompressor);
+        return 10;
+    }
+    close_decompressor(decompressor);
+    if (decoded_size != sizeof(input) || memcmp(input, decoded, sizeof(input))) {
+        write_probe_marker("roundtrip_bytes_mismatch");
+        return 11;
+    }
+    write_probe_marker("roundtrip_verified");
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     HMODULE cabinet = LoadLibraryA("cabinet.dll");
@@ -61,6 +127,8 @@ int main(int argc, char **argv)
     write_probe_marker(create ? "create_export_present" : "create_export_missing");
     if (!create)
         return 3;
+    if (argc > 1 && strcmp(argv[1], "--roundtrip") == 0)
+        return probe_real_roundtrip(cabinet, create, close_fn);
     if (argc > 1 && strcmp(argv[1], "--call-api") == 0) {
         /* MSZIP is 2. This deliberately does not process input or
            write files. An unimplemented Wine stub may terminate process. */
@@ -85,12 +153,16 @@ int main(int argc, char **argv)
 
 
 def evaluate(stdout: str, stderr: str, returncode: int, call_api: bool,
-             stage: str | None = None) -> dict:
+             stage: str | None = None, roundtrip: bool = False) -> dict:
     combined = stdout + "\n" + stderr
     missing_api = [line.strip()[:500] for line in combined.splitlines()
                    if "unimplemented function" in line.casefold()]
     if missing_api:
         status = "wine_unimplemented_api"
+    elif roundtrip and stage == "roundtrip_verified" and returncode == 0:
+        status = "roundtrip_verified"
+    elif roundtrip and stage and stage.startswith("roundtrip_"):
+        status = stage
     elif stage == "load_failed" or "CABINET_PROBE: load_failed" in stdout:
         status = "cabinet_load_failed"
     elif (stage == "create_export_missing" or "create_export=0" in stdout
@@ -117,9 +189,11 @@ def evaluate(stdout: str, stderr: str, returncode: int, call_api: bool,
     else:
         status = "probe_failed"
     return {
-        "status": status, "passed": (status == "create_decompressor_call_passed" if call_api
+        "status": status, "passed": (status == "roundtrip_verified" if roundtrip else
+                                  status == "create_decompressor_call_passed" if call_api
                                   else status == "create_export_present_not_invoked"),
         "returncode": returncode, "call_api_requested": call_api,
+        "roundtrip_requested": roundtrip,
         "guest_stage": stage,
         "unimplemented_api_lines": missing_api[:12],
         "stdout_tail": stdout[-2500:], "stderr_tail": stderr[-3500:],
@@ -128,7 +202,9 @@ def evaluate(stdout: str, stderr: str, returncode: int, call_api: bool,
 
 
 def probe(proton: Path, *, compiler: str = "winegcc", call_api: bool = False,
-          timeout: int = 120) -> dict:
+          roundtrip: bool = False, timeout: int = 120) -> dict:
+    if call_api and roundtrip:
+        raise ValueError("Choose only one of --call-api and --roundtrip.")
     if not 15 <= timeout <= 600:
         raise ValueError("Timeout must be between 15 and 600 seconds.")
     proton = proton.expanduser().resolve(strict=True)
@@ -168,6 +244,8 @@ def probe(proton: Path, *, compiler: str = "winegcc", call_api: bool = False,
         command = [str(proton), "run", str(exe)]
         if call_api:
             command.append("--call-api")
+        elif roundtrip:
+            command.append("--roundtrip")
         result = subprocess.run(
             command, cwd=scratch, env=env, capture_output=True,
             text=True, errors="replace", timeout=timeout)
@@ -175,7 +253,7 @@ def probe(proton: Path, *, compiler: str = "winegcc", call_api: bool = False,
         stage = (stage_file.read_text(encoding="utf-8").strip()[:100]
                  if stage_file.is_file() and not stage_file.is_symlink() else None)
         return {
-            **evaluate(result.stdout, result.stderr, result.returncode, call_api, stage),
+            **evaluate(result.stdout, result.stderr, result.returncode, call_api, stage, roundtrip),
             "temporary_prefix": True, "game_files_modified": False,
             "installed_proton_modified": False, "native_override_requested": False,
         }
@@ -187,11 +265,13 @@ def main() -> int:
     parser.add_argument("--compiler", default="winegcc")
     parser.add_argument("--call-api", action="store_true",
                         help="Actually invoke CreateDecompressor (may hit aborting Wine stub)")
+    parser.add_argument("--roundtrip", action="store_true",
+                        help="Verify actual 4-KiB compress+decompress data integrity (rejects Wine copy stubs)")
     parser.add_argument("--timeout", type=int, default=120)
     args = parser.parse_args()
     try:
         report = probe(args.proton, compiler=args.compiler, call_api=args.call_api,
-                       timeout=args.timeout)
+                       roundtrip=args.roundtrip, timeout=args.timeout)
     except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
         print(json.dumps({"status": "preflight_error", "error": str(exc)}))
         return 1
