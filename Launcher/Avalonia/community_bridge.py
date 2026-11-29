@@ -44,9 +44,9 @@ OWN_RECORD = ".amdnr-linux-install.json"  # used by both installers, with incomp
 # The latest native lmxxf AMDNR host is separate from the Linux bridge release.
 # Exact SHA-256 digests and sizes from the publisher's GitHub release assets.
 # No Daniel/NeuralHub runtime is selected or fetched.
-HOST_VERSION = "0.3.5.8.28"
-HOST_SHA256 = "94cd51e77676156d5f8c2ad760e6ae2347da9a03fdacf29e3b29d0a6d5895aa9"
-HOST_SIZE = 550947033
+HOST_VERSION = "0.3.5.8.29"
+HOST_SHA256 = "73f245ebb515b94e6f7ace5edac07e9772d826d6fe773993af8e043b7846be14"
+HOST_SIZE = 551338807
 LMXXF_VERSION = "0.4.6.2"
 LMXXF_SHA256 = "a0c7344a615be5a810c601f3151d28d4bd22c728353ff2a9bbb31baf6f13b498"
 LMXXF_SIZE = 794752422
@@ -74,6 +74,8 @@ HOST_SPECS = {
     "0.3.5.8R2": {"sha256": "a11143327ede14ff4d7fe50ea0ce9d148320aeec4cd163f11c8c9973c944a97d",
                    "daniel": DANIEL_VERSIONS, "lmxxf": (
                        "0.3.5.8R2", "58ccdf75c1caace59826433c77a23a00c2c77dc9842868917bfc3be9a10f9607")},
+    "0.3.5.8.28": {"sha256": "94cd51e77676156d5f8c2ad760e6ae2347da9a03fdacf29e3b29d0a6d5895aa9",
+                   "daniel": DANIEL_VERSIONS, "lmxxf": (LMXXF_VERSION, LMXXF_SHA256)},
     HOST_VERSION: {"sha256": HOST_SHA256, "daniel": DANIEL_VERSIONS,
                    "lmxxf": (LMXXF_VERSION, LMXXF_SHA256)},
 }
@@ -474,13 +476,23 @@ def apply_current_amdnr_pin(src: Path, host: str = DEFAULT_HOST_VERSION) -> bool
     if original_manager.count(UPSTREAM_HOST_ENTRY) != 1 or original_manager.count(UPSTREAM_LMXXF_ENTRY) != 1:
         raise ValueError("Unexpected upstream host-staging interface; refusing current AMDNR override.")
     amended_manager = original_manager
-    if host == DEFAULT_HOST_VERSION:
-        if UPDATED_HOST_ENTRY not in amended_manager:
+    if host in ("0.3.5.8.28", HOST_VERSION):
+        digest = HOST_SPECS[host]["sha256"]
+        host_entry = f'    "{digest}": "{host}",'
+        lmxxf_version, lmxxf_digest = HOST_SPECS[host]["lmxxf"]
+        lmxxf_name = f"AMDNR-lmxxf-{lmxxf_version}.zip"
+        lmxxf_entry = (
+            'LMXXF_ARCHIVES = {\n'
+            f'    "{host}": runtimes.Download(\n'
+            f'        "{lmxxf_name}", "{lmxxf_version}",\n'
+            f'        "https://github.com/3zwr1/AMD-NR---OptiScaler/releases/download/Alpha{host}/{lmxxf_name}",\n'
+            f'        "{lmxxf_digest}", {LMXXF_SIZE}),')
+        if host_entry not in amended_manager:
             amended_manager = amended_manager.replace(
-                UPSTREAM_HOST_ENTRY, UPSTREAM_HOST_ENTRY + "\n" + UPDATED_HOST_ENTRY, 1)
-        if UPDATED_LMXXF_ENTRY not in amended_manager:
+                UPSTREAM_HOST_ENTRY, UPSTREAM_HOST_ENTRY + "\n" + host_entry, 1)
+        if f'    "{host}": runtimes.Download(' not in amended_manager:
             amended_manager = amended_manager.replace(
-                UPSTREAM_LMXXF_ENTRY, UPDATED_LMXXF_ENTRY, 1)
+                UPSTREAM_LMXXF_ENTRY, lmxxf_entry, 1)
     # Verify older profiles are actually supported by the upstream source,
     # even if the Python registry was altered independently.
     elif f'"{HOST_SPECS[host]["sha256"]}": "{host}"' not in amended_manager:
