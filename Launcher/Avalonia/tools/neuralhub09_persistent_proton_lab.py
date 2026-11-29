@@ -151,8 +151,18 @@ def _run_logged(command: list[str], env: dict, root: Path,
     alerts = [line[:420] for line in tail.splitlines()
               if any(x in line.lower() for x in
                      ("unimplemented function", "err:", "failed", "error", "exception"))]
+    # The installer can spawn children which fail and exit before the
+    # last few kilobytes of the parent log. Scan *all* lines for
+    # unimplemented-function aborts; keep only a bounded sample.
+    missing_calls = []
+    with log_file.open("r", encoding="utf-8", errors="replace") as log:
+        for line in log:
+            if "unimplemented function" in line.casefold():
+                if len(missing_calls) < 20:
+                    missing_calls.append(line.strip()[:420])
     return {"status": status, "returncode": rc, "log": str(log_file),
             "log_size_bytes": log_file.stat().st_size,
+            "wine_unimplemented_function_errors": missing_calls,
             "alerts_tail": alerts[-15:], "output_tail": tail[-2500:]}
 
 
@@ -240,8 +250,10 @@ def execute(installer: Path, proton: Path, timeout: int) -> dict:
         [proton_exe, "run", metadata["staged_installer"]],
         env, root, "neuralhub09-setup.log", timeout)
     return {
-        "status": "setup_test_completed" if run["status"] == "exited"
-                  else "setup_test_timeout",
+        "status": ("setup_test_timeout" if run["status"] != "exited" else
+                   "setup_exited_with_wine_errors"
+                   if run["wine_unimplemented_function_errors"] else
+                   "setup_test_completed"),
         "webview_override": "msedgewebview2.exe only: win8",
         "registry": registry, "registry_query": query,
         "installer_result": run, "inventory": inventory(root),
