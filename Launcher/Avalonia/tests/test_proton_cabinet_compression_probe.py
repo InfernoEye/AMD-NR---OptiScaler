@@ -45,6 +45,29 @@ class CabinetProbeTests(unittest.TestCase):
         self.assertEqual(called["status"], "create_decompressor_call_passed")
         self.assertTrue(called["passed"])
 
+    def test_true_decompression_required_not_memcpy_stub(self):
+        actual = probe.evaluate("", "", 0, False, "roundtrip_verified", True)
+        self.assertEqual(actual["status"], "roundtrip_verified")
+        self.assertTrue(actual["passed"])
+        copy_stub = probe.evaluate("", "", 8, False,
+                                   "roundtrip_stub_or_no_compression", True)
+        self.assertFalse(copy_stub["passed"])
+        self.assertEqual(copy_stub["status"], "roundtrip_stub_or_no_compression")
+        absent = probe.evaluate("", "", 3, False, "create_export_missing", True)
+        self.assertFalse(absent["passed"])
+        self.assertEqual(absent["status"], "create_export_missing")
+
+    def test_roundtrip_uses_both_apis_and_compares_bytes(self):
+        for marker in ('GetProcAddress(cabinet, "CreateCompressor")',
+                       'GetProcAddress(cabinet, "Compress")',
+                       'GetProcAddress(cabinet, "Decompress")',
+                       'compressed_size >= sizeof(input)',
+                       'memcmp(input, decoded, sizeof(input))',
+                       'write_probe_marker("roundtrip_verified")'):
+            self.assertIn(marker, probe.PE_SOURCE)
+        with self.assertRaisesRegex(ValueError, "Choose only one"):
+            probe.probe(Path("/missing/proton"), call_api=True, roundtrip=True)
+
     def test_stub_abort_overrides_parent_success(self):
         result = probe.evaluate(
             "CABINET_PROBE: loaded create_export=1 close_export=1\n",
