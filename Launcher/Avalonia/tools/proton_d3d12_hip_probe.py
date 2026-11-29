@@ -140,15 +140,19 @@ int main(int argc, char **argv) {
         CHECK_HIP("hipGetDeviceCount", count_fn(&count));
         if (count < 1) { status("no HIP GPU", -1); return 1; }
         CHECK_HIP("hipSetDevice", set_device(0));
-        D3D12_RESOURCE_ALLOCATION_INFO allocation =
-            ID3D12Device_GetResourceAllocationInfo(device, 0, 1, &desc);
-        if (allocation.SizeInBytes < desc.Width) {
-            status("GetResourceAllocationInfo", -1); return 1;
+        /* Ordinary D3D12 buffer allocations use 64 KiB alignment.
+           Our 65536-byte committed buffer is exactly one such unit.
+           Avoid the aggregate-return GetResourceAllocationInfo C macro,
+           which requires optional WIDL C inline wrappers on some Wine
+           development headers. This probe does not use tight alignment. */
+        const unsigned long long allocation_bytes = 65536;
+        if (desc.Width != allocation_bytes || desc.Alignment != 0) {
+            status("unsupported buffer alignment", -1); return 1;
         }
         hip_external_memory_desc external = {0};
         external.type = 5; /* hipExternalMemoryHandleTypeD3D12Resource */
         external.handle.win32.handle = handle;
-        external.size = allocation.SizeInBytes;
+        external.size = allocation_bytes;
         void *memory = NULL;
         CHECK_HIP("hipImportExternalMemory", import(&memory, &external));
         if (!memory) { status("hipImportExternalMemory(null)", -1); return 1; }
