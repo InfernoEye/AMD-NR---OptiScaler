@@ -51,6 +51,19 @@ class InstallerSmokeTests(unittest.TestCase):
                                 acknowledge_host_access=True)
             process.assert_not_called()
 
+    def test_wine_unimplemented_child_abort_overrides_parent_zero(self):
+        classified = probe.classify_installer_logs(
+            "", "wine: Call from 0x123 to unimplemented function cabinet.dll.CreateDecompressor, aborting", 0)
+        self.assertEqual(classified["status"], "wine_unimplemented_api")
+        self.assertFalse(classified["installer_completed"])
+        self.assertIn("cabinet.dll.CreateDecompressor",
+                      classified["missing_api_errors"][0])
+
+    def test_nonzero_parent_exit_is_not_marked_success(self):
+        classified = probe.classify_installer_logs("", "unknown error", 42)
+        self.assertEqual(classified["status"], "installer_nonzero_exit")
+        self.assertFalse(classified["installer_completed"])
+
     def test_explicit_run_uses_disposable_prefix_not_real_game(self):
         from subprocess import CompletedProcess
         def fake_run(command, **kwargs):
