@@ -73,7 +73,7 @@ class Hip7SmokeTests(unittest.TestCase):
                         self.assertEqual(env["SteamAppId"], "0")
                         self.assertIn("/fake/rocm/lib", env["LD_LIBRARY_PATH"])
                         (Path(command[2]).parent / "hip7-smoke-pass.txt").write_text(
-                            "PASS: Wine PE -> Unix HIP -> GPU 2D round-trip\\n")
+                            "PASS: Wine PE -> Unix HIP -> GPU 2D round-trip\n")
                     return result
                 run.side_effect = fake_run
                 report = smoke.smoke(Path(work), proton=runner)
