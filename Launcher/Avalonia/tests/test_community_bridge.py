@@ -529,6 +529,56 @@ class BridgeTests(unittest.TestCase):
             '{"neural_runtime":"daniel","daniel":null}')
         self.assertFalse(bridge.package_is_ready(pkg, "0.6.0", host))
 
+    def _fake_verified_bridge_source(self):
+        src = self.root / "verified-source"
+        hashes = []
+        for name in bridge._ALL_RELEASE_BINARIES:
+            target = src / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            data = (b"MZ" if name.endswith(".dll") else b"\\x7fELF") + name.encode()
+            target.write_bytes(data)
+            hashes.append(f"{bridge.file_hash(target)}  {name}")
+        (src / "BINARY-SHA256SUMS").write_text("\\n".join(hashes) + "\\n")
+        build = src / "linux/build.sh"
+        build.write_text("#!/bin/sh\\nexit 0\\n")
+        return src
+
+    def test_experimental_hip7_rebuild_stages_both_halves_and_retains_dx12(self):
+        src = self._fake_verified_bridge_source()
+        original_dx12 = [bridge.file_hash(src / name) for name in
+                         bridge._ALL_RELEASE_BINARIES[:2]]
+        def successful_build(_command, **kwargs):
+            output = Path(kwargs["env"]["AMDNR_BUILD_DIR"])
+            for name in bridge._HIP_BRIDGE_BINARIES:
+                target = output / Path(name).relative_to("linux/build")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes((b"MZ" if name.endswith(".dll")
+                                    else b"\\x7fELF") + b"compiled")
+            return subprocess.CompletedProcess(_command, 0, stdout="built", stderr="")
+        with (patch.object(bridge, "apply_neuralhub_hip_exports", return_value=True),
+              patch.object(bridge.subprocess, "run", side_effect=successful_build)):
+            result = bridge.rebuild_private_hip7_bridge(src)
+        self.assertEqual(result["source"], "locally_compiled_experimental")
+        self.assertEqual(len(result["exports"]), 7)
+        self.assertEqual([bridge.file_hash(src / name) for name in
+                          bridge._ALL_RELEASE_BINARIES[:2]], original_dx12)
+        manifest = (src / "BINARY-SHA256SUMS").read_text()
+        for name in bridge._HIP_BRIDGE_BINARIES:
+            self.assertIn(f"{bridge.file_hash(src / name)}  {name}", manifest)
+
+    def test_failed_hip7_compilation_keeps_verified_release_binaries(self):
+        src = self._fake_verified_bridge_source()
+        expected = (src / "BINARY-SHA256SUMS").read_bytes()
+        first = bridge.file_hash(src / bridge._HIP_BRIDGE_BINARIES[0])
+        with (patch.object(bridge, "apply_neuralhub_hip_exports", return_value=True),
+              patch.object(bridge.subprocess, "run",
+                           return_value=subprocess.CompletedProcess(
+                               ["bash"], 1, stdout="", stderr="missing winegcc"))):
+            with self.assertRaisesRegex(ValueError, "build failed"):
+                bridge.rebuild_private_hip7_bridge(src)
+        self.assertEqual((src / "BINARY-SHA256SUMS").read_bytes(), expected)
+        self.assertEqual(bridge.file_hash(src / bridge._HIP_BRIDGE_BINARIES[0]), first)
+
     def test_neuralhub_hip_generator_patch_is_idempotent_and_guarded(self):
         src = self.root / "source"
         script = src / "linux/bridge/generate.py"
