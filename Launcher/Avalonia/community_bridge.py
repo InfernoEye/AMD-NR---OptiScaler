@@ -654,7 +654,7 @@ def rebuild_private_hip7_bridge(src: Path) -> dict:
                 raise ValueError("HIP7 build did not produce: " + name)
             with path.open("rb") as stream:
                 magic = stream.read(4)
-            expected = b"MZ" if name.endswith(".dll") else b"\\x7fELF"
+            expected = b"MZ" if name.endswith(".dll") else b"\x7fELF"
             if not magic.startswith(expected):
                 raise ValueError("HIP7 build produced invalid PE/ELF binary: " + name)
             produced[name] = file_hash(path)
@@ -741,21 +741,26 @@ def prepare(compiler: Path, runtime: str = "lmxxf",
         dependency_actions.append("Applied reviewed libelf1 0.188 pin to private upstream fetch script")
     if apply_current_amdnr_pin(src, host):
         dependency_actions.append(f"Configured reviewed AMDNR {host} host profile")
-    if experimental_hip7:
-        rebuilt = rebuild_private_hip7_bridge(src)
-        dependency_actions.append(
-            "Locally compiled experimental HIP7 PE/Unix bridge; "
-            "NeuralHub D3D12 interop remains unavailable")
-    command = [interpreter, str(src / "linux/setup.py"), "prepare",
-               "--compiler", str(compiler.resolve()),
-               "--output", str(prepared_path(runtime, host)),
-               "--cache", str(cache_dir() / "upstream-cache")]
-    if runtime != "lmxxf":
-        command.extend(["--daniel-runtime", runtime])
-    # Running third-party GPL setup code requires the user's separate Prepare
-    # click. It fetches pinned upstream AMDNR/ROCm assets into our private cache.
-    finished = subprocess.run(command, cwd=src, text=True, capture_output=True,
-                              timeout=2400, check=False)
+    # Build experimental HIP7 in an isolated copy. The normal trusted release
+    # source and its prebuilt checksum manifest must remain unchanged.
+    with tempfile.TemporaryDirectory(prefix="amdnr-stage-", dir=cache_dir()) as work:
+        staging_source = src
+        if experimental_hip7:
+            staging_source = Path(work) / SOURCE_ROOT
+            shutil.copytree(src, staging_source, symlinks=False)
+            rebuilt = rebuild_private_hip7_bridge(staging_source)
+            dependency_actions.append(
+                "Locally compiled experimental HIP7 PE/Unix bridge; "
+                "NeuralHub D3D12 interop remains unavailable")
+        command = [interpreter, str(staging_source / "linux/setup.py"), "prepare",
+                   "--compiler", str(compiler.resolve()),
+                   "--output", str(prepared_path(runtime, host)),
+                   "--cache", str(cache_dir() / "upstream-cache")]
+        if runtime != "lmxxf":
+            command.extend(["--daniel-runtime", runtime])
+        # Running reviewed third-party GPL setup requires explicit Prepare.
+        finished = subprocess.run(command, cwd=staging_source, text=True,
+                                  capture_output=True, timeout=2400, check=False)
     if finished.returncode:
         raise ValueError("Community setup failed (exit %d): %s" %
                          (finished.returncode, (finished.stdout + "\n" + finished.stderr)[-5000:]))
