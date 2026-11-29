@@ -42,7 +42,13 @@ def _installer_inventory(installer: Path | None) -> dict:
         if stream.read(2) != b"MZ":
             raise ValueError("Installer is not a Windows PE-format file.")
         stream.seek(0)
-        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        hasher = hashlib.sha256()
+        while True:
+            chunk = stream.read(1024 * 1024)
+            if not chunk:
+                break
+            hasher.update(chunk)
+        digest = hasher.hexdigest()
     return {
         "provided": True, "path": str(installer.resolve()),
         "filename": installer.name, "size_bytes": size,
