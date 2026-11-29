@@ -322,7 +322,7 @@ class BridgeTests(unittest.TestCase):
             f"lmxxf archive: upstream, SHA-256 {bridge.LMXXF_SHA256}\n")
         (bundle / "components.json").write_text(json.dumps({"neural_runtime": "lmxxf"}))
         with self.assertRaisesRegex(ValueError, "original verified staging package"):
-            bridge.switch_version(exe, True, "lmxxf", "0.3.5.8.28")
+            bridge.switch_version(exe, True, "lmxxf", bridge.DEFAULT_HOST_VERSION)
 
 
     def test_version_switch_uses_manager_and_rolls_back_after_target_failure(self):
