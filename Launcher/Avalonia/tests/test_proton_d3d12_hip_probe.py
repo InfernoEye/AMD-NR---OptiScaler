@@ -22,6 +22,9 @@ class D3D12HipProbeTests(unittest.TestCase):
         self.assertIn("D3D12_HEAP_FLAG_SHARED", src)
         self.assertIn("hipExternalMemoryHandleTypeD3D12Resource", src)
         self.assertIn("HIP imported buffer readback mismatch", src)
+        self.assertIn("external.size = allocation_bytes;", src)
+        self.assertIn("const unsigned long long allocation_bytes = 65536;", src)
+        self.assertNotIn("ID3D12Device_GetResourceAllocationInfo(", src)
 
     def test_hip_import_requires_verified_package_before_processes(self):
         with tempfile.TemporaryDirectory() as work:
