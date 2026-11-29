@@ -454,14 +454,16 @@ UPDATED_LMXXF_ENTRY = (
 )
 
 
-def apply_current_amdnr_pin(src: Path) -> bool:
-    """Opt into a digest-pinned native lmxxf AMDNR host, not NeuralHub.
+def apply_current_amdnr_pin(src: Path, host: str = DEFAULT_HOST_VERSION) -> bool:
+    """Configure a reviewed AMDNR host in the private, verified bridge source.
 
-    Preserve the Linux bridge's old host whitelist and add one reviewed tuple.
-    Refuse to modify unexpected private source or skip a hash check.
+    Older hosts are already SHA-256 pinned by upstream. Our newest host adds a
+    reviewed digest and separate lmxxf tuple. The upstream setup default is
+    changed only between known versions, never arbitrary user input.
     """
+    host = validate_host(host)
     if VERSION != "0.3.7":
-        raise ValueError("Current AMDNR adapter only applies to Linux bridge v0.3.7")
+        raise ValueError("Host compatibility patches are reviewed for bridge v0.3.7 only.")
     manager = src / "linux/manage.py"
     setup = src / "linux/setup.py"
     for path in (manager, setup):
@@ -469,24 +471,30 @@ def apply_current_amdnr_pin(src: Path) -> bool:
             raise ValueError(f"Missing regular verified upstream script: {path.name}")
     original_manager = manager.read_text(encoding="utf-8")
     original_setup = setup.read_text(encoding="utf-8")
-    if (original_manager.count(UPDATED_HOST_ENTRY) == 1 and
-            original_manager.count(UPDATED_LMXXF_ENTRY) == 1 and
-            original_setup.count(UPDATED_DEFAULT_HOST) == 1 and
-            UPSTREAM_DEFAULT_HOST not in original_setup):
-        return False
-    if (original_manager.count(UPSTREAM_HOST_ENTRY) != 1 or
-            original_manager.count(UPSTREAM_LMXXF_ENTRY) != 1 or
-            UPDATED_HOST_ENTRY in original_manager or
-            UPDATED_LMXXF_ENTRY in original_manager or
-            original_setup.count(UPSTREAM_DEFAULT_HOST) != 1):
+    if original_manager.count(UPSTREAM_HOST_ENTRY) != 1 or original_manager.count(UPSTREAM_LMXXF_ENTRY) != 1:
         raise ValueError("Unexpected upstream host-staging interface; refusing current AMDNR override.")
-    amended_manager = original_manager.replace(
-        UPSTREAM_HOST_ENTRY, UPSTREAM_HOST_ENTRY + "\n" + UPDATED_HOST_ENTRY, 1
-    ).replace(UPSTREAM_LMXXF_ENTRY, UPDATED_LMXXF_ENTRY, 1)
-    amended_setup = original_setup.replace(UPSTREAM_DEFAULT_HOST, UPDATED_DEFAULT_HOST, 1)
-    # Both files live solely under the already checksum-verified private source.
+    amended_manager = original_manager
+    if host == DEFAULT_HOST_VERSION:
+        if UPDATED_HOST_ENTRY not in amended_manager:
+            amended_manager = amended_manager.replace(
+                UPSTREAM_HOST_ENTRY, UPSTREAM_HOST_ENTRY + "\n" + UPDATED_HOST_ENTRY, 1)
+        if UPDATED_LMXXF_ENTRY not in amended_manager:
+            amended_manager = amended_manager.replace(
+                UPSTREAM_LMXXF_ENTRY, UPDATED_LMXXF_ENTRY, 1)
+    # Verify older profiles are actually supported by the upstream source,
+    # even if the Python registry was altered independently.
+    elif f'"{HOST_SPECS[host]["sha256"]}": "{host}"' not in amended_manager:
+        raise ValueError("Selected version is not in the reviewed upstream host registry.")
+    match = re.search(r'^RELEASE_VERSION = "([^"]+)"$', original_setup, re.MULTILINE)
+    if not match or match.group(1) not in HOST_SPECS:
+        raise ValueError("Unexpected upstream setup release default; refusing modification.")
+    revised_setup = original_setup[:match.start()] + f'RELEASE_VERSION = "{host}"' + original_setup[match.end():]
+    if amended_manager == original_manager and revised_setup == original_setup:
+        return False
+    # Change only privately extracted, pinned scripts. Preparation itself
+    # verifies SHA-256 and the host's runtime pass digests.
     manager.write_text(amended_manager, encoding="utf-8")
-    setup.write_text(amended_setup, encoding="utf-8")
+    setup.write_text(revised_setup, encoding="utf-8")
     return True
 
 
