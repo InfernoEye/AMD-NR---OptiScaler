@@ -26,7 +26,8 @@ KNOWN_LOCAL_SHA256 = "a8923446226db558c1c4662e0308b37ec9bf17f0c89a6fd70703e0b67f
 LAB_NAME = "neuralhub09-webview-lab-v1"
 MARKER_NAME = ".neuralhub09-lab.json"
 WEBVIEW_REG_KEY = r"HKCU\Software\Wine\AppDefaults\msedgewebview2.exe"
-INTERESTING = ("neuralhub", "danielblnc", "dlssnr", "dlss-nr", "webview2", "edgewebview")
+INTERESTING = ("neuralhub", "danielblnc", "dlssnr", "dlss-nr")
+WEBVIEW_FILES = ("msedgewebview2.exe", "webview2loader.dll")
 MAX_INVENTORY = 150
 
 
@@ -161,7 +162,10 @@ def inventory(root: Path) -> dict:
     drive = root / "compatdata" / "pfx" / "drive_c"
     matches: list[str] = []
     if drive.is_dir() and not drive.is_symlink():
-        for base in ("Program Files", "Program Files (x86)", "users"):
+        # User/AppData and the vendor's app come first; WebView2 has
+        # hundreds of runtime files and must not hide NeuralHub results.
+        webview_hits = 0
+        for base in ("users", "Program Files", "Program Files (x86)"):
             folder = drive / base
             if not folder.is_dir() or folder.is_symlink():
                 continue
@@ -173,10 +177,14 @@ def inventory(root: Path) -> dict:
                     if p.is_symlink():
                         continue
                     relative = p.relative_to(drive).as_posix()
-                    if any(token in relative.lower() for token in INTERESTING):
+                    lower = relative.lower()
+                    if any(token in lower for token in INTERESTING):
                         matches.append(relative)
-                        if len(matches) >= MAX_INVENTORY:
-                            break
+                    elif name.lower() in WEBVIEW_FILES and webview_hits < 8:
+                        matches.append(relative)
+                        webview_hits += 1
+                    if len(matches) >= MAX_INVENTORY:
+                        break
                 if len(matches) >= MAX_INVENTORY:
                     break
             if len(matches) >= MAX_INVENTORY:
