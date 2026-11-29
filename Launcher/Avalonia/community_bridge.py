@@ -639,6 +639,115 @@ def install(exe: Path, approved: bool, runtime: str = "lmxxf", *,
             "output": finished.stdout[-1600:]}
 
 
+def switch_version(exe: Path, approved: bool, runtime: str,
+                   host: str = DEFAULT_HOST_VERSION) -> dict:
+    """Switch an installed bridge to a staged, pinned AMDNR host with rollback.
+
+    The new package and the exact installed host/runtime recovery package are
+    verified *before* touching any game files. Upstream's recorded manager
+    restores the original hooks, then installs the selected package. If the
+    second step fails, the previous staged package is reinstalled. Previously
+    migrated game files remain in their on-disk recovery snapshot.
+    """
+    host, runtime = validate_pair(host, runtime)
+    if not approved:
+        raise ValueError("AMDNR version changes require explicit installation approval.")
+    folder = _game_directory(exe)
+    report = status(exe, runtime, host)
+    if not report["community_installed"] or report.get("migration_pending"):
+        raise ValueError("A healthy, managed installed Linux bridge is needed for an update.")
+    old_host = report.get("installed_host_version")
+    old_runtime = report.get("installed_runtime")
+    if old_host not in HOST_SPECS or old_runtime not in compatible_runtimes(old_host):
+        raise ValueError("Installed bridge version/runtime could not be verified. "
+                         "Use the managed recovery tools rather than replacing unknown files.")
+    if (old_host, old_runtime) == (host, runtime):
+        return {"updated": False, "reason": "The selected host and runtime are already installed.",
+                "host_version": host, "selected_runtime": runtime}
+    current = prepared_path(old_runtime, old_host)
+    requested = prepared_path(runtime, host)
+    if not package_is_ready(requested, runtime, host):
+        raise ValueError("Prepare the chosen AMDNR version before starting the update.")
+    if not package_is_ready(current, old_runtime, old_host):
+        raise ValueError("Rollback requires the original verified staging package for AMDNR " +
+                         old_host + " / " + old_runtime + ". Restore it before updating.")
+    record = folder / OWN_RECORD
+    if not record.is_file() or record.is_symlink() or record.stat().st_size > 4 * 1024 * 1024:
+        raise ValueError("Missing or unsafe managed bridge installation record.")
+    data = json.loads(record.read_text(encoding="utf-8"))
+    if data.get("version") != 1 or not isinstance(data.get("launcher"), dict):
+        raise ValueError("Bridge installation record cannot be verified for an update.")
+    manager = source_path() / "linux/manage.py"
+    if not manager.is_file() or manager.is_symlink():
+        raise ValueError("Reviewed bridge manager is missing.")
+    from launcher_maintenance import _ensure_not_running
+    _ensure_not_running(exe)
+    # Prevent an updated host from silently clobbering independently tracked
+    # add-on files. Their checkboxes and managed backup records remain valid.
+    from amdnr_launcher import _component_records
+    owned = set()
+    for entry in _component_records(exe).values():
+        if isinstance(entry, dict):
+            owned.update(entry.get("files", {}))
+            owned.update(entry.get("replaced", {}))
+    if owned:
+        overlap = set()
+        for candidate in requested.rglob("*"):
+            if candidate.is_file():
+                relative = candidate.relative_to(requested).as_posix()
+                if relative == "winmm.dll":
+                    relative = data["launcher"].get("proxy_name", "winmm.dll")
+                if relative in owned:
+                    overlap.add(relative)
+        if overlap:
+            raise ValueError("The chosen AMDNR host overlaps tracked add-on files: " +
+                             ", ".join(sorted(overlap)[:12]) +
+                             ". Uncheck/remove those add-ons first to retain their backups.")
+    # Keep a recovery copy of changed managed bridge bytes even though the
+    # upstream manager is explicitly asked to restore with --force.
+    from bridge_force_remove import preserve_changed_bridge_files
+    preserved = preserve_changed_bridge_files(folder, data)
+    remove_command = [sys.executable, str(manager), "uninstall", str(folder), "--force"]
+    remove_result = subprocess.run(remove_command, cwd=source_path(), text=True,
+                                   capture_output=True, timeout=300)
+    if remove_result.returncode:
+        raise ValueError("AMDNR update stopped before installation: the old bridge could not "
+                         "be restored. Recovery bytes: " + str(preserved.get("snapshot")) +
+                         "\n" + (remove_result.stdout + remove_result.stderr)[-2500:])
+    def stage_install(package: Path):
+        return subprocess.run(
+            [sys.executable, str(manager), "install", str(package), str(folder),
+             "--exe", str(exe.resolve()), "--proxy", "auto"],
+            cwd=source_path(), text=True, capture_output=True, timeout=300)
+    try:
+        finished = stage_install(requested)
+        if finished.returncode:
+            raise ValueError((finished.stdout + "\n" + finished.stderr)[-3000:])
+    except Exception as error:
+        # Never leave this without attempting recovery. On failure, include
+        # both failures and point to retained staged packages and backups.
+        try:
+            rollback = stage_install(current)
+        except Exception as rollback_error:
+            raise ValueError("AMDNR update failed; rollback also raised an error. "
+                             f"Old verified package: {current}; changed-file snapshot: "
+                             f"{preserved.get('snapshot')}. Cause: {error}; "
+                             f"rollback: {rollback_error}") from error
+        if rollback.returncode:
+            raise ValueError("AMDNR update failed; previous version could not be reinstalled. "
+                             f"Old verified package: {current}; recovery snapshot: "
+                             f"{preserved.get('snapshot')}. Install error: {error}; "
+                             "rollback error: " + rollback.stderr[-1500:]) from error
+        raise ValueError(f"AMDNR update failed; previous AMDNR {old_host} / {old_runtime} "
+                         "was restored automatically. New install error: " + str(error)) from error
+    return {"updated": True, "old_host_version": old_host, "host_version": host,
+            "old_runtime": old_runtime, "selected_runtime": runtime,
+            "previous_package": str(current), "new_package": str(requested),
+            "preserved_modified": preserved, "steam_modified": False,
+            "note": "The current Steam launch option remains unchanged; only the managed "
+                    "AMDNR host/runtime was replaced. Proton compatibility is not guaranteed."}
+
+
 def steam_launch_preview(exe: Path, *, steam_report: dict | None = None,
                          manual_options: str | None = None) -> dict:
     """Read-only bridge launch preview using Steam's active userdata when unambiguous.
