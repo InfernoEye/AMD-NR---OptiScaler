@@ -22,6 +22,21 @@ class Hip7SmokeTests(unittest.TestCase):
         self.assertIn('strcpy(slash + 1, "hip7-smoke-pass.txt")', code)
         self.assertIn('fopen(marker, "wb")', code)
 
+    def test_extended_hip7_source_checks_all_neuralhub_exports(self):
+        code = smoke.smoke_source(extended=True)
+        for symbol in ("hipCreateTextureObject", "hipDestroyTextureObject",
+                       "hipMallocPitch", "hipMemcpy2D", "hipMemset2D",
+                       "hipMemset2DAsync", "hipMemsetD16Async"):
+            self.assertIn('GetProcAddress(dll, "' + symbol + '")', code)
+        self.assertIn('resource.resType = 3;', code)
+        self.assertIn('create_texture(&object, &resource, &texture, NULL)', code)
+        self.assertIn('destroy_texture(object)', code)
+        self.assertIn('hipDeviceSynchronize after D16 async', code)
+        self.assertIn('hipMemsetD16Async readback mismatch', code)
+        self.assertIn('hip7-extended-status.txt', code)
+        self.assertIn("GPU HIP7 extended round-trip", code)
+        self.assertNotIn("GPU HIP7 extended round-trip", smoke.smoke_source())
+
     def test_windows_pe_dll_placed_beside_temporary_executable(self):
         source = SCRIPT.read_text(encoding="utf-8")
         self.assertIn('shutil.copy2(dll, tmp / "amdhip64_7.dll")', source)
@@ -82,6 +97,36 @@ class Hip7SmokeTests(unittest.TestCase):
                 self.assertFalse(report["stdout_pass"])
                 self.assertEqual(report["proton"], str(runner))
                 self.assertEqual(run.call_count, 2)
+
+    def test_extended_mode_does_not_accept_old_basic_marker(self):
+        with tempfile.TemporaryDirectory() as work:
+            runner = Path(work) / "proton"
+            runner.write_text("#!/bin/sh\\n")
+            runner.chmod(0o755)
+            with (
+                patch.object(smoke, "validate_package",
+                             return_value=(Path("/fake/amdhip64_7.dll"),
+                                           Path("/fake/x86_64-unix/amdhip64_7.so"),
+                                           Path("/fake/rocm/lib/libamdhip64.so.7"))),
+                patch.object(smoke.shutil, "which", return_value="/usr/bin/winegcc"),
+                patch.object(smoke.shutil, "copy2"),
+                patch.object(smoke.subprocess, "run") as run,
+            ):
+                def mock_run(command, **kwargs):
+                    result = type("Result", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+                    if "winegcc" in command[0]:
+                        Path(command[command.index("-o") + 1]).write_bytes(b"MZok")
+                    else:
+                        (Path(command[2]).parent / "hip7-smoke-pass.txt").write_text(
+                            "PASS: Wine PE -> Unix HIP -> GPU 2D round-trip\\n")
+                        (Path(command[2]).parent / "hip7-extended-status.txt").write_text(
+                            "hipCreateTextureObject: 98\\n")
+                    return result
+                run.side_effect = mock_run
+                report = smoke.smoke(Path(work), proton=runner, extended=True)
+                self.assertFalse(report["passed"])
+                self.assertFalse(report["gpu_validation_marker"])
+                self.assertIn("hipCreateTextureObject", report["extended_status"])
 
     def test_incompatible_binary_receipt_is_rejected(self):
         with tempfile.TemporaryDirectory() as work:
