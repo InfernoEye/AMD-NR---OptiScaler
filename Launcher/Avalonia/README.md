@@ -454,6 +454,31 @@ An exported symbol is not enough: only a successful `--call-api` test
 shows that this isolated entry point can create a decompressor. It does
 not prove the full NeuralHub installer or GPU code can run.
 
+### Compare Proton runners for genuine Windows Compression API behavior
+
+A Wine build that exports `CreateDecompressor` may still only
+provide an incomplete stub: recent Wine source includes placeholder
+compression handlers. To avoid false positives, the optional
+`--roundtrip` stage uses the Windows Compression API in buffer mode
+to compress a repeated 4096-byte pattern with MSZIP (algorithm 2),
+requires the output to be **smaller** than input, then invokes
+`Decompress` and verifies the original bytes. This detects stub
+implementations that merely copy inputs. The guest produces a
+temporary marker file because Proton may not forward guest stdout.
+
+Use separately for any installed runner:
+
+```bash
+python3 Launcher/Avalonia/tools/proton_cabinet_compression_probe.py \\
+  --proton "$HOME/.local/share/Steam/compatibilitytools.d/GE-Proton11-13/proton" \\
+  --roundtrip
+```
+
+The test uses temporary compatdata and never starts NeuralHub or
+modifies installed Proton/game files. A successful roundtrip proves
+only this Compression API behavior, not installer or neural rendering
+compatibility.
+
 ### NeuralHub 0.9 original Windows installer: isolated Proton smoke test
 
 After the read-only NeuralHub 0.9 preflight, a separate experimental
