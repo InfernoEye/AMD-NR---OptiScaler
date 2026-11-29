@@ -484,6 +484,17 @@ class BridgeTests(unittest.TestCase):
         marker.write_text("legacy build")
         self.assertFalse(bridge.package_is_ready(package))
 
+    def test_legacy_hosts_do_not_offer_missing_lmxxf_runtime(self):
+        for host in ("0.3.4.2", "0.3.5.5R4", "0.3.5.6", "0.3.5.8"):
+            with self.subTest(host=host):
+                self.assertNotIn("lmxxf", bridge.compatible_runtimes(host))
+                with self.assertRaises(ValueError):
+                    bridge.validate_pair(host, "lmxxf")
+        catalog = {item["version"]: item for item in bridge.hosts_catalog()["hosts"]}
+        self.assertEqual(catalog["0.3.4.2"]["default_runtime"], "0.5.0")
+        self.assertEqual(catalog["0.3.5.8"]["default_runtime"], "0.6.0")
+        self.assertEqual(catalog[bridge.DEFAULT_HOST_VERSION]["default_runtime"], "lmxxf")
+
     def test_current_amdnr_host_pin_is_separate_from_bridge_version(self):
         self.assertEqual(bridge.VERSION, "0.3.7")
         self.assertEqual(bridge.HOST_VERSION, "0.3.5.8.29")
