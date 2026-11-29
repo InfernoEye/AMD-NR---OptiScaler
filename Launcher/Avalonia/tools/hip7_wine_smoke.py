@@ -81,6 +81,19 @@ int main(void) {
     int free_result = release(device);
     REQUIRE(result == 0, "hipMemset2D/hipMemcpy2D GPU round-trip");
     REQUIRE(free_result == 0, "hipFree");
+    /* Proton can redirect guest stdout/stderr to its own log. Record
+       the actual GPU validation beside this disposable executable. */
+    char marker[MAX_PATH];
+    DWORD length = GetModuleFileNameA(NULL, marker, sizeof(marker));
+    REQUIRE(length > 0 && length < sizeof(marker), "GetModuleFileNameA");
+    char *slash = strrchr(marker, '\\\\');
+    REQUIRE(slash != NULL, "test executable location");
+    strcpy(slash + 1, "hip7-smoke-pass.txt");
+    FILE *report = fopen(marker, "wb");
+    REQUIRE(report != NULL, "open GPU validation marker");
+    int wrote = fputs("PASS: Wine PE -> Unix HIP -> GPU 2D round-trip\\n", report);
+    int closed = fclose(report);
+    REQUIRE(wrote >= 0 && closed == 0, "write GPU validation marker");
     puts("PASS: Wine PE -> Unix HIP -> GPU 2D round-trip");
     return 0;
 }
@@ -172,6 +185,14 @@ def smoke(package: Path, *, wine: str = "wine", compiler: str = "winegcc",
             command = [wine, str(target)]
         result = subprocess.run(command, cwd=tmp, env=env,
                                 text=True, capture_output=True, timeout=timeout)
+        # Proton often redirects a Windows process's stdout and stderr to
+        # its internal logging sink. A fresh marker written only after the
+        # actual GPU readback is a stronger success signal than exit code 0.
+        marker = tmp / "hip7-smoke-pass.txt"
+        marker_passed = (marker.is_file() and not marker.is_symlink() and
+                         marker.read_text(encoding="ascii").strip() ==
+                         "PASS: Wine PE -> Unix HIP -> GPU 2D round-trip")
+        stdout_passed = "PASS: Wine PE -> Unix HIP -> GPU 2D round-trip" in result.stdout
         # Keep relevant Wine diagnostics before/after the failure, not just
         # the last noisy prefix-startup messages.
         lines = result.stderr.splitlines()
@@ -180,9 +201,10 @@ def smoke(package: Path, *, wine: str = "wine", compiler: str = "winegcc",
                     "cannot load", "import_dll", "libamdhip")
         selected = [line[:1000] for line in lines if any(
             term in line.lower() for term in keywords)]
-        return {"passed": result.returncode == 0 and
-                "PASS: Wine PE -> Unix HIP -> GPU 2D round-trip" in result.stdout,
+        return {"passed": result.returncode == 0 and marker_passed,
                 "returncode": result.returncode,
+                "gpu_validation_marker": marker_passed,
+                "stdout_pass": stdout_passed,
                 "stdout": result.stdout[-4500:],
                 "stderr": result.stderr[-2000:],
                 "relevant_wine_log": selected[-35:],
