@@ -256,7 +256,17 @@ def probe(proton: Path, *, package: Path | None = None,
         raise ValueError("--import-hip requires --package with the verified HIP7 bridge.")
     if not shutil.which(compiler):
         raise ValueError("winegcc compiler required.")
+    # A verified AMDNR package already carries its own patched vkd3d
+    # pair. Stage it only beside the disposable PE to compare against
+    # Proton's built-in vkd3d without changing the installed runner.
     prepared = verify_package(package) if package is not None else None
+    d3d12_pair = None
+    if prepared:
+        resolved = package.expanduser().resolve(strict=True)
+        pair = (resolved / "d3d12.dll", resolved / "d3d12core.dll")
+        if not all(x.is_file() and not x.is_symlink() for x in pair):
+            raise ValueError("Verified package is missing its D3D12 DLL pair.")
+        d3d12_pair = pair
     with tempfile.TemporaryDirectory(prefix="amdnr-d3d12-hip-") as work:
         scratch = Path(work)
         source = scratch / "probe.c"
@@ -286,11 +296,16 @@ def probe(proton: Path, *, package: Path | None = None,
             "XDG_CONFIG_HOME": str(scratch / "config"),
             "WINEDEBUG": "-all,+loaddll",
         })
-        if prepared:
+        if d3d12_pair:
+            for source_dll in d3d12_pair:
+                shutil.copy2(source_dll, scratch / source_dll.name)
+            env["WINEDLLOVERRIDES"] = "d3d12=n,b;d3d12core=n,b"
+        if import_hip:
+            assert prepared is not None
             dll, unix, hip = prepared
             shutil.copy2(dll, scratch / "amdhip64_7.dll")
             env["WINEDLLPATH"] = str(unix.parent.parent)
-            env["WINEDLLOVERRIDES"] = "amdhip64_7=b,n"
+            env["WINEDLLOVERRIDES"] += ";amdhip64_7=b,n"
             env["AMDNR_HIP_LIBRARY"] = str(hip)
             env["AMDNR_HIP_TRACE"] = "1"
             env["LD_LIBRARY_PATH"] = str(hip.parent) + (
@@ -316,6 +331,10 @@ def probe(proton: Path, *, package: Path | None = None,
             "stage": stage,
             "shared_handle_details": handle_details_text,
             "import_hip_requested": import_hip,
+            "private_vkd3d_requested": d3d12_pair is not None,
+            "private_vkd3d_load_log": [line[-450:] for line in result.stderr.splitlines()
+                                       if ("d3d12.dll" in line.lower() or
+                                           "d3d12core.dll" in line.lower())][-12:],
             "proton": str(proton),
             "stderr_tail": result.stderr[-2500:],
             "temporary_prefix": True,
@@ -328,7 +347,8 @@ def probe(proton: Path, *, package: Path | None = None,
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--proton", type=Path, required=True)
-    parser.add_argument("--package", type=Path)
+    parser.add_argument("--package", type=Path,
+                        help="Use verified package's private D3D12 DLL pair only in scratch; also required for HIP import")
     parser.add_argument("--import-hip", action="store_true",
                         help="Experimental D3D12 shared handle -> HIP import and readback")
     parser.add_argument("--compiler", default="winegcc")
