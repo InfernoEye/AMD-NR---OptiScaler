@@ -20,6 +20,9 @@ class D3D12HipProbeTests(unittest.TestCase):
                        "hipDestroyExternalMemory", "d3d12-hip-stage.txt"):
             self.assertIn(symbol, src)
         self.assertIn("D3D12_HEAP_FLAG_SHARED", src)
+        self.assertIn("#define INITGUID\n#include <windows.h>", src)
+        self.assertIn("&IID_ID3D12Device", src)
+        self.assertIn("&IID_ID3D12Resource", src)
         self.assertIn("hipExternalMemoryHandleTypeD3D12Resource", src)
         self.assertIn("HIP imported buffer readback mismatch", src)
         self.assertIn("external.size = allocation_bytes;", src)
