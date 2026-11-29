@@ -233,6 +233,86 @@ class BridgeTests(unittest.TestCase):
             bridge.check_releases(opener=lambda *_a, **_kw: Response(
                 b"x" * (256 * 1024 + 1), "https://api.github.com/releases"))
 
+
+    def test_version_catalog_supports_reviewed_hosts_with_host_specific_runtimes(self):
+        catalog = bridge.hosts_catalog()
+        versions = {item["version"]: item for item in catalog["hosts"]}
+        self.assertIn("0.3.5.8.28", versions)
+        self.assertIn("0.3.5.8R2", versions)
+        self.assertIn("0.3.4.2", versions)
+        self.assertIn("0.6.0", versions["0.3.5.8R2"]["runtime_choices"])
+        self.assertNotIn("0.6.0", versions["0.3.4.2"]["runtime_choices"])
+        self.assertIn("0.5.0", versions["0.3.4.2"]["runtime_choices"])
+        with self.assertRaisesRegex(ValueError, "reviewed"):
+            bridge.validate_host("99.0.0")
+        with self.assertRaisesRegex(ValueError, "Unsupported neural runtime"):
+            bridge.validate_pair("0.3.4.2", "0.6.0")
+        self.assertNotEqual(bridge.prepared_path("lmxxf", "0.3.5.8"),
+                            bridge.prepared_path("lmxxf", "0.3.5.8R2"))
+
+    def test_old_amd_nr_host_receipt_and_source_version_are_detected(self):
+        host = "0.3.5.8R2"
+        pkg = bridge.prepared_path("lmxxf", host)
+        bundle = pkg / "amdnr-linux"
+        bundle.mkdir(parents=True)
+        (bundle / "run.sh").write_text("run")
+        (pkg / "d3d12.dll").write_bytes(b"stub")
+        spec = bridge.HOST_SPECS[host]
+        (bundle / "SOURCE.txt").write_text(
+            f"Host/runtime: AMDNR {host}, upstream\n"
+            f"Archive SHA-256: {spec['sha256']}\n"
+            f"lmxxf archive: upstream, SHA-256 {spec['lmxxf'][1]}\n")
+        (bundle / "components.json").write_text(json.dumps({"neural_runtime": "lmxxf"}))
+        self.assertTrue(bridge.package_is_ready(pkg, "lmxxf", host))
+        self.assertFalse(bridge.package_is_ready(pkg, "lmxxf", "0.3.5.8"))
+        exe = self.exe()
+        game_bundle = exe.parent / "amdnr-linux"
+        game_bundle.mkdir()
+        (game_bundle / "run.sh").write_text("game wrapper")
+        (game_bundle / "SOURCE.txt").write_bytes((bundle / "SOURCE.txt").read_bytes())
+        (game_bundle / "components.json").write_text(json.dumps({"neural_runtime": "lmxxf"}))
+        report = bridge.status(exe, host=host)
+        self.assertEqual(report["installed_host_version"], host)
+        self.assertEqual(report["installed_runtime"], "lmxxf")
+        self.assertTrue(report["prepared"])
+
+    def test_older_hosts_reuse_verified_upstream_setup_and_can_switch_pin(self):
+        src = self.root / "source"
+        manager = src / "linux/manage.py"
+        setup = src / "linux/setup.py"
+        manager.parent.mkdir(parents=True)
+        host = "0.3.5.8R2"
+        manager.write_text(
+            "RELEASES = {\n" + bridge.UPSTREAM_HOST_ENTRY + "\n" +
+            f'    "{bridge.HOST_SPECS[host]["sha256"]}": "{host}",' +
+            "\n}\n" + bridge.UPSTREAM_LMXXF_ENTRY + "\n}\n")
+        setup.write_text(bridge.UPSTREAM_DEFAULT_HOST + "\n")
+        self.assertTrue(bridge.apply_current_amdnr_pin(src, host))
+        self.assertIn(f'RELEASE_VERSION = "{host}"', setup.read_text())
+        self.assertNotIn(bridge.UPDATED_HOST_ENTRY, manager.read_text())
+        self.assertFalse(bridge.apply_current_amdnr_pin(src, host))
+        self.assertTrue(bridge.apply_current_amdnr_pin(src))
+        self.assertIn(bridge.UPDATED_HOST_ENTRY, manager.read_text())
+        self.assertIn(bridge.UPDATED_DEFAULT_HOST, setup.read_text())
+        self.assertTrue(bridge.apply_current_amdnr_pin(src, host))
+        self.assertIn(f'RELEASE_VERSION = "{host}"', setup.read_text())
+
+    def test_version_switch_requires_verified_original_rollback_package(self):
+        exe = self.exe()
+        game_bundle = exe.parent / "amdnr-linux"
+        game_bundle.mkdir()
+        (game_bundle / "run.sh").write_text("bridge")
+        current = "0.3.5.8R2"
+        spec = bridge.HOST_SPECS[current]
+        (game_bundle / "SOURCE.txt").write_text(
+            f"Host/runtime: AMDNR {current}, upstream\nArchive SHA-256: {spec['sha256']}\n")
+        (game_bundle / "components.json").write_text(json.dumps({"neural_runtime": "lmxxf"}))
+        (exe.parent / bridge.OWN_RECORD).write_text(json.dumps({
+            "version": 1, "launcher": {"proxy_name": "winmm.dll"}, "files": [], "installed": []
+        }))
+        with self.assertRaisesRegex(ValueError, "original verified staging package"):
+            bridge.switch_version(exe, True, "lmxxf", "0.3.5.8.28")
+
     def test_release_status_never_fetches_updates_implicitly(self):
         with patch.object(bridge.urllib.request, "urlopen",
                           side_effect=AssertionError("unexpected network")):
