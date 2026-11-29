@@ -323,6 +323,63 @@ class BridgeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "original verified staging package"):
             bridge.switch_version(exe, True, "lmxxf", "0.3.5.8.28")
 
+
+    def test_version_switch_uses_manager_and_rolls_back_after_target_failure(self):
+        exe = self.exe()
+        game = exe.parent
+        old_host, target_host = "0.3.5.8R2", bridge.DEFAULT_HOST_VERSION
+        old_spec = bridge.HOST_SPECS[old_host]
+        for host in (old_host, target_host):
+            bundle = bridge.prepared_path("lmxxf", host) / "amdnr-linux"
+            bundle.mkdir(parents=True)
+            (bundle / "run.sh").write_text("run")
+            (bundle.parent / "d3d12.dll").write_bytes(b"stub")
+            spec = bridge.HOST_SPECS[host]
+            lines = (f"Host/runtime: AMDNR {host}, upstream\n"
+                     f"Archive SHA-256: {spec['sha256']}\n")
+            if spec["lmxxf"] is not None:
+                lines += f"lmxxf archive: source, SHA-256 {spec['lmxxf'][1]}\n"
+            (bundle / "SOURCE.txt").write_text(lines)
+            (bundle / "components.json").write_text(json.dumps({"neural_runtime": "lmxxf"}))
+        installed = game / "amdnr-linux"
+        installed.mkdir()
+        (installed / "run.sh").write_text("current")
+        (installed / "SOURCE.txt").write_text(
+            (bridge.prepared_path("lmxxf", old_host) / "amdnr-linux/SOURCE.txt").read_text())
+        (installed / "components.json").write_text(json.dumps({"neural_runtime": "lmxxf"}))
+        (game / bridge.OWN_RECORD).write_text(json.dumps({
+            "version": 1, "launcher": {"proxy_name": "winmm.dll"}, "files": [], "installed": []
+        }))
+        manager = self.root / "source/linux/manage.py"
+        manager.parent.mkdir(parents=True)
+        manager.write_text("# fake")
+        def outcome(code):
+            return subprocess.CompletedProcess(args=["manage"], returncode=code, stdout="ok", stderr="oops")
+        with (patch.object(bridge, "source_path", return_value=manager.parent.parent),
+              patch("launcher_maintenance._ensure_not_running"),
+              patch("bridge_force_remove.preserve_changed_bridge_files",
+                    return_value={"snapshot": None}) as preserved,
+              patch.object(bridge.subprocess, "run",
+                           side_effect=[outcome(0), outcome(0)]) as runner):
+            result = bridge.switch_version(exe, True, "lmxxf", target_host)
+            self.assertTrue(result["updated"])
+            self.assertEqual(result["old_host_version"], old_host)
+            self.assertIn("--force", runner.call_args_list[0].args[0])
+            self.assertIn(str(bridge.prepared_path("lmxxf", target_host)),
+                          runner.call_args_list[1].args[0])
+            preserved.assert_called_once()
+        with (patch.object(bridge, "source_path", return_value=manager.parent.parent),
+              patch("launcher_maintenance._ensure_not_running"),
+              patch("bridge_force_remove.preserve_changed_bridge_files",
+                    return_value={"snapshot": None}),
+              patch.object(bridge.subprocess, "run",
+                           side_effect=[outcome(0), outcome(1), outcome(0)]) as runner):
+            with self.assertRaisesRegex(ValueError, "restored automatically"):
+                bridge.switch_version(exe, True, "lmxxf", target_host)
+            self.assertEqual(runner.call_count, 3)
+            self.assertIn(str(bridge.prepared_path("lmxxf", old_host)),
+                          runner.call_args_list[2].args[0])
+
     def test_release_status_never_fetches_updates_implicitly(self):
         with patch.object(bridge.urllib.request, "urlopen",
                           side_effect=AssertionError("unexpected network")):
