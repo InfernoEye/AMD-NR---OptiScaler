@@ -19,6 +19,8 @@ class Hip7SmokeTests(unittest.TestCase):
             self.assertIn('GetProcAddress(dll, "' + symbol + '")', code)
         self.assertIn("bytes[i] != 0x5a", code)
         self.assertIn("GetLastError()", code)
+        self.assertIn('strcpy(slash + 1, "hip7-smoke-pass.txt")', code)
+        self.assertIn('fopen(marker, "wb")', code)
 
     def test_windows_pe_dll_placed_beside_temporary_executable(self):
         source = SCRIPT.read_text(encoding="utf-8")
@@ -53,7 +55,7 @@ class Hip7SmokeTests(unittest.TestCase):
                 def fake_run(command, **kwargs):
                     result = type("Result", (), {})()
                     result.returncode = 0
-                    result.stdout = "PASS: Wine PE -> Unix HIP -> GPU 2D round-trip"
+                    result.stdout = ""  # Proton may swallow guest stdout.
                     result.stderr = ""
                     if "winegcc" in command[0]:
                         target = Path(command[command.index("-o") + 1])
@@ -70,10 +72,14 @@ class Hip7SmokeTests(unittest.TestCase):
                         self.assertEqual(env["WINEDLLOVERRIDES"], "amdhip64_7=b,n")
                         self.assertEqual(env["SteamAppId"], "0")
                         self.assertIn("/fake/rocm/lib", env["LD_LIBRARY_PATH"])
+                        (Path(command[2]).parent / "hip7-smoke-pass.txt").write_text(
+                            "PASS: Wine PE -> Unix HIP -> GPU 2D round-trip\\n")
                     return result
                 run.side_effect = fake_run
                 report = smoke.smoke(Path(work), proton=runner)
                 self.assertTrue(report["passed"])
+                self.assertTrue(report["gpu_validation_marker"])
+                self.assertFalse(report["stdout_pass"])
                 self.assertEqual(report["proton"], str(runner))
                 self.assertEqual(run.call_count, 2)
 
