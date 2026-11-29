@@ -606,8 +606,8 @@ def apply_neuralhub_hip_exports(src: Path) -> bool:
         raise ValueError("Unexpected HIP generator layout; refusing source patch.")
     patched = content.replace(
         _HIP_GENERATOR_ANCHOR,
-        _HIP_GENERATOR_ANCHOR + "\\n" + _HIP_GENERATOR_SENTINEL + "\\n" +
-        "\\n".join(entries), 1)
+        _HIP_GENERATOR_ANCHOR + "\n" + _HIP_GENERATOR_SENTINEL + "\n" +
+        "\n".join(entries), 1)
     # Verify well-formed Python before replacing this executable generator.
     compile(patched, str(script), "exec")
     script.write_text(patched, encoding="utf-8")
