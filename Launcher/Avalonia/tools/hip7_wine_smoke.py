@@ -41,7 +41,11 @@ typedef int (WINAPI *hip_free_t)(void *);
 
 int main(void) {
     HMODULE dll = LoadLibraryA("amdhip64_7.dll");
-    REQUIRE(dll != NULL, "LoadLibraryA(amdhip64_7.dll)");
+    if (!dll) {
+        fprintf(stderr, "FAIL: LoadLibraryA(amdhip64_7.dll) Windows error %lu\\n",
+                (unsigned long)GetLastError());
+        return 1;
+    }
     hip_init_t init = (hip_init_t)GetProcAddress(dll, "hipInit");
     hip_count_t get_count = (hip_count_t)GetProcAddress(dll, "hipGetDeviceCount");
     hip_device_t set_device = (hip_device_t)GetProcAddress(dll, "hipSetDevice");
@@ -118,19 +122,20 @@ def smoke(package: Path, *, wine: str = "wine", compiler: str = "winegcc",
                              (build.stdout + "\n" + build.stderr)[-3500:])
         if not target.is_file() or target.open("rb").read(2) != b"MZ":
             raise ValueError("Wine compiler did not generate an x64 PE executable.")
-        # Wine's builtin module loader finds the PE half through WINEPATH and
-        # its Unix counterpart through WINEDLLPATH. Both are read-only source
-        # files. Wine prefix and home state are temporary.
+        # Windows searches beside the executable first. WINEPATH is not a
+        # reliable replacement for installing a non-system application DLL.
+        # Copy only to this disposable directory; never touch a game/prefix.
+        shutil.copy2(dll, tmp / "amdhip64_7.dll")
+        # WINEDLLPATH identifies Wine's native Unix side of the paired module.
         env = os.environ.copy()
         env.update({
             "WINEPREFIX": str(tmp / "prefix"),
             "WINEARCH": "win64",
-            "WINEPATH": str(dll.parent),
             "WINEDLLPATH": str(unix.parent),
             "WINEDLLOVERRIDES": "amdhip64_7=n",
             "AMDNR_HIP_LIBRARY": str(hip),
             "AMDNR_HIP_TRACE": "1",
-            "WINEDEBUG": "-all",
+            "WINEDEBUG": "-all,+loaddll",
             "HOME": str(tmp),
             "XDG_CACHE_HOME": str(tmp / "cache"),
             "XDG_CONFIG_HOME": str(tmp / "config"),
