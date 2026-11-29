@@ -517,6 +517,24 @@ class BridgeTests(unittest.TestCase):
         marker.write_text("legacy build")
         self.assertFalse(bridge.package_is_ready(package))
 
+    def test_experimental_hip7_cache_is_separate_from_standard_package(self):
+        host = bridge.DEFAULT_HOST_VERSION
+        standard = bridge.prepared_path("lmxxf", host)
+        experimental = bridge.prepared_path("lmxxf", host, experimental_hip7=True)
+        self.assertNotEqual(standard, experimental)
+        self.assertEqual(experimental.name, standard.name + "-experimental-hip7")
+        standard.mkdir(parents=True)
+        (standard / "sentinel").write_text("keep")
+        self.assertFalse(experimental.exists())
+        self.assertEqual((standard / "sentinel").read_text(), "keep")
+        normal = bridge.status(runtime="lmxxf", host=host)
+        preview = bridge.status(runtime="lmxxf", host=host, experimental_hip7=True)
+        self.assertEqual(normal["package_variant"], "reviewed")
+        self.assertEqual(preview["package_variant"], "experimental_hip7")
+        self.assertEqual(preview["prepared_package"], str(experimental))
+        self.assertFalse(preview["prepared"])
+        self.assertFalse(preview["experimental_hip7"])
+
     def test_experimental_receipt_rejects_modified_bridge_binary(self):
         host = bridge.DEFAULT_HOST_VERSION
         package = bridge.prepared_path("lmxxf", host)
