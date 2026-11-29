@@ -45,6 +45,107 @@ typedef int (WINAPI *hip_memset_t)(void *, int, size_t);
 typedef int (WINAPI *hip_memcpy_t)(void *, const void *, size_t, int);
 typedef int (WINAPI *hip_destroy_t)(void *);
 
+static void status(const char *step, long code);
+
+/* This diagnostic deliberately uses only a COPY queue, a readback heap,
+   and a CPU fence wait. It does not claim general cross-API synchronization
+   or texture/image interop. */
+static int d3d12_verify_hip_write(ID3D12Device *device, ID3D12Resource *source) {
+    D3D12_HEAP_PROPERTIES heap = {0};
+    heap.Type = D3D12_HEAP_TYPE_READBACK;
+    heap.CreationNodeMask = 1;
+    heap.VisibleNodeMask = 1;
+    D3D12_RESOURCE_DESC desc = {0};
+    desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    desc.Width = 65536;
+    desc.Height = 1;
+    desc.DepthOrArraySize = 1;
+    desc.MipLevels = 1;
+    desc.SampleDesc.Count = 1;
+    desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+
+    ID3D12Resource *readback = NULL;
+    HRESULT hr = ID3D12Device_CreateCommittedResource(
+        device, &heap, D3D12_HEAP_FLAG_NONE, &desc,
+        D3D12_RESOURCE_STATE_COPY_DEST, NULL, &IID_ID3D12Resource,
+        (void **)&readback);
+    if (FAILED(hr) || !readback) {
+        status("D3D12 CreateReadbackResource", FAILED(hr) ? (long)hr : -1);
+        return 1;
+    }
+    D3D12_COMMAND_QUEUE_DESC queue_desc = {0};
+    queue_desc.Type = D3D12_COMMAND_LIST_TYPE_COPY;
+    ID3D12CommandQueue *queue = NULL;
+    hr = ID3D12Device_CreateCommandQueue(
+        device, &queue_desc, &IID_ID3D12CommandQueue, (void **)&queue);
+    if (FAILED(hr) || !queue) {
+        status("D3D12 CreateCommandQueue", FAILED(hr) ? (long)hr : -1);
+        return 1;
+    }
+    ID3D12CommandAllocator *allocator = NULL;
+    hr = ID3D12Device_CreateCommandAllocator(
+        device, D3D12_COMMAND_LIST_TYPE_COPY, &IID_ID3D12CommandAllocator,
+        (void **)&allocator);
+    if (FAILED(hr) || !allocator) {
+        status("D3D12 CreateCommandAllocator", FAILED(hr) ? (long)hr : -1);
+        return 1;
+    }
+    ID3D12GraphicsCommandList *list = NULL;
+    hr = ID3D12Device_CreateCommandList(
+        device, 0, D3D12_COMMAND_LIST_TYPE_COPY, allocator, NULL,
+        &IID_ID3D12GraphicsCommandList, (void **)&list);
+    if (FAILED(hr) || !list) {
+        status("D3D12 CreateCommandList", FAILED(hr) ? (long)hr : -1);
+        return 1;
+    }
+    /* A buffer in COMMON may be implicitly promoted to COPY_SOURCE.
+       HIP memcpy completed synchronously before this function begins. */
+    ID3D12GraphicsCommandList_CopyBufferRegion(list, readback, 0, source, 0, 16);
+    hr = ID3D12GraphicsCommandList_Close(list);
+    if (FAILED(hr)) { status("D3D12 CloseCommandList", (long)hr); return 1; }
+    ID3D12CommandList *base_list = (ID3D12CommandList *)list;
+    ID3D12CommandQueue_ExecuteCommandLists(queue, 1, &base_list);
+
+    ID3D12Fence *fence = NULL;
+    hr = ID3D12Device_CreateFence(
+        device, 0, D3D12_FENCE_FLAG_NONE, &IID_ID3D12Fence, (void **)&fence);
+    if (FAILED(hr) || !fence) {
+        status("D3D12 CreateFence", FAILED(hr) ? (long)hr : -1);
+        return 1;
+    }
+    hr = ID3D12CommandQueue_Signal(queue, fence, 1);
+    if (FAILED(hr)) { status("D3D12 Signal", (long)hr); return 1; }
+    if (ID3D12Fence_GetCompletedValue(fence) < 1) {
+        HANDLE event = CreateEventA(NULL, FALSE, FALSE, NULL);
+        if (!event) { status("D3D12 CreateEvent", GetLastError()); return 1; }
+        hr = ID3D12Fence_SetEventOnCompletion(fence, 1, event);
+        if (FAILED(hr)) { CloseHandle(event); status("D3D12 SetEventOnCompletion", (long)hr); return 1; }
+        DWORD waited = WaitForSingleObject(event, 10000);
+        CloseHandle(event);
+        if (waited != WAIT_OBJECT_0) {
+            status("D3D12 fence timeout or wait failure", (long)waited); return 1;
+        }
+    }
+    D3D12_RANGE range = {0, 16};
+    unsigned char *data = NULL;
+    hr = ID3D12Resource_Map(readback, 0, &range, (void **)&data);
+    if (FAILED(hr) || !data) {
+        status("D3D12 Map readback", FAILED(hr) ? (long)hr : -1); return 1;
+    }
+    for (size_t i = 0; i < 16; ++i) if (data[i] != 0x5a) {
+        ID3D12Resource_Unmap(readback, 0, NULL);
+        status("D3D12 readback mismatch", (long)i); return 1;
+    }
+    ID3D12Resource_Unmap(readback, 0, NULL);
+    ID3D12Fence_Release(fence);
+    ID3D12GraphicsCommandList_Release(list);
+    ID3D12CommandAllocator_Release(allocator);
+    ID3D12CommandQueue_Release(queue);
+    ID3D12Resource_Release(readback);
+    status("D3D12 readback of HIP write", 0);
+    return 0;
+}
+
 typedef struct {
     int type;
     union { int fd; struct { void *handle; const void *name; } win32; } handle;
@@ -95,7 +196,8 @@ static void handle_details(const char *label, HRESULT hr, HANDLE handle, DWORD l
     if (rc) { status(step, rc); return 1; } } while (0)
 
 int main(int argc, char **argv) {
-    const int import_hip = argc > 1 && !strcmp(argv[1], "--import-hip");
+    const int import_hip = argc > 1 && (!strcmp(argv[1], "--import-hip") || !strcmp(argv[1], "--d3d12-readback"));
+    const int d3d12_readback = argc > 1 && !strcmp(argv[1], "--d3d12-readback");
     HMODULE d3d12 = LoadLibraryA("d3d12.dll");
     if (!d3d12) {
         status("LoadLibrary(d3d12.dll)", (long)GetLastError()); return 1;
@@ -216,14 +318,17 @@ int main(int argc, char **argv) {
         for (size_t i = 0; i < sizeof(bytes); ++i) if (bytes[i] != 0x5a) {
             status("HIP imported buffer readback mismatch", -1); return 1;
         }
+        if (d3d12_readback && d3d12_verify_hip_write(device, resource))
+            return 1;
         CHECK_HIP("hipDestroyExternalMemory", destroy(memory));
         status("HIP imported buffer round-trip", 0);
     }
     CloseHandle(handle);
     ID3D12Resource_Release(resource);
     ID3D12Device_Release(device);
-    status(import_hip ? "D3D12 to HIP imported memory passed"
-                      : "D3D12 shared handle passed", 0);
+    status(d3d12_readback ? "D3D12 readback of HIP imported memory passed" :
+           import_hip ? "D3D12 to HIP imported memory passed" :
+           "D3D12 shared handle passed", 0);
     return 0;
 }
 """
@@ -245,13 +350,16 @@ def verify_package(package: Path) -> tuple[Path, Path, Path]:
 
 
 def probe(proton: Path, *, package: Path | None = None,
-          import_hip: bool = False, compiler: str = "winegcc",
+          import_hip: bool = False, d3d12_readback: bool = False,
+          compiler: str = "winegcc",
           timeout: int = 120) -> dict:
     if timeout < 10 or timeout > 600:
         raise ValueError("Timeout must be between 10 and 600 seconds.")
     proton = proton.expanduser().resolve(strict=True)
     if proton.name != "proton" or not proton.is_file() or not os.access(proton, os.X_OK):
         raise ValueError("Select an executable Proton launcher named 'proton'.")
+    if d3d12_readback and not import_hip:
+        raise ValueError("--d3d12-readback requires --import-hip.")
     if import_hip and package is None:
         raise ValueError("--import-hip requires --package with the verified HIP7 bridge.")
     if not shutil.which(compiler):
@@ -311,7 +419,9 @@ def probe(proton: Path, *, package: Path | None = None,
             env["LD_LIBRARY_PATH"] = str(hip.parent) + (
                 ":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
         command = [str(proton), "run", str(exe)]
-        if import_hip:
+        if d3d12_readback:
+            command.append("--d3d12-readback")
+        elif import_hip:
             command.append("--import-hip")
         result = subprocess.run(
             command, cwd=scratch, env=env, capture_output=True,
@@ -323,7 +433,9 @@ def probe(proton: Path, *, package: Path | None = None,
         handle_details_text = (detail_file.read_text(encoding="utf-8").strip()[:1000]
                                if detail_file.is_file() and not detail_file.is_symlink()
                                else None)
-        expected = ("D3D12 to HIP imported memory passed: 0" if import_hip
+        expected = ("D3D12 readback of HIP imported memory passed: 0"
+                    if d3d12_readback else
+                    "D3D12 to HIP imported memory passed: 0" if import_hip
                     else "D3D12 shared handle passed: 0")
         return {
             "passed": result.returncode == 0 and stage == expected,
@@ -331,6 +443,7 @@ def probe(proton: Path, *, package: Path | None = None,
             "stage": stage,
             "shared_handle_details": handle_details_text,
             "import_hip_requested": import_hip,
+            "d3d12_readback_requested": d3d12_readback,
             "private_vkd3d_requested": d3d12_pair is not None,
             "private_vkd3d_load_log": [line[-450:] for line in result.stderr.splitlines()
                                        if ("d3d12.dll" in line.lower() or
@@ -339,8 +452,12 @@ def probe(proton: Path, *, package: Path | None = None,
             "stderr_tail": result.stderr[-2500:],
             "temporary_prefix": True,
             "game_files_modified": False,
-            "scope": ("HIP imported-buffer fill/readback, not D3D12 readback nor NeuralHub rendering"
-                      if import_hip else "D3D12 shared handle creation only; HIP import not attempted"),
+            "scope": ("HIP write of D3D12 shared buffer verified through D3D12 copy queue and readback; "
+                      "does not validate general external synchronization or NeuralHub rendering"
+                      if d3d12_readback else
+                      "HIP imported-buffer fill/readback, not D3D12 readback nor NeuralHub rendering"
+                      if import_hip else
+                      "D3D12 shared handle creation only; HIP import not attempted"),
         }
 
 
@@ -351,11 +468,14 @@ def main() -> int:
                         help="Use verified package's private D3D12 DLL pair only in scratch; also required for HIP import")
     parser.add_argument("--import-hip", action="store_true",
                         help="Experimental D3D12 shared handle -> HIP import and readback")
+    parser.add_argument("--d3d12-readback", action="store_true",
+                        help="After --import-hip, copy HIP-written bytes using D3D12 and validate readback")
     parser.add_argument("--compiler", default="winegcc")
     parser.add_argument("--timeout", type=int, default=120)
     args = parser.parse_args()
     try:
         report = probe(args.proton, package=args.package, import_hip=args.import_hip,
+                       d3d12_readback=args.d3d12_readback,
                        compiler=args.compiler, timeout=args.timeout)
     except (ValueError, OSError, subprocess.TimeoutExpired) as error:
         print(json.dumps({"passed": False, "error": str(error)}))
