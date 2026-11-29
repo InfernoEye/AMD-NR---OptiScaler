@@ -630,6 +630,12 @@ class BridgeTests(unittest.TestCase):
         patched = script.read_text(encoding="utf-8")
         compile(patched, str(script), "exec")
         self.assertEqual(len(bridge.NEURALHUB_HIP_EXPORTS), 7)
+        # ROCm declares a struct tag, not a hipResourceViewDesc typedef.
+        create = next(args for name, args, _ in bridge.NEURALHUB_HIP_EXPORTS
+                      if name == "hipCreateTextureObject")
+        self.assertIn("const struct hipResourceViewDesc *view", create)
+        self.assertNotIn("const hipResourceViewDesc *view", create)
+        self.assertIn("const struct hipResourceViewDesc *view", patched)
         for name, args, spec in bridge.NEURALHUB_HIP_EXPORTS:
             self.assertEqual(patched.count(f'("{name}", "{args}", "{spec}")'), 1)
         self.assertFalse(bridge.apply_neuralhub_hip_exports(src))
