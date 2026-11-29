@@ -393,6 +393,25 @@ a Proton flag makes it usable. Use a reviewed legacy Daniel build or lmxxf
 on a host that actually provides that runtime; those still require
 per-game GPU/Proton verification.
 
+### Simplified Linux runtime selection
+
+The game screen now lists newer Daniel NeuralHub 0.8.0 and 0.9.0
+releases for visibility. They are **not installable**: the launcher
+shows a short compatibility message and keeps installation controls
+disabled rather than copying Windows-only files and reporting success.
+Normal users can choose a supported Daniel 0.4–0.6 or lmxxf runtime;
+the launcher automatically prepares its reviewed Linux bridge, installs
+it with existing approval/backup rules, and provides Steam launch-option
+instructions. It does not expose experimental HIP/ROCm toggles in the
+normal install flow.
+
+Newer runtime versions can become installable only when a reviewed
+Linux backend, exact release checksums, staging recipe, and required
+runtime integrations are added to the host/runtime registry. Detecting
+newer downloads alone must **never** grant compatibility or permit
+unverified Windows DLL injection. The optional HIP7 native build
+remains in Advanced for developers, not part of standard installation.
+
 ### Launcher-managed experimental HIP 7 compatibility build
 
 The Linux launcher now exposes a separate, **off by default** experimental HIP 7
