@@ -1971,13 +1971,18 @@ public sealed class MainWindow : Window
         };
         panel.Children.Add(runtimePicker);
         panel.Children.Add(Text(
-            "The Linux bridge is included for every reviewed version. Runtime compatibility " +
-            "is checked against the selected host's DLLs during preparation; Daniel 0.8 " +
-            "and NeuralHub are not offered.", 12, MutedBrush));
+            "Choose a runtime. The launcher handles the Linux setup for supported versions. " +
+            "Newer NeuralHub versions can be inspected but cannot be installed until a " +
+            "working Linux backend is available.", 12, MutedBrush));
         panel.Children.Add(Text("OPTIONAL ADD-ONS", 12, MutedBrush, FontWeight.Bold));
         var runtimeByHost = new Dictionary<string, string[]>(StringComparer.Ordinal);
+        var newerRuntimeChoices = new List<string>();
         string Host() => hostPicker.SelectedItem as string ?? "0.3.5.8.29";
         string Runtime() => runtimePicker.SelectedItem as string ?? "lmxxf";
+        bool RuntimeAvailable() => runtimeByHost.TryGetValue(Host(), out var allowed) &&
+            allowed.Contains(Runtime());
+        string[] DisplayRuntimes(string host) => runtimeByHost.TryGetValue(host, out var allowed)
+            ? allowed.Concat(newerRuntimeChoices).Distinct().ToArray() : Array.Empty<string>();
         var extraAddonOptions = new StackPanel { Spacing = 5 };
         var addonCatalogueState = Text("Checking verified optional component releases…",
             12, MutedBrush);
@@ -2130,13 +2135,21 @@ public sealed class MainWindow : Window
                     versions.Add(version);
                 }
                 if (versions.Count == 0) throw new InvalidOperationException("No reviewed AMDNR hosts.");
+                newerRuntimeChoices.Clear();
+                if (doc.RootElement.TryGetProperty("newer_runtime_options", out var upcoming))
+                    foreach (var item in upcoming.EnumerateArray())
+                    {
+                        if (item.GetProperty("installable").GetBoolean()) continue;
+                        var version = item.GetProperty("version").GetString();
+                        if (!string.IsNullOrWhiteSpace(version)) newerRuntimeChoices.Add(version);
+                    }
                 latestHost = doc.RootElement.GetProperty("default").GetString() ?? versions[0];
                 syncingInstalledRuntime = true;
                 try
                 {
                     hostPicker.ItemsSource = versions;
                     hostPicker.SelectedItem = versions.Contains(Host()) ? Host() : versions[0];
-                    runtimePicker.ItemsSource = runtimeByHost[Host()];
+                    runtimePicker.ItemsSource = DisplayRuntimes(Host());
                     runtimePicker.SelectedItem = runtimeByHost[Host()].Contains("lmxxf")
                         ? "lmxxf" : runtimeByHost[Host()][0];
                 }
@@ -2297,7 +2310,7 @@ public sealed class MainWindow : Window
                 item.Modified.Count > 0);
             bool removeFirst = selectedAddons.Any(x =>
                 x.Option.IsChecked != true && installedAddons.ContainsKey(x.Release.Asset));
-            install.IsEnabled = !busy && !migrationPending &&
+            install.IsEnabled = !busy && !migrationPending && RuntimeAvailable() &&
                 (bridgeInstalled ? addOnsSelected && !addonPreviewBusy &&
                     (!addonHasBlockedConflicts || removeFirst) &&
                     !addonRequiresReplacement &&
@@ -2315,7 +2328,7 @@ public sealed class MainWindow : Window
             chooseLatest.IsEnabled = !busy;
             bool versionChanged = actualInstalledHost != Host() || actualInstalledRuntime != Runtime();
             updateHost.IsEnabled = !busy && bridgeInstalled && catalogLoaded &&
-                !migrationPending && versionChanged &&
+                RuntimeAvailable() && !migrationPending && versionChanged &&
                 ((ready && rollbackReady) || compilerApproval.IsChecked == true);
             uninstall.IsEnabled = !busy && bridgeInstalled;
             forceUninstall.IsEnabled = !busy && bridgeInstalled && confirmForce.IsChecked == true;
@@ -2387,6 +2400,18 @@ public sealed class MainWindow : Window
 
         async Task Check()
         {
+            if (catalogLoaded && !RuntimeAvailable())
+            {
+                ready = false;
+                state.Text = "Daniel " + Runtime() + " is not available on Linux yet. " +
+                    "Choose a compatible runtime to install and play.";
+                installedVersion.Text = "Selected newer Daniel " + Runtime() +
+                    ": Linux support is still in development.";
+                compilerApproval.IsVisible = false;
+                compilerSource.IsVisible = false;
+                Buttons();
+                return;
+            }
             try
             {
                 var (exit, raw) = await _backend.RunAsync(
@@ -2411,7 +2436,7 @@ public sealed class MainWindow : Window
                         if (actualInstalledHost is not null && runtimeByHost.ContainsKey(actualInstalledHost))
                         {
                             hostPicker.SelectedItem = actualInstalledHost;
-                            runtimePicker.ItemsSource = runtimeByHost[actualInstalledHost];
+                            runtimePicker.ItemsSource = DisplayRuntimes(actualInstalledHost);
                             runtimePicker.SelectedItem = runtimeByHost[actualInstalledHost]
                                 .Contains(actualInstalledRuntime) ? actualInstalledRuntime : runtimeByHost[actualInstalledHost][0];
                         }
@@ -2487,6 +2512,11 @@ public sealed class MainWindow : Window
         async Task RunInstall(bool approveReplacement = false)
         {
             if (busy || migrationPending) return;
+            if (!RuntimeAvailable())
+            {
+                feedback.Text = "This Daniel version cannot run on Linux yet. Choose a compatible version.";
+                return;
+            }
             if (experimentalHip7.IsChecked == true && ready && !bridgeInstalled)
             {
                 feedback.Text = "A package is already prepared for this host/runtime. " +
@@ -2632,7 +2662,7 @@ public sealed class MainWindow : Window
         };
         updateHost.Click += async (_, _) =>
         {
-            if (_backend is null || busy || !bridgeInstalled ||
+            if (_backend is null || busy || !bridgeInstalled || !RuntimeAvailable() ||
                 (actualInstalledHost == Host() && actualInstalledRuntime == Runtime())) return;
             if ((!ready || !rollbackReady) &&
                 (compilerApproval.IsChecked != true ||
@@ -2701,8 +2731,8 @@ public sealed class MainWindow : Window
                 var previous = Runtime();
                 var options = runtimeByHost.TryGetValue(Host(), out var allowed)
                     ? allowed : new[] { "lmxxf" };
-                runtimePicker.ItemsSource = options;
-                runtimePicker.SelectedItem = options.Contains(previous) ? previous : options[0];
+                runtimePicker.ItemsSource = DisplayRuntimes(Host());
+                runtimePicker.SelectedItem = DisplayRuntimes(Host()).Contains(previous) ? previous : options[0];
             }
             finally { syncingInstalledRuntime = false; }
             await Check();
