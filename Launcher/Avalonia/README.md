@@ -414,8 +414,9 @@ remains in Advanced for developers, not part of standard installation.
 
 ### Launcher-managed experimental HIP 7 compatibility build
 
-The Linux launcher now exposes a separate, **off by default** experimental HIP 7
-checkbox on the game install flow and Advanced Bridge preparation page. With
+The Linux launcher exposes a separate, **off by default** experimental HIP 7
+checkbox on the Advanced Bridge preparation page. The normal game install
+flow keeps the reviewed runtime setup automatic. With
 normal Prepare approval, the launcher itself applies the reviewed seven-function
 HIP generator extension, builds both Wine PE and native Unix halves using the
 upstream `linux/build.sh`, verifies PE/ELF headers, and updates only the **isolated
@@ -423,6 +424,20 @@ prepared-source copy's** local binary checksum manifest. It then invokes the
 already-reviewed upstream staging manager. The original verified release cache,
 upstream GitHub repository, system ROCm libraries, Steam settings, and Windows
 launcher sources are not changed by the feature.
+
+Reviewed packages and experimental packages use separate cache directories:
+`package-amdnr-<host>-<runtime>` for reviewed builds and
+`package-amdnr-<host>-<runtime>-experimental-hip7` for local HIP7 builds.
+Preparing one does **not** delete or overwrite the other. The Advanced page
+uses the selected variant for its status and explicitly approved install.
+
+Inspect a locally compiled experimental package without installing anything:
+
+```bash
+python3 Launcher/Avalonia/amdnr_launcher.py --bridge-status-json \
+  --bridge-runtime lmxxf --bridge-host-version 0.3.5.8.29 \
+  --bridge-experimental-hip7
+```
 
 This advanced build requires a locally configured ROCm SDK (matching upstream
 HIP 7 headers), Wine 11 build headers/tools (`winegcc` and `winebuild`),
