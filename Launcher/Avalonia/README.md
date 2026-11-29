@@ -1181,6 +1181,18 @@ separate D3D12 readback allocation, waits on a D3D12 fence (10-second
 in-guest bound), maps the readback and checks the same 16 bytes.
 It reports `d3d12_readback_requested` and
 `D3D12 readback of HIP imported memory passed: 0` on success.
+After the HIP→D3D12 readback succeeds, an additional opt-in
+`--bidirectional` stage (requires **both** `--import-hip` and
+`--d3d12-readback`) writes a distinct 16-byte `0xa5` pattern into
+a D3D12 UPLOAD resource, copies it into the same shared GPU buffer
+on a D3D12 COPY queue, waits for completion on a D3D12 fence, then
+reads the imported GPU buffer through HIP and checks all 16 bytes.
+The final marker is `Bidirectional D3D12 HIP shared buffer passed: 0`.
+This establishes a sequential D3D12→HIP **buffer** data path, not
+general concurrent access/ownership rules, timeline external semaphores
+or NeuralHub texture/kernel rendering. The reverse-direction mode is
+off by default and creates no permanent Proton/game changes.
+
 The older `--import-hip`-only test remains unchanged. This test
 does **not** establish correct cross-API ownership transfer, external
 GPU semaphore synchronization, textured resources or NeuralHub
