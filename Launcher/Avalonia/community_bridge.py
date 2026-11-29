@@ -94,7 +94,7 @@ def compatible_runtimes(host: str) -> tuple[str, ...]:
 def validate_pair(host: str, runtime: str) -> tuple[str, str]:
     host = validate_host(host)
     if runtime not in compatible_runtimes(host):
-        raise ValueError(f"AMDNR {host} does not list neural runtime {runtime}. "
+        raise ValueError(f"Unsupported neural runtime {runtime} for AMDNR {host}. "
                          "Select a runtime compatible with this host.")
     return host, runtime
 
@@ -485,7 +485,7 @@ def apply_current_amdnr_pin(src: Path, host: str = DEFAULT_HOST_VERSION) -> bool
     # even if the Python registry was altered independently.
     elif f'"{HOST_SPECS[host]["sha256"]}": "{host}"' not in amended_manager:
         raise ValueError("Selected version is not in the reviewed upstream host registry.")
-    match = re.search(r'^RELEASE_VERSION = "([^"]+)"$', original_setup, re.MULTILINE)
+    match = re.search(r'^RELEASE_VERSION = "([^"]+)"', original_setup, re.MULTILINE)
     if not match or match.group(1) not in HOST_SPECS:
         raise ValueError("Unexpected upstream setup release default; refusing modification.")
     revised_setup = original_setup[:match.start()] + f'RELEASE_VERSION = "{host}"' + original_setup[match.end():]
