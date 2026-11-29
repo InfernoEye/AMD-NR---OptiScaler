@@ -577,7 +577,7 @@ def apply_current_amdnr_pin(src: Path, host: str = DEFAULT_HOST_VERSION) -> bool
 # This is not a D3D12 amdxc64.dll emulation or proof that NeuralHub can render.
 NEURALHUB_HIP_EXPORTS = (
     ('hipCreateTextureObject', 'hipTextureObject_t *object, const hipResourceDesc *resource, '
-     'const hipTextureDesc *texture, const hipResourceViewDesc *view', 'ptr ptr ptr ptr'),
+     'const hipTextureDesc *texture, const struct hipResourceViewDesc *view', 'ptr ptr ptr ptr'),
     ('hipDestroyTextureObject', 'hipTextureObject_t object', 'int64'),
     ('hipMallocPitch', 'void **pointer, size_t *pitch, size_t width, size_t height',
      'ptr ptr int64 int64'),
