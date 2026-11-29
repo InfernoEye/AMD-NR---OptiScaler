@@ -246,6 +246,10 @@ def package_is_ready(package: Path, runtime: str = "lmxxf",
             return False
         if not marker.is_file() or marker.is_symlink() or not components.is_file():
             return False
+        experimental_marker = package / "amdnr-linux/EXPERIMENTAL-HIP7.json"
+        if (experimental_marker.exists() or experimental_marker.is_symlink()) and (
+                experimental_hip7_receipt(package) is None):
+            return False
         description = marker.read_text(encoding="utf-8")
         config = json.loads(components.read_text(encoding="utf-8"))
         runtime_archive = HOST_SPECS[host]["lmxxf"]
