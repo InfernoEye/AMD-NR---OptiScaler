@@ -218,9 +218,12 @@ def source_path() -> Path:
     return cache_dir() / "source" / SOURCE_ROOT
 
 
-def prepared_path(runtime: str = "lmxxf", host: str = DEFAULT_HOST_VERSION) -> Path:
+def prepared_path(runtime: str = "lmxxf", host: str = DEFAULT_HOST_VERSION,
+                  *, experimental_hip7: bool = False) -> Path:
+    """Use a separate cache entry for a locally compiled experimental bridge."""
     host, runtime = validate_pair(host, runtime)
-    return cache_dir() / f"package-amdnr-{host}-{runtime}"
+    suffix = "-experimental-hip7" if experimental_hip7 else ""
+    return cache_dir() / f"package-amdnr-{host}-{runtime}{suffix}"
 
 
 def experimental_hip7_receipt(package: Path) -> dict | None:
@@ -314,10 +317,11 @@ def game_conflicts(exe: Path) -> list[str]:
 
 
 def status(exe: Path | None = None, runtime: str = "lmxxf",
-           host: str = DEFAULT_HOST_VERSION) -> dict:
+           host: str = DEFAULT_HOST_VERSION, *,
+           experimental_hip7: bool = False) -> dict:
     host, runtime = validate_pair(host, runtime)
     src = source_path()
-    package = prepared_path(runtime, host)
+    package = prepared_path(runtime, host, experimental_hip7=experimental_hip7)
     archive = cache_dir() / ARCHIVE
     report = {
         "provider": "hassanm0301/AMDNR-Linux",
@@ -334,6 +338,8 @@ def status(exe: Path | None = None, runtime: str = "lmxxf",
             and (src / "linux/setup.py").is_file(),
         "prepared": package_is_ready(package, runtime, host),
         "experimental_hip7": experimental_hip7_receipt(package) is not None,
+        "package_variant": "experimental_hip7" if experimental_hip7 else "reviewed",
+        "prepared_package": str(package),
         "selected_runtime": runtime,
         "runtime_choices": compatible_runtimes(host),
         "host_version": host,
@@ -764,8 +770,9 @@ def prepare(compiler: Path, runtime: str = "lmxxf",
     if not compiler_is_candidate(compiler):
         raise ValueError("The chosen d3dcompiler_47.dll is not a regular x64 PE file. "
                          "Choose a native x64 compiler from software you own.")
-    if prepared_path(runtime, host).exists():
-        raise ValueError("Community package already exists. Review it instead of overwriting.")
+    output_package = prepared_path(runtime, host, experimental_hip7=experimental_hip7)
+    if output_package.exists() or output_package.is_symlink():
+        raise ValueError("Selected bridge package already exists. Review this variant instead of overwriting.")
     archive = fetch_verified()
     src = source_path()
     if not src.exists():
@@ -798,7 +805,7 @@ def prepare(compiler: Path, runtime: str = "lmxxf",
                 "NeuralHub D3D12 interop remains unavailable")
         command = [interpreter, str(staging_source / "linux/setup.py"), "prepare",
                    "--compiler", str(compiler.resolve()),
-                   "--output", str(prepared_path(runtime, host)),
+                   "--output", str(output_package),
                    "--cache", str(cache_dir() / "upstream-cache")]
         if runtime != "lmxxf":
             command.extend(["--daniel-runtime", runtime])
@@ -808,10 +815,10 @@ def prepare(compiler: Path, runtime: str = "lmxxf",
     if finished.returncode:
         raise ValueError("Community setup failed (exit %d): %s" %
                          (finished.returncode, (finished.stdout + "\n" + finished.stderr)[-5000:]))
-    if not package_is_ready(prepared_path(runtime, host), runtime, host):
+    if not package_is_ready(output_package, runtime, host):
         raise ValueError("Community setup did not stage the requested AMDNR host/runtime package.")
     if experimental_hip7:
-        package = prepared_path(runtime, host)
+        package = output_package
         receipt_path = package / "amdnr-linux/EXPERIMENTAL-HIP7.json"
         receipt = {"schema": 1, "kind": "locally_compiled_hip7",
                    "binary_sha256": rebuilt["binary_sha256"],
@@ -820,7 +827,7 @@ def prepare(compiler: Path, runtime: str = "lmxxf",
         if experimental_hip7_receipt(package) is None:
             receipt_path.unlink(missing_ok=True)
             raise ValueError("Experimental PE/Unix bridge was not staged with its rebuilt SHA-256 files.")
-    return {"prepared": True, "package": str(prepared_path(runtime, host)), "host_version": host,
+    return {"prepared": True, "package": str(output_package), "host_version": host,
             "selected_runtime": runtime,
             "provider": PROJECT, "dependency_actions": dependency_actions,
             "experimental_hip7": experimental_hip7,
