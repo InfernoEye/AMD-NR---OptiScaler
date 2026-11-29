@@ -275,35 +275,53 @@ This is a user-approved replacement of game hooks, not an assurance of
 runtime compatibility or a bypass for anti-cheat restrictions. Close games
 before installation and keep a separate copy of saves/mod configurations.
 
-## Current AMDNR host with native lmxxf (no NeuralHub)
+## AMDNR host selection, compatibility profiles and managed version updates
 
-The experimental Linux ROCm Bridge now targets the independently published
-**AMDNR 0.3.5.8.28** host with its **lmxxf 0.4.6.2** component or an explicitly chosen checksum-pinned Daniel runtime (0.4.0, 0.4.1, 0.4.3, 0.5.0, 0.5.1, 0.6.0), while the
-Linux bridge backend remains v0.3.7. On an explicit Prepare click, the
-launcher retains the verified bridge archive, applies an exact versioned
-host-staging adapter in its private extracted source, and downloads the host
-and lmxxf archives from the official AMDNR GitHub release. The upstream
-manager then verifies their SHA-256 digests and stages the native lmxxf
-backend by default. Daniel selections are separately staged and checked against the actual AMDNR host's embedded pass DLL hashes by upstream `manage.stage`; an incompatible combination fails preparation rather than being marked supported. Daniel 0.8 / NeuralHub is excluded.
+The game page offers a version selector backed by a **reviewed host registry**
+rather than one hard-coded AMDNR version. The bridge remains the same verified
+AMDNR-Linux v0.3.7 source; its private setup script selects the requested
+SHA-256-pinned AMDNR host. Existing staging profiles from upstream
+AMDNR-Linux support `0.3.4.2`, `0.3.5.5R4`, `0.3.5.6`, `0.3.5.8` and
+`0.3.5.8R2`; the Linux launcher adds verified release-asset pins for
+`0.3.5.8.28` and `0.3.5.8.29` (current default, published November 28,
+2026). Future releases require an explicit compatibility profile rather
+than an unchecked version-string substitution. This is intentionally not
+a guarantee that *every* AMDNR host can run under Proton.
 
-The release digests are recorded directly in `community_bridge.py` from
-GitHub release asset metadata. A new prepared directory named
-`package-amdnr-0.3.5.8.28-<runtime>` keeps the previously prepared v0.3.5.6 bundle
-intact. Installation requires a complete new bundle with matching
-`SOURCE.txt` and `components.json` receipts; old bundles must not appear
-as if they were the newest. Existing game hooks, ReShade files, backups and
-Steam launch options are not changed during preparation.
+Select a host and an available runtime directly on the game page. Each host
+has a distinct `package-amdnr-<host>-<runtime>` cache so old tested builds
+are never overwritten. All preparations require the native x64 Microsoft
+shader compiler and verified bridge dependencies. Newer hosts use the official
+separately published SHA-256-pinned lmxxf `0.4.6.2` runtime; older profiles
+follow the upstream archive's bundled/separate runtime packaging.
+Optional Daniel runtimes are restricted to pinned versions up to `0.6.0`.
+Host/runtime pairing is checked against the selected host's *actual embedded
+pass-DLL digests* during upstream staging. Daniel 0.8/0.9 and NeuralHub are
+not offered.
 
-**Important:** AMDNR-Linux's v0.3.7 staging logic predates this host, and
-its Linux HIP bridge has not been validated with AMDNR 0.3.5.8.28.
-If the archive's layout or runtime interface changed incompatibly, the
-preparation stage should fail and installation must remain unavailable.
-The updated pin is a testable staging integration, not proof of working
-neural rendering on Proton-Wineland or Subnautica 2. Daniel 0.8/0.9 and
-NeuralHub remain deliberately out of scope. Use the runtime selector in the
-Experimental Linux ROCm Bridge wizard. Only the selected runtime's staged
-package is used for installation; selecting another runtime cannot install
-the previously prepared one.
+The game page shows the installed AMDNR host and runtime and highlights when
+a newer reviewed version is available. **Update / Change Version** works for
+upgrades, downgrades and supported runtime changes. Before any game file
+changes, it stages and checks both the selected package **and** the current
+installed host/runtime as a rollback target (preparing the latter from its
+pinned source if necessary). It refuses unknown installed receipts, unsafe
+manager records, symlinks, active game processes, or collisions with tracked
+optional add-on files.
+
+Once the preflight passes, the upstream managed uninstaller restores its
+recorded game/Proton changes and installs the newly staged package. Modified
+bridge-owned files are saved in a recovery snapshot first. If installing
+the selected build fails after uninstalling the old one, the launcher attempts
+to reinstall the verified previous package and reports whether rollback
+succeeded. A failure to restore the previous package is a **manual recovery**
+condition, not reported as a successful update. Migration snapshots and
+unrelated Steam launch options remain untouched.
+
+**Compatibility limitation:** passing archive, staging and managed file
+checks is not proof of working neural rendering in Subnautica 2 or under
+Proton-Wineland. Testing is still required per AMDNR host / runtime / game /
+GPU / Proton combination. The launcher can identify unsupported pairings
+without silently forcing them.
 
 ## Updating the community bridge safely
 
