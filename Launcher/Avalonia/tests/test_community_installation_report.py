@@ -41,6 +41,9 @@ class CommunityInstallationReportTests(unittest.TestCase):
             self.assertEqual(result["installed_host_version"], "0.3.5.8.28")
             self.assertEqual(result["verified"], 1)
             self.assertEqual(result["backups_missing"], 0)
+            self.assertEqual(result["modified_paths"], [])
+            self.assertEqual(result["missing_paths"], [])
+            self.assertEqual(result["backup_missing_paths"], [])
 
     def test_modified_entry_requires_attention_and_does_not_change_file(self):
         with tempfile.TemporaryDirectory() as work:
@@ -58,6 +61,8 @@ class CommunityInstallationReportTests(unittest.TestCase):
                 result = installation_report(exe)
             self.assertEqual(result["status"], "needs_attention")
             self.assertEqual(result["modified"], 1)
+            self.assertEqual(result["modified_paths"], ["winmm.dll"])
+            self.assertEqual(result["missing_paths"], [])
             self.assertEqual(target.read_bytes(), b"edited")
 
     def test_invalid_community_journal_is_never_claimed_healthy(self):
