@@ -1172,7 +1172,20 @@ authorize installing the private pair into a real game.
 **Experimental follow-up only after shared-handle success:** append
 `--package <verified-experimental-HIP7-package> --import-hip` to check
 `hipImportExternalMemory`, `hipExternalMemoryGetMappedBuffer` and a
-HIP GPU-to-host readback on the imported buffer. This uses the private
+HIP GPU-to-host readback on the imported buffer.
+
+After that stage succeeds on hardware, append **`--d3d12-readback`**
+*in addition to* `--import-hip`. This extra opt-in stage performs a
+D3D12 COPY-queue transfer from the HIP-written shared GPU buffer to a
+separate D3D12 readback allocation, waits on a D3D12 fence (10-second
+in-guest bound), maps the readback and checks the same 16 bytes.
+It reports `d3d12_readback_requested` and
+`D3D12 readback of HIP imported memory passed: 0` on success.
+The older `--import-hip`-only test remains unchanged. This test
+does **not** establish correct cross-API ownership transfer, external
+GPU semaphore synchronization, textured resources or NeuralHub
+rendering. An explicit `--d3d12-readback` without `--import-hip` is
+refused before compilation. This uses the private
 ROCm library and paired Wine Unix-call bridge, but **does not** verify
 a D3D12 readback of data written by HIP, nor NeuralHub rendering. GPU
 imports are higher risk than a read-only extension probe, so the import
