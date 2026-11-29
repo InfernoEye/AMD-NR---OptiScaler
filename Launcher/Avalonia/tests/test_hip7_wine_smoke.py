@@ -41,13 +41,15 @@ class Hip7SmokeTests(unittest.TestCase):
             runner = Path(work) / "proton"
             runner.write_text("#!/bin/sh\\n")
             runner.chmod(0o755)
-            with patch.object(smoke, "validate_package",
-                              return_value=(Path("/fake/amdhip64_7.dll"),
-                                            Path("/fake/x86_64-unix/amdhip64_7.so"),
-                                            Path("/fake/rocm/lib/libamdhip64.so.7"))), \\
-                 patch.object(smoke.shutil, "which", return_value="/usr/bin/winegcc"), \\
-                 patch.object(smoke.shutil, "copy2"), \\
-                 patch.object(smoke.subprocess, "run") as run:
+            with (
+                patch.object(smoke, "validate_package",
+                             return_value=(Path("/fake/amdhip64_7.dll"),
+                                           Path("/fake/x86_64-unix/amdhip64_7.so"),
+                                           Path("/fake/rocm/lib/libamdhip64.so.7"))),
+                patch.object(smoke.shutil, "which", return_value="/usr/bin/winegcc"),
+                patch.object(smoke.shutil, "copy2"),
+                patch.object(smoke.subprocess, "run") as run,
+            ):
                 def fake_run(command, **kwargs):
                     result = type("Result", (), {})()
                     result.returncode = 0
@@ -60,7 +62,7 @@ class Hip7SmokeTests(unittest.TestCase):
                         self.assertEqual(command[0], str(runner))
                         self.assertEqual(command[1], "run")
                         env = kwargs["env"]
-                        self.assertTrue(env["STEAM_COMPAT_DATA_PATH"].startswith(work) is False)
+                        self.assertTrue(env["STEAM_COMPAT_DATA_PATH"].endswith("/compatdata"))
                         self.assertEqual(env["WINEDLLPATH"], "/fake")
                         self.assertEqual(env["WINEDLLOVERRIDES"], "amdhip64_7=b,n")
                         self.assertEqual(env["SteamAppId"], "0")
