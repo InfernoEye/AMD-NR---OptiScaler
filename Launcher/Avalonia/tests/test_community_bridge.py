@@ -515,6 +515,20 @@ class BridgeTests(unittest.TestCase):
         marker.write_text("legacy build")
         self.assertFalse(bridge.package_is_ready(package))
 
+    def test_malformed_daniel_receipt_is_not_treated_as_prepared(self):
+        host = bridge.DEFAULT_HOST_VERSION
+        pkg = bridge.prepared_path("0.6.0", host)
+        assets = pkg / "amdnr-linux"
+        assets.mkdir(parents=True)
+        (pkg / "d3d12.dll").write_bytes(b"test")
+        (assets / "run.sh").write_text("#!/bin/sh\\n")
+        (assets / "SOURCE.txt").write_text(
+            f"Host/runtime: AMDNR {host}, Daniel 0.6.0\\n"
+            f"Archive SHA-256: {bridge.HOST_SPECS[host]['sha256']}\\n")
+        (assets / "components.json").write_text(
+            '{"neural_runtime":"daniel","daniel":null}')
+        self.assertFalse(bridge.package_is_ready(pkg, "0.6.0", host))
+
     def test_legacy_hosts_do_not_offer_missing_lmxxf_runtime(self):
         for host in ("0.3.4.2", "0.3.5.5R4", "0.3.5.6", "0.3.5.8"):
             with self.subTest(host=host):
