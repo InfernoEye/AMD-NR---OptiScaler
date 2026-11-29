@@ -3541,7 +3541,7 @@ public sealed class MainWindow : Window
         // and approves downloads before the upstream prepare script is executed.
         var preparation = new StackPanel { Spacing = 10 };
         preparation.Children.Add(Text("2   PREPARE DEPENDENCIES", 13, AccentBrush, FontWeight.Bold));
-        preparation.Children.Add(Text("AMDNR 0.3.5.8.28 · select native lmxxf or Daniel up to 0.6.0. " +
+        preparation.Children.Add(Text("AMDNR 0.3.5.8.29 · select native lmxxf or Daniel up to 0.6.0. " +
             "NeuralHub / Daniel 0.8 is excluded. Each runtime has a separate prepared package.",
             13, ForegroundBrush));
         var runtimeChoices = new ComboBox
