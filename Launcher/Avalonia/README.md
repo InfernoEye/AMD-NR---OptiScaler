@@ -393,6 +393,37 @@ a Proton flag makes it usable. Use a reviewed legacy Daniel build or lmxxf
 on a host that actually provides that runtime; those still require
 per-game GPU/Proton verification.
 
+### NeuralHub 0.9 Subnautica 2 experimental readiness (read-only)
+
+NeuralHub 0.9 is **not** the Daniel 0.6 three-DLL runtime: its
+publisher distributes an independent Windows setup executable and
+currently documents Windows 11, with Linux support planned. Its
+license also restricts redistribution and modification. Even though
+our AMDNR HIP7 bridge + patched vkd3d-proton have passed bidirectional
+D3D12/HIP **buffer** tests on RX 6900 XT under Proton-Wineland,
+those tests do **not** establish that NeuralHub 0.9 itself works.
+
+The safe first step on an already-modded game is the **read-only**
+0.9 preflight, which inventories the exact existing managed AMDNR
+installation, hooks, and separately prepared lmxxf HIP7 package.
+It never downloads, executes, unpacks, modifies, or installs a NeuralHub
+binary. No official installer is required for this step:
+
+```bash
+python3 Launcher/Avalonia/tools/neuralhub09_game_preflight.py \\
+  --exe "/mnt/Games/SteamLibrary/steamapps/common/Subnautica2/Subnautica2/Binaries/Win64/Subnautica2-Win64-Test.exe"
+```
+
+If the user independently obtains the publisher's official 0.9 installer,
+`--installer PATH` optionally reports its local SHA-256 and PE header.
+This is **not** a trusted signature or pinned publisher hash, and is
+never an authorization to run it in a real Steam prefix.
+The status remains `blocked_for_automatic_install` until a reviewed
+and legally permitted Proton integration and game-specific recovery path
+are implemented. Preserve modified `OptiScaler.ini` before any
+eventual managed removal. **Never** treat the prepared experimental
+lmxxf bridge package as if it were NeuralHub 0.9.
+
 ### Simplified Linux runtime selection
 
 The game screen now lists newer Daniel NeuralHub 0.8.0 and 0.9.0
