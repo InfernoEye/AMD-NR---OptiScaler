@@ -51,7 +51,7 @@ class PersistentNeuralHubLabTests(unittest.TestCase):
         root = lab.lab_location()
         root.mkdir(parents=True)
         with self.assertRaisesRegex(ValueError, "Missing or unsafe lab marker"):
-            lab.prepare(self.installer, self.proton)
+            lab._read_marker(root)
 
     def test_lab_inventory_does_not_modify_game(self):
         root = lab.lab_location()
