@@ -585,6 +585,105 @@ def apply_neuralhub_hip_exports(src: Path) -> bool:
     return True
 
 
+# Native PE/Unix HIP binaries from the reviewed v0.3.7 release. Unlike a
+# source-only generator patch, these are what manage.stage actually installs.
+_HIP_BRIDGE_BINARIES = (
+    "linux/build/x86_64-windows/amdhip64_7.dll",
+    "linux/build/x86_64-unix/amdhip64_7.so",
+    "linux/build/x86_64-unix/libamdnr_signal_guard.so",
+)
+_ALL_RELEASE_BINARIES = (
+    "linux/build/d3d12.dll", "linux/build/d3d12core.dll",
+    *_HIP_BRIDGE_BINARIES,
+)
+
+
+def rebuild_private_hip7_bridge(src: Path) -> dict:
+    """Explicit experimental build of both bridge halves, with recovery.
+
+    Upstream v0.3.7 setup verifies *precompiled* files, so only patching its
+    Python generator does nothing. First verify the published five binary
+    hashes, compile an isolated PE/Unix pair, and update the extracted private
+    manifest for exactly the locally compiled three files. Preserve the two
+    published D3D12 binaries. Never modify a game, system library or Steam.
+    """
+    if VERSION != "0.3.7":
+        raise ValueError("HIP7 rebuild is only reviewed for linux-v0.3.7")
+    root = src.resolve()
+    sums = root / "BINARY-SHA256SUMS"
+    build = root / "linux/build.sh"
+    if not sums.is_file() or sums.is_symlink() or not build.is_file() or build.is_symlink():
+        raise ValueError("Expected reviewed bridge build script or checksum manifest is missing.")
+    entries = {}
+    for line in sums.read_text(encoding="ascii").splitlines():
+        match = re.fullmatch(r"([0-9a-f]{64})  (linux/build/[^\n]+)", line)
+        if not match or match.group(2) in entries:
+            raise ValueError("Unexpected bridge binary checksum manifest.")
+        entries[match.group(2)] = match.group(1)
+    if set(entries) != set(_ALL_RELEASE_BINARIES):
+        raise ValueError("Unexpected binary set; refusing experimental HIP rebuild.")
+    for name, digest in entries.items():
+        binary = root / name
+        if not binary.is_file() or binary.is_symlink() or file_hash(binary) != digest:
+            raise ValueError(f"Local bridge binary changed or failed checksum: {name}")
+    import tempfile
+    with tempfile.TemporaryDirectory(prefix="amdnr-hip7-", dir=cache_dir()) as workspace:
+        temp = Path(workspace)
+        # A fresh isolated output prevents a failed build from touching the
+        # reviewed prebuilt PE/Unix files or their manifest.
+        if apply_neuralhub_hip_exports(root):
+            pass
+        output = temp / "build"
+        env = os.environ.copy()
+        env["AMDNR_BUILD_DIR"] = str(output)
+        try:
+            completed = subprocess.run(
+                ["bash", str(build)], cwd=root / "linux", env=env,
+                capture_output=True, text=True, timeout=1200, check=False)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise ValueError(f"HIP7 bridge toolchain/build unavailable: {error}") from error
+        if completed.returncode:
+            raise ValueError("HIP7 bridge build failed; reviewed binaries preserved: " +
+                             (completed.stdout + "\n" + completed.stderr)[-3000:])
+        produced = {}
+        for name in _HIP_BRIDGE_BINARIES:
+            relative = Path(name).relative_to("linux/build")
+            path = output / relative
+            if not path.is_file() or path.is_symlink():
+                raise ValueError("HIP7 build did not produce: " + name)
+            with path.open("rb") as stream:
+                magic = stream.read(4)
+            expected = b"MZ" if name.endswith(".dll") else b"\\x7fELF"
+            if not magic.startswith(expected):
+                raise ValueError("HIP7 build produced invalid PE/ELF binary: " + name)
+            produced[name] = file_hash(path)
+        # Keep a reversible copy of the exact old three binaries and manifest.
+        backup = temp / "original"
+        backup.mkdir()
+        shutil.copy2(sums, backup / "BINARY-SHA256SUMS")
+        for index, name in enumerate(_HIP_BRIDGE_BINARIES):
+            shutil.copy2(root / name, backup / str(index))
+        try:
+            for name in _HIP_BRIDGE_BINARIES:
+                shutil.copy2(output / Path(name).relative_to("linux/build"), root / name)
+            lines = [f"{produced.get(name, entries[name])}  {name}"
+                     for name in _ALL_RELEASE_BINARIES]
+            sums.write_text("\n".join(lines) + "\n", encoding="ascii")
+            if any(file_hash(root / name) != (produced.get(name) or entries[name])
+                   for name in _ALL_RELEASE_BINARIES):
+                raise ValueError("Post-build checksum verification failed.")
+        except Exception:
+            for index, name in enumerate(_HIP_BRIDGE_BINARIES):
+                shutil.copy2(backup / str(index), root / name)
+            shutil.copy2(backup / "BINARY-SHA256SUMS", sums)
+            raise
+        return {"source": "locally_compiled_experimental", "exports": [
+                    name for name, _, _ in NEURALHUB_HIP_EXPORTS],
+                "binary_sha256": produced,
+                "warning": "HIP7 exports compiled; NeuralHub D3D12 AMD driver APIs and in-game "
+                           "neural rendering remain unimplemented/unverified."}
+
+
 def preparer_python() -> str:
     """Find an existing Python 3.12+ with zstd support, without installing packages."""
     candidates = [sys.executable, shutil.which("python3.14"), shutil.which("python3.13"),
