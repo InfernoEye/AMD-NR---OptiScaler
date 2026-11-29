@@ -76,6 +76,61 @@ class D3D12HipProbeTests(unittest.TestCase):
                 self.assertFalse(report["game_files_modified"])
                 self.assertEqual(run.call_count, 2)
 
+    def test_verified_package_stages_private_vkd3d_without_hip_import(self):
+        with tempfile.TemporaryDirectory() as work:
+            runner = Path(work) / "proton"
+            runner.write_text("#!/bin/sh\n")
+            runner.chmod(0o755)
+            package = Path(work) / "package"
+            with (patch.object(probe, "verify_package",
+                               return_value=(Path("/fake/amdhip64_7.dll"),
+                                             Path("/fake/x86_64-unix/amdhip64_7.so"),
+                                             Path("/fake/rocm/lib/libamdhip64.so.7"))),
+                  patch.object(probe.shutil, "which", return_value="/usr/bin/winegcc"),
+                  patch.object(probe.shutil, "copy2") as copied,
+                  patch.object(probe.subprocess, "run") as run):
+                def fake_run(command, **kwargs):
+                    result = type("Result", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+                    if "winegcc" in command[0]:
+                        Path(command[command.index("-o") + 1]).write_bytes(b"MZok")
+                    else:
+                        env = kwargs["env"]
+                        self.assertEqual(env["WINEDLLOVERRIDES"], "d3d12=n,b;d3d12core=n,b")
+                        self.assertNotIn("AMDNR_HIP_LIBRARY", env)
+                        self.assertNotIn("--import-hip", command)
+                        (Path(command[2]).parent / "d3d12-hip-stage.txt").write_text(
+                            "D3D12 shared handle passed: 0\n")
+                    return result
+                run.side_effect = fake_run
+                # These files must exist because package-provided DLLs are
+                # checked before anything is copied or executed.
+                package.mkdir()
+                for name in ("d3d12.dll", "d3d12core.dll"):
+                    (package / name).write_bytes(b"MZ")
+                report = probe.probe(runner, package=package)
+                self.assertTrue(report["passed"])
+                self.assertTrue(report["private_vkd3d_requested"])
+                self.assertFalse(report["import_hip_requested"])
+                self.assertEqual(copied.call_count, 2)
+
+    def test_missing_private_vkd3d_dll_fails_before_guest_start(self):
+        with tempfile.TemporaryDirectory() as work:
+            runner = Path(work) / "proton"
+            runner.write_text("#!/bin/sh\n")
+            runner.chmod(0o755)
+            package = Path(work) / "package"
+            package.mkdir()
+            (package / "d3d12.dll").write_bytes(b"MZ")
+            with (patch.object(probe, "verify_package",
+                               return_value=(Path("/fake/amdhip64_7.dll"),
+                                             Path("/fake/x86_64-unix/amdhip64_7.so"),
+                                             Path("/fake/rocm/lib/libamdhip64.so.7"))),
+                  patch.object(probe.shutil, "which", return_value="/usr/bin/winegcc"),
+                  patch.object(probe.subprocess, "run") as run):
+                with self.assertRaisesRegex(ValueError, "D3D12 DLL pair"):
+                    probe.probe(runner, package=package)
+                run.assert_not_called()
+
     def test_early_stage_never_passes_even_with_zero_exit(self):
         with tempfile.TemporaryDirectory() as work:
             runner = Path(work) / "proton"
