@@ -279,7 +279,9 @@ class BridgeTests(unittest.TestCase):
             bridge.validate_host("99.0.0")
         with self.assertRaisesRegex(ValueError, "Unsupported neural runtime"):
             bridge.validate_pair("0.3.4.2", "0.6.0")
-        self.assertNotEqual(bridge.prepared_path("lmxxf", "0.3.5.8"),
+        with self.assertRaisesRegex(ValueError, "Unsupported neural runtime"):
+            bridge.prepared_path("lmxxf", "0.3.5.8")
+        self.assertNotEqual(bridge.prepared_path("0.6.0", "0.3.5.8"),
                             bridge.prepared_path("lmxxf", "0.3.5.8R2"))
 
     def test_old_amd_nr_host_receipt_and_source_version_are_detected(self):
@@ -688,7 +690,7 @@ class BridgeTests(unittest.TestCase):
         self.assertTrue(bridge.package_is_ready(daniel, "0.6.0"))
         self.assertFalse(bridge.package_is_ready(daniel, "lmxxf"))
         self.assertFalse(bridge.package_is_ready(daniel, "0.5.1"))
-        with self.assertRaisesRegex(ValueError, "Unsupported neural runtime"):
+        with self.assertRaisesRegex(ValueError, "cannot be installed"):
             bridge.status(runtime="0.8.0")
 
     def test_bridge_migration_snapshots_root_and_nested_hooks(self):
