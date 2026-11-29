@@ -23,6 +23,10 @@ import community_bridge as bridge
 
 PE_C = r"""
 #define COBJMACROS
+/* MinGW/Wine headers declare these D3D12 IIDs but some toolchains do
+   not ship their definitions in libuuid. Emit the GUIDs in this one
+   translation unit instead of depending on an external UUID library. */
+#define INITGUID
 #include <windows.h>
 #include <d3d12.h>
 #include <stdint.h>
