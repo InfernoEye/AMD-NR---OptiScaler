@@ -31,6 +31,12 @@ class D3D12HipProbeTests(unittest.TestCase):
         self.assertIn('if (!import_hip) {', src)
         self.assertIn("hipExternalMemoryHandleTypeD3D12Resource", src)
         self.assertIn("HIP imported buffer readback mismatch", src)
+        self.assertIn("d3d12_verify_hip_write(device, resource)", src)
+        self.assertIn("ID3D12GraphicsCommandList_CopyBufferRegion", src)
+        self.assertIn("ID3D12CommandQueue_ExecuteCommandLists", src)
+        self.assertIn("ID3D12Fence_SetEventOnCompletion", src)
+        self.assertIn("D3D12 readback mismatch", src)
+        self.assertIn("D3D12 readback of HIP imported memory passed", src)
         self.assertIn("external.size = allocation_bytes;", src)
         self.assertIn("const unsigned long long allocation_bytes = 65536;", src)
         self.assertNotIn("ID3D12Device_GetResourceAllocationInfo(", src)
@@ -43,6 +49,26 @@ class D3D12HipProbeTests(unittest.TestCase):
             with patch.object(probe.subprocess, "run") as run:
                 with self.assertRaisesRegex(ValueError, "requires --package"):
                     probe.probe(runner, import_hip=True)
+                run.assert_not_called()
+
+    def test_d3d12_readback_must_enable_hip_import_before_compilation(self):
+        with tempfile.TemporaryDirectory() as work:
+            runner = Path(work) / "proton"
+            runner.write_text("#!/bin/sh\n")
+            runner.chmod(0o755)
+            with patch.object(probe.subprocess, "run") as run:
+                with self.assertRaisesRegex(ValueError, "requires --import-hip"):
+                    probe.probe(runner, d3d12_readback=True)
+                run.assert_not_called()
+
+    def test_d3d12_readback_requires_package(self):
+        with tempfile.TemporaryDirectory() as work:
+            runner = Path(work) / "proton"
+            runner.write_text("#!/bin/sh\n")
+            runner.chmod(0o755)
+            with patch.object(probe.subprocess, "run") as run:
+                with self.assertRaisesRegex(ValueError, "requires --package"):
+                    probe.probe(runner, import_hip=True, d3d12_readback=True)
                 run.assert_not_called()
 
     def test_stage_validation_and_disposable_compatdata(self):
