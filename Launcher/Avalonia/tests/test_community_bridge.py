@@ -529,6 +529,37 @@ class BridgeTests(unittest.TestCase):
             '{"neural_runtime":"daniel","daniel":null}')
         self.assertFalse(bridge.package_is_ready(pkg, "0.6.0", host))
 
+    def test_neuralhub_hip_generator_patch_is_idempotent_and_guarded(self):
+        src = self.root / "source"
+        script = src / "linux/bridge/generate.py"
+        script.parent.mkdir(parents=True)
+        script.write_text(
+            "API = [\\n" + bridge._HIP_GENERATOR_ANCHOR + "\\n]\\n",
+            encoding="utf-8")
+        self.assertTrue(bridge.apply_neuralhub_hip_exports(src))
+        patched = script.read_text(encoding="utf-8")
+        compile(patched, str(script), "exec")
+        self.assertEqual(len(bridge.NEURALHUB_HIP_EXPORTS), 7)
+        for name, args, spec in bridge.NEURALHUB_HIP_EXPORTS:
+            self.assertEqual(patched.count(f'("{name}", "{args}", "{spec}")'), 1)
+        self.assertFalse(bridge.apply_neuralhub_hip_exports(src))
+        with patch.object(bridge, "VERSION", "0.3.8"):
+            with self.assertRaisesRegex(ValueError, "reviewed only"):
+                bridge.apply_neuralhub_hip_exports(src)
+        script.write_text("API = []\\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Unexpected HIP generator layout"):
+            bridge.apply_neuralhub_hip_exports(src)
+
+    def test_neuralhub_hip_generator_rejects_tampered_patch(self):
+        src = self.root / "source"
+        script = src / "linux/bridge/generate.py"
+        script.parent.mkdir(parents=True)
+        script.write_text("API = [\\n" + bridge._HIP_GENERATOR_ANCHOR + "\\n]\\n")
+        bridge.apply_neuralhub_hip_exports(src)
+        script.write_text(script.read_text().replace("hipMallocPitch", "hipMadeUpPitch"))
+        with self.assertRaisesRegex(ValueError, "incomplete or modified"):
+            bridge.apply_neuralhub_hip_exports(src)
+
     def test_legacy_hosts_do_not_offer_missing_lmxxf_runtime(self):
         for host in ("0.3.4.2", "0.3.5.5R4", "0.3.5.6", "0.3.5.8"):
             with self.subTest(host=host):
