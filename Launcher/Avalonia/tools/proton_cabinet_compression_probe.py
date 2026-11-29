@@ -33,14 +33,14 @@ int main(int argc, char **argv)
 {
     HMODULE cabinet = LoadLibraryA("cabinet.dll");
     if (!cabinet) {
-        printf("CABINET_PROBE: load_failed error=%lu\\n", GetLastError());
+        printf("CABINET_PROBE: load_failed error=%lu\n", GetLastError());
         return 2;
     }
     create_decompressor_fn create = (create_decompressor_fn)
         GetProcAddress(cabinet, "CreateDecompressor");
     close_decompressor_fn close_fn = (close_decompressor_fn)
         GetProcAddress(cabinet, "CloseDecompressor");
-    printf("CABINET_PROBE: loaded create_export=%d close_export=%d\\n",
+    printf("CABINET_PROBE: loaded create_export=%d close_export=%d\n",
            create != NULL, close_fn != NULL);
     fflush(stdout);
     if (!create)
@@ -50,10 +50,10 @@ int main(int argc, char **argv)
            write files. An unimplemented Wine stub may terminate process. */
         void *handle = NULL;
         SetLastError(0);
-        printf("CABINET_PROBE: calling CreateDecompressor\\n");
+        printf("CABINET_PROBE: calling CreateDecompressor\n");
         fflush(stdout);
         BOOL ok = create(2, NULL, &handle);
-        printf("CABINET_PROBE: CreateDecompressor returned=%d last_error=%lu handle=%p\\n",
+        printf("CABINET_PROBE: CreateDecompressor returned=%d last_error=%lu handle=%p\n",
                ok, GetLastError(), handle);
         fflush(stdout);
         if (ok && handle && close_fn)
