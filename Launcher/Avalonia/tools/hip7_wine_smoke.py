@@ -86,12 +86,12 @@ int main(void) {
     char marker[MAX_PATH];
     DWORD length = GetModuleFileNameA(NULL, marker, sizeof(marker));
     REQUIRE(length > 0 && length < sizeof(marker), "GetModuleFileNameA");
-    char *slash = strrchr(marker, '\\\\');
+    char *slash = strrchr(marker, '\\');
     REQUIRE(slash != NULL, "test executable location");
     strcpy(slash + 1, "hip7-smoke-pass.txt");
     FILE *report = fopen(marker, "wb");
     REQUIRE(report != NULL, "open GPU validation marker");
-    int wrote = fputs("PASS: Wine PE -> Unix HIP -> GPU 2D round-trip\\n", report);
+    int wrote = fputs("PASS: Wine PE -> Unix HIP -> GPU 2D round-trip\n", report);
     int closed = fclose(report);
     REQUIRE(wrote >= 0 && closed == 0, "write GPU validation marker");
     puts("PASS: Wine PE -> Unix HIP -> GPU 2D round-trip");
