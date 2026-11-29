@@ -1095,3 +1095,29 @@ Complete end-to-end 0.8.0 support therefore requires a genuinely working
 Linux HIP/D3D12 bridge and real GPU validation, not just copying ZIP files.
 The launcher reports this blocker for the selected version without changing
 the game's files. Runtime availability is distinct from file installation.
+
+
+### Standalone Wine HIP smoke test (no game installation)
+
+After successful launcher-managed `--bridge-experimental-hip7` preparation,
+use the optional test below to verify **Windows PE -> Wine Unix-call -> Linux
+HIP -> GPU**. It compiles a tiny Windows executable with `winegcc` and runs it
+in a new disposable Wine prefix; it never edits games, Steam settings or an
+existing Proton prefix. Use a Wine 11 host when available, since the bridge's
+Unix-call interface has not been validated with older Wine. Wine/ROCm failures
+are reported instead of declaring the compatibility work complete.
+
+```bash
+python3 Launcher/Avalonia/tools/hip7_wine_smoke.py \
+  --package "$HOME/.cache/amdnr-linux/community-bridge/0.3.7/package-amdnr-0.3.5.8.29-lmxxf-experimental-hip7"
+```
+
+The test confirms the C ABI for `hipInit`, `hipGetDeviceCount`,
+`hipSetDevice`, `hipMallocPitch`, `hipMemset2D`, `hipMemcpy2D`
+and `hipFree`, including a 32-byte GPU-to-host round-trip.
+The tool requires a Wine host that accepts `WINEDLLPATH`/Wine Unix-call
+loading for the prepared Unix bridge. If it fails, send the printed JSON
+output for diagnosis. Passing does not establish texture descriptor ABI,
+NeuralHub 0.8/0.9 runtime loading, AMD-specific D3D12 interop, or in-game
+neural rendering. Do not inject experimental DLLs into online multiplayer
+or anti-cheat games.
