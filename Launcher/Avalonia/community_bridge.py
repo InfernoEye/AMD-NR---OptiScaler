@@ -250,7 +250,10 @@ def experimental_hip7_receipt(package: Path) -> dict | None:
 def package_is_ready(package: Path, runtime: str = "lmxxf",
                      host: str = DEFAULT_HOST_VERSION) -> bool:
     """Require the selected reviewed host and runtime in the staged receipt."""
-    host, runtime = validate_pair(host, runtime)
+    try:
+        host, runtime = validate_pair(host, runtime)
+    except ValueError:
+        return False
     marker = package / "amdnr-linux/SOURCE.txt"
     components = package / "amdnr-linux/components.json"
     try:
