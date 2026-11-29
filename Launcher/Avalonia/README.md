@@ -424,6 +424,36 @@ are implemented. Preserve modified `OptiScaler.ini` before any
 eventual managed removal. **Never** treat the prepared experimental
 lmxxf bridge package as if it were NeuralHub 0.9.
 
+### Proton cabinet.dll CreateDecompressor isolation
+
+The original 0.9 installer started and its parent returned zero in the
+disposable Proton-Wineland test, but its log reported
+`unimplemented function cabinet.dll.CreateDecompressor, aborting`.
+That is an **installer compatibility failure**, not success. The
+installer smoke now explicitly detects unimplemented Wine APIs even
+when a parent process exits successfully.
+
+Without rerunning the setup, isolate the Windows Compression API using
+a small locally compiled MinGW guest test. First check whether the
+`cabinet.dll` export is present **without invoking it**:
+
+```bash
+python3 Launcher/Avalonia/tools/proton_cabinet_compression_probe.py \\
+  --proton "$HOME/.steam/root/compatibilitytools.d/Proton-Wineland Latest/proton"
+```
+
+If export probing succeeds, **optionally** add `--call-api` to call
+`CreateDecompressor` with the MSZIP compression algorithm and immediately
+close the handle if created. An unimplemented Wine stub may abort the
+guest process; the script captures this failure as a JSON diagnostic.
+Both modes compile into a temporary directory, use independent disposable
+Proton compatdata, and do not load NeuralHub or write to the real game
+or installed Proton. No native replacement DLL is copied.
+
+An exported symbol is not enough: only a successful `--call-api` test
+shows that this isolated entry point can create a decompressor. It does
+not prove the full NeuralHub installer or GPU code can run.
+
 ### NeuralHub 0.9 original Windows installer: isolated Proton smoke test
 
 After the read-only NeuralHub 0.9 preflight, a separate experimental
