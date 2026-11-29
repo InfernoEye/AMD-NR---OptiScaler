@@ -354,6 +354,45 @@ packages. An unexpected upstream script fails closed instead of being patched.
 This versioned adapter must be re-reviewed for any later upstream bridge version.
 End-to-end GPU/Proton compatibility is still unverified.
 
+## Proton bridge preflight and safe test procedure
+
+The **Advanced Bridge Diagnostics** page and
+`python3 Launcher/Avalonia/amdnr_launcher.py --bridge-discover-json --exe "/path/to/game.exe"`
+now include `proton_preflight`:
+
+- `blocked`: a local prerequisite is missing (AMD DRM GPU, accessible
+  `/dev/kfd`, GPU render node, or a candidate native x64 `d3dcompiler_47.dll`).
+  Fix these issues **before** preparing/installing the experimental bridge.
+- `needs_runtime_test`: local prerequisites were detected, but this is **not**
+  a pass. Confirm the game's actual Wine 11-based Proton runner, then test
+  runtime initialization, image output and rollback on your own hardware.
+- The check is read-only. Proton installations are enumerated, but the
+  actual per-game Proton selection cannot be inferred from these names.
+- A Steam `WINEDLLOVERRIDES` entry for `dxgi` with no verified managed
+  AMDNR record is **not silently removed**. The preview requires manual
+  review because that override may belong to another mod.
+
+To run offline regression tests before making changes to a game:
+
+```bash
+python3 -m unittest discover -s Launcher/Avalonia/tests -p 'test_*.py'
+dotnet build Launcher/Avalonia/Amdnr.Avalonia.csproj -c Release
+```
+
+For hardware testing, start with a disposable/offline single-player game
+directory and copy the reviewed Steam launch-option preview only after
+checking each override. Preserve game backups and the Proton prefix. Confirm
+that uninstall restores all managed files and that the game still launches
+without the wrapper. Do not treat successful staging, an accessible ROCm
+device, or a positive `proton_preflight` as proof of neural rendering.
+
+**NeuralHub 0.8/0.9 is not enabled by these changes.** The current reviewed
+v0.3.7 community bridge lacks required HIP APIs and Windows AMD D3D12
+extension behavior, so neither installing its Windows files nor changing
+a Proton flag makes it usable. Use a reviewed legacy Daniel build or lmxxf
+on a host that actually provides that runtime; those still require
+per-game GPU/Proton verification.
+
 ## Experimental AMDNR-Linux ROCm bridge
 
 The **Experimental Linux ROCm Bridge** action on the selected game's details page
