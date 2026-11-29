@@ -49,6 +49,37 @@ def validate(installer: Path, proton: Path) -> tuple[Path, Path, str]:
     return installer, proton, digest
 
 
+def classify_installer_logs(stdout: str, stderr: str, returncode: int) -> dict:
+    """A parent exit code is insufficient when Wine subprocesses abort."""
+    log = stdout + "\n" + stderr
+    missing_api = []
+    for line in log.splitlines():
+        if "unimplemented function" in line.casefold():
+            clipped = line.strip()[:500]
+            if clipped not in missing_api:
+                missing_api.append(clipped)
+    if missing_api:
+        return {
+            "status": "wine_unimplemented_api",
+            "installer_completed": False,
+            "missing_api_errors": missing_api[:20],
+            "reason": "A Wine process aborted on an unimplemented API, even if the parent setup returned 0.",
+        }
+    if returncode != 0:
+        return {
+            "status": "installer_nonzero_exit",
+            "installer_completed": False,
+            "missing_api_errors": [],
+            "reason": "The installer entry process returned a nonzero exit code.",
+        }
+    return {
+        "status": "installer_exited",
+        "installer_completed": "unverified",
+        "missing_api_errors": [],
+        "reason": "Parent setup exited 0; this is not proof installation completed or NeuralHub initialized.",
+    }
+
+
 def run_smoke(installer: Path, proton: Path, *, execute: bool = False,
               acknowledge_host_access: bool = False, timeout: int = 180) -> dict:
     installer, proton, digest = validate(installer.expanduser(), proton.expanduser())
@@ -92,8 +123,10 @@ def run_smoke(installer: Path, proton: Path, *, execute: bool = False,
             completed = subprocess.run(
                 command, cwd=scratch, env=env, capture_output=True,
                 text=True, errors="replace", timeout=timeout, check=False)
+            classification = classify_installer_logs(
+                completed.stdout, completed.stderr, completed.returncode)
             result = {
-                "status": "installer_exited",
+                **classification,
                 "returncode": completed.returncode,
                 "stdout_tail": completed.stdout[-2500:],
                 "stderr_tail": completed.stderr[-4500:],
