@@ -520,6 +520,71 @@ def apply_current_amdnr_pin(src: Path, host: str = DEFAULT_HOST_VERSION) -> bool
     return True
 
 
+# NeuralHub's HIP compute path requires these seven additional public HIP 7
+# entrypoints. The reviewed upstream generator already creates a typed Windows
+# export, a Wine unix-call descriptor, and a native dlsym forward for every API
+# entry. Extend that generator in our private extracted v0.3.7 copy only.
+# This is not a D3D12 amdxc64.dll emulation or proof that NeuralHub can render.
+NEURALHUB_HIP_EXPORTS = (
+    ('hipCreateTextureObject', 'hipTextureObject_t *object, const hipResourceDesc *resource, '
+     'const hipTextureDesc *texture, const hipResourceViewDesc *view', 'ptr ptr ptr ptr'),
+    ('hipDestroyTextureObject', 'hipTextureObject_t object', 'int64'),
+    ('hipMallocPitch', 'void **pointer, size_t *pitch, size_t width, size_t height',
+     'ptr ptr int64 int64'),
+    ('hipMemcpy2D', 'void *dst, size_t dpitch, const void *src, size_t spitch, '
+     'size_t width, size_t height, hipMemcpyKind kind', 'ptr int64 ptr int64 int64 int64 long'),
+    ('hipMemset2D', 'void *dst, size_t pitch, int value, size_t width, size_t height',
+     'ptr int64 long int64 int64'),
+    ('hipMemset2DAsync', 'void *dst, size_t pitch, int value, size_t width, '
+     'size_t height, hipStream_t stream', 'ptr int64 long int64 int64 ptr'),
+    ('hipMemsetD16Async', 'hipDeviceptr_t dst, unsigned short value, size_t count, '
+     'hipStream_t stream', 'ptr long int64 ptr'),
+)
+# Exact v0.3.7 line: reject changed generator interfaces rather than injecting
+# an unreviewed API layout into a newer HIP or Wine implementation.
+_HIP_GENERATOR_ANCHOR = (
+    '    ("hipMemcpy2DAsync", "void *dst, size_t dpitch, const void *src, '
+    'size_t spitch, size_t width, size_t height, hipMemcpyKind kind, '
+    'hipStream_t stream", "ptr int64 ptr int64 int64 int64 long ptr"),'
+)
+_HIP_GENERATOR_SENTINEL = '    # AMDNR launcher reviewed NeuralHub HIP 7 forwards (not D3D12 support).'
+
+
+def apply_neuralhub_hip_exports(src: Path) -> bool:
+    """Add the seven audited HIP call-throughs; never patch unknown bridge code.
+
+    Forwarding directly to Linux HIP uses existing upstream typed Wine
+    boundaries. The user's installed HIP runtime determines whether exports
+    exist. Does not install NeuralHub or change a game/Steam/Proton prefix.
+    """
+    if VERSION != "0.3.7":
+        raise ValueError("NeuralHub HIP forwarding reviewed only for linux-v0.3.7")
+    script = src / "linux/bridge/generate.py"
+    if not script.is_file() or script.is_symlink():
+        raise ValueError("Verified upstream HIP generator is missing or unsafe.")
+    content = script.read_text(encoding="utf-8")
+    entries = [
+        f'    ("{name}", "{args}", "{spec}"),'
+        for name, args, spec in NEURALHUB_HIP_EXPORTS
+    ]
+    if _HIP_GENERATOR_SENTINEL in content:
+        if content.count(_HIP_GENERATOR_SENTINEL) != 1 or any(
+                content.count(entry) != 1 for entry in entries):
+            raise ValueError("HIP forwarding patch is incomplete or modified.")
+        return False
+    if content.count(_HIP_GENERATOR_ANCHOR) != 1 or any(
+            f'("{name}",' in content for name, _, _ in NEURALHUB_HIP_EXPORTS):
+        raise ValueError("Unexpected HIP generator layout; refusing source patch.")
+    patched = content.replace(
+        _HIP_GENERATOR_ANCHOR,
+        _HIP_GENERATOR_ANCHOR + "\\n" + _HIP_GENERATOR_SENTINEL + "\\n" +
+        "\\n".join(entries), 1)
+    # Verify well-formed Python before replacing this executable generator.
+    compile(patched, str(script), "exec")
+    script.write_text(patched, encoding="utf-8")
+    return True
+
+
 def preparer_python() -> str:
     """Find an existing Python 3.12+ with zstd support, without installing packages."""
     candidates = [sys.executable, shutil.which("python3.14"), shutil.which("python3.13"),
@@ -575,6 +640,8 @@ def prepare(compiler: Path, runtime: str = "lmxxf",
         dependency_actions.append("Applied reviewed libelf1 0.188 pin to private upstream fetch script")
     if apply_current_amdnr_pin(src, host):
         dependency_actions.append(f"Configured reviewed AMDNR {host} host profile")
+    if apply_neuralhub_hip_exports(src):
+        dependency_actions.append("Enabled seven reviewed HIP 7 entrypoint forwards in the private Wine bridge")
     command = [interpreter, str(src / "linux/setup.py"), "prepare",
                "--compiler", str(compiler.resolve()),
                "--output", str(prepared_path(runtime, host)),
