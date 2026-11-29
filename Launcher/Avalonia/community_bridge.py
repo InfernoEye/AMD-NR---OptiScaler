@@ -330,6 +330,13 @@ def status(exe: Path | None = None, runtime: str = "lmxxf",
                         report["installed_runtime"] = version
             except (OSError, ValueError, UnicodeError):
                 pass
+        installed_host = report["installed_host_version"]
+        installed_runtime = report["installed_runtime"]
+        report["rollback_prepared"] = bool(
+            installed_host in HOST_SPECS and
+            installed_runtime in compatible_runtimes(installed_host) and
+            package_is_ready(prepared_path(installed_runtime, installed_host),
+                             installed_runtime, installed_host))
         if not exe.is_file():
             report["conflicts"] = ["Selected Windows executable is missing."]
         else:
