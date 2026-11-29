@@ -57,6 +57,9 @@ HOST_RELEASE_URL = f"https://github.com/3zwr1/AMD-NR---OptiScaler/releases/downl
 # verified again by manage.stage against the actual host's pass DLL hashes.
 DANIEL_VERSIONS = ("0.6.0", "0.5.1", "0.5.0", "0.4.3", "0.4.1", "0.4.0")
 RUNTIME_CHOICES = ("lmxxf", *DANIEL_VERSIONS)
+# These newer NeuralHub distributions use a different installation model.
+# They are discoverable to the UI but NOT treated as installable packages.
+NEURALHUB_PREVIEW_VERSIONS = ("0.9.0", "0.8.0")
 
 # Reviewed host archives from AMDNR-Linux v0.3.7's manage.RELEASES.
 # The additional 0.3.5.8.28 pin is supplied by our narrowly reviewed source
@@ -96,6 +99,10 @@ def compatible_runtimes(host: str) -> tuple[str, ...]:
 
 def validate_pair(host: str, runtime: str) -> tuple[str, str]:
     host = validate_host(host)
+    if runtime in NEURALHUB_PREVIEW_VERSIONS:
+        raise ValueError("Daniel NeuralHub " + runtime +
+                         " cannot be installed on this Linux bridge yet: its "
+                         "Windows GPU backend has no verified Proton replacement.")
     if runtime not in compatible_runtimes(host):
         raise ValueError(f"Unsupported neural runtime {runtime} for AMDNR {host}. "
                          "Select a runtime compatible with this host.")
@@ -113,7 +120,12 @@ def hosts_catalog() -> dict:
                  "default_runtime": compatible_runtimes(version)[0],
                  "status": "reviewed_archive_compatibility",
                  "runtime_verified_during_staging": True}
-                for version in versions]}
+                for version in versions],
+            "newer_runtime_options": [
+                {"version": version, "name": "Daniel NeuralHub " + version,
+                 "installable": False, "reason": "A compatible Linux GPU backend "
+                 "is not available for this runtime yet."}
+                for version in NEURALHUB_PREVIEW_VERSIONS]}
 
 
 
