@@ -190,21 +190,66 @@ def _proton_candidates(exe: Path) -> list[str]:
     return results
 
 
+def proton_preflight(gpu_devices: list[dict], kfd_present: bool,
+                     kfd_accessible: bool, render_nodes: bool,
+                     proton_installations: list[str], compiler_candidates: list[dict]) -> dict:
+    """Pure, conservative readiness summary. No active Proton or GPU test is inferred.
+
+    Only conditions verifiably missing on this machine are blockers. Steam's
+    installed compatibility tools do not establish which runner a game uses.
+    """
+    blockers: list[str] = []
+    warnings: list[str] = []
+    if not any(device.get("amd") for device in gpu_devices):
+        blockers.append("No AMD DRM GPU was detected. The reviewed ROCm bridge requires an AMD GPU.")
+    if not kfd_present:
+        blockers.append("/dev/kfd is missing; the native ROCm/HIP bridge cannot access the GPU.")
+    elif not kfd_accessible:
+        blockers.append("/dev/kfd is not readable/writable by this user; check render/video device permissions.")
+    if not render_nodes:
+        blockers.append("No /dev/dri/renderD* device was detected for GPU access.")
+    if not compiler_candidates:
+        blockers.append("No native x64 d3dcompiler_47.dll candidate was found; supply one from a game you own.")
+    if not proton_installations:
+        warnings.append("No Proton installation was found in the scanned directories; other paths are possible.")
+    else:
+        warnings.append("Installed Proton names do not identify the active runner or verify Wine 11 compatibility.")
+    warnings.append("A passing preflight does not prove HIP initialization, game compatibility or neural rendering.")
+    return {
+        "status": "blocked" if blockers else "needs_runtime_test",
+        "blockers": blockers,
+        "warnings": warnings,
+        "active_proton_verified": False,
+        "gpu_runtime_verified": False,
+        "game_rendering_verified": False,
+        "automatic_changes": False,
+    }
+
+
 def discover(exe: Path, *, include_library: bool = True) -> dict:
     from bridge_deps import host_library_status
     if not exe.is_file() or exe.is_symlink() or exe.suffix.casefold() != ".exe":
         raise ValueError("Select an existing, regular Windows game executable.")
     devices = _gpu_devices()
     candidates = find_compilers(exe, include_library=include_library)
+    kfd_path = Path("/dev/kfd")
+    kfd_present = kfd_path.exists()
+    kfd_accessible = kfd_present and os.access(kfd_path, os.R_OK | os.W_OK)
+    render_nodes = any(Path("/dev/dri").glob("renderD*"))
+    proton = _proton_candidates(exe)
+    readiness = proton_preflight(devices, kfd_present, kfd_accessible,
+                                 render_nodes, proton, candidates)
     return {
         "selected_executable": str(exe.resolve()),
         "game_root": str(_game_root(exe)),
         "architecture": os.uname().machine if hasattr(os, "uname") else sys.platform,
         "gpu_devices": devices,
         "amd_gpu_detected": any(device["amd"] for device in devices),
-        "kfd_present": Path("/dev/kfd").exists(),
-        "render_nodes_present": any(Path("/dev/dri").glob("renderD*")),
-        "proton_installations": _proton_candidates(exe),
+        "kfd_present": kfd_present,
+        "kfd_accessible": kfd_accessible,
+        "render_nodes_present": render_nodes,
+        "proton_installations": proton,
+        "proton_preflight": readiness,
         "proton_active": "unknown; Steam launch options and actual runtime were not read or modified",
         "compiler_candidates": candidates,
         "compiler_note": "Candidates passed x64 DLL structure and Wine-builtin checks, but publisher is unverified. Wine/Proton compatdata DLLs are not suitable. A native Microsoft DLL from any game you own can be used without editing that game.",
