@@ -23,6 +23,12 @@ class D3D12HipProbeTests(unittest.TestCase):
         self.assertIn("#define INITGUID\n#include <windows.h>", src)
         self.assertIn("&IID_ID3D12Device", src)
         self.assertIn("&IID_ID3D12Resource", src)
+        self.assertIn("&IID_ID3D12Heap", src)
+        self.assertIn("ID3D12Device_CreateHeap", src)
+        self.assertIn('handle_details("resource", hr, handle, share_error)', src)
+        self.assertIn('handle_details("heap", export_hr, heap_handle, GetLastError())', src)
+        self.assertIn('d3d12-hip-handle-details.txt', src)
+        self.assertIn('if (!import_hip) {', src)
         self.assertIn("hipExternalMemoryHandleTypeD3D12Resource", src)
         self.assertIn("HIP imported buffer readback mismatch", src)
         self.assertIn("external.size = allocation_bytes;", src)
@@ -83,12 +89,18 @@ class D3D12HipProbeTests(unittest.TestCase):
                         Path(command[command.index("-o") + 1]).write_bytes(b"MZok")
                     else:
                         (Path(command[2]).parent / "d3d12-hip-stage.txt").write_text(
-                            "CreateSharedHandle: -1\n")
+                            "CreateSharedHandle(resource): -1\n")
+                        (Path(command[2]).parent / "d3d12-hip-handle-details.txt").write_text(
+                            "resource hr=0x00000000 handle=0000000000000000 last_error=0\n"
+                            "CreateHeap hr=0x00000000 handle=0000000000000050 last_error=0\n"
+                            "heap hr=0x00000000 handle=0000000000000070 last_error=0\n")
                     return result
                 run.side_effect = fake_run
                 report = probe.probe(runner)
                 self.assertFalse(report["passed"])
-                self.assertEqual(report["stage"], "CreateSharedHandle: -1")
+                self.assertEqual(report["stage"], "CreateSharedHandle(resource): -1")
+                self.assertIn("resource hr=0x00000000", report["shared_handle_details"])
+                self.assertIn("heap hr=0x00000000", report["shared_handle_details"])
 
 
 if __name__ == "__main__":
