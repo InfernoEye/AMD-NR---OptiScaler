@@ -281,7 +281,7 @@ class BridgeTests(unittest.TestCase):
         manager = src / "linux/manage.py"
         setup = src / "linux/setup.py"
         manager.parent.mkdir(parents=True)
-        host = "0.3.5.6"
+        host = "0.3.5.8"
         manager.write_text(
             "RELEASES = {\n" + bridge.UPSTREAM_HOST_ENTRY + "\n" +
             f'    "{bridge.HOST_SPECS[host]["sha256"]}": "{host}",' +
