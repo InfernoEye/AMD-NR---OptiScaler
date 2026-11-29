@@ -229,7 +229,9 @@ def package_is_ready(package: Path, runtime: str = "lmxxf",
                 f"Archive SHA-256: {HOST_SPECS[host]['sha256']}" in description and
                 (runtime_archive is None or f"SHA-256 {runtime_archive[1]}" in description) and
                 config.get("neural_runtime") == ("lmxxf" if runtime == "lmxxf" else "daniel") and
-                (runtime == "lmxxf" or config.get("daniel", {}).get("version") == runtime))
+                (runtime == "lmxxf" or (
+                    isinstance(config.get("daniel"), dict)
+                    and config["daniel"].get("version") == runtime)))
     except (OSError, ValueError, UnicodeError):
         return False
 
