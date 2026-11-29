@@ -2008,14 +2008,6 @@ public sealed class MainWindow : Window
         };
         panel.Children.Add(compilerSource);
         panel.Children.Add(compilerApproval);
-        var experimentalHip7 = new CheckBox
-        {
-            Content = "Experimental: rebuild the Wine/ROCm HIP bridge with seven extra HIP 7 calls " +
-                      "during preparation (requires local Wine and ROCm build tools). " +
-                      "This does not make NeuralHub 0.8/0.9 usable yet.",
-            IsChecked = false, Foreground = ForegroundBrush,
-        };
-        panel.Children.Add(experimentalHip7);
         var replaceApproval = new CheckBox
         {
             Content = "Back up and replace existing AMDNR/ReShade hooks if needed.",
@@ -2517,13 +2509,6 @@ public sealed class MainWindow : Window
                 feedback.Text = "This Daniel version cannot run on Linux yet. Choose a compatible version.";
                 return;
             }
-            if (experimentalHip7.IsChecked == true && ready && !bridgeInstalled)
-            {
-                feedback.Text = "A package is already prepared for this host/runtime. " +
-                    "The launcher will not silently substitute experimental HIP7 binaries. " +
-                    "Review the existing package or choose a fresh cache before preparing again.";
-                return;
-            }
             if (bridgeInstalled && !selectedAddons.Any(x =>
                     (x.Option.IsChecked == true) != installedAddons.ContainsKey(x.Release.Asset))) return;
             bool removeFirst = selectedAddons.Any(x =>
@@ -2560,8 +2545,6 @@ public sealed class MainWindow : Window
                         "--bridge-prepare", compiler!, "--bridge-runtime", Runtime(),
                         "--bridge-host-version", Host()
                     };
-                    if (experimentalHip7.IsChecked == true)
-                        prepareArgs.Add("--bridge-experimental-hip7");
                     var (preparedExit, prepared) = await _backend.RunAsync(prepareArgs);
                     if (preparedExit != 0) throw new InvalidOperationException(prepared);
                     ready = true;
