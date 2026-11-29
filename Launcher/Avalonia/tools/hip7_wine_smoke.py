@@ -42,7 +42,7 @@ typedef int (WINAPI *hip_free_t)(void *);
 int main(void) {
     HMODULE dll = LoadLibraryA("amdhip64_7.dll");
     if (!dll) {
-        fprintf(stderr, "FAIL: LoadLibraryA(amdhip64_7.dll) Windows error %lu\\n",
+        fprintf(stderr, "FAIL: LoadLibraryA(amdhip64_7.dll) Windows error %lu\n",
                 (unsigned long)GetLastError());
         return 1;
     }
