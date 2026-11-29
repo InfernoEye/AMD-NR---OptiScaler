@@ -58,6 +58,61 @@ HOST_RELEASE_URL = f"https://github.com/3zwr1/AMD-NR---OptiScaler/releases/downl
 DANIEL_VERSIONS = ("0.6.0", "0.5.1", "0.5.0", "0.4.3", "0.4.1", "0.4.0")
 RUNTIME_CHOICES = ("lmxxf", *DANIEL_VERSIONS)
 
+# Reviewed host archives from AMDNR-Linux v0.3.7's manage.RELEASES.
+# The additional 0.3.5.8.28 pin is supplied by our narrowly reviewed source
+# compatibility patch. This is a data-driven registry, not a claim that every
+# future host or GPU has been tested with Proton.
+HOST_SPECS = {
+    "0.3.4.2": {"sha256": "013081a3a225ef927d96d8996b64910d62f796022b20bef6a6ea102670b0cb63",
+                "daniel": ("0.5.0", "0.4.3", "0.4.1", "0.4.0"), "lmxxf": None},
+    "0.3.5.5R4": {"sha256": "725cef9da0608621fe3233a7127e6511b9543061fcecaba8348b2c55c608d448",
+                   "daniel": DANIEL_VERSIONS, "lmxxf": None},
+    "0.3.5.6": {"sha256": "e7ffc09696f1a4e06d26dc0c228d15a9c74a0e56e3d24be6a130a0f5e49968d8",
+                 "daniel": DANIEL_VERSIONS, "lmxxf": None},
+    "0.3.5.8": {"sha256": "5be27149c19442c4b022e993c679fdd17879fa68a5b472afa4521205e1e90695",
+                 "daniel": DANIEL_VERSIONS, "lmxxf": None},
+    "0.3.5.8R2": {"sha256": "a11143327ede14ff4d7fe50ea0ce9d148320aeec4cd163f11c8c9973c944a97d",
+                   "daniel": DANIEL_VERSIONS, "lmxxf": (
+                       "0.3.5.8R2", "58ccdf75c1caace59826433c77a23a00c2c77dc9842868917bfc3be9a10f9607")},
+    HOST_VERSION: {"sha256": HOST_SHA256, "daniel": DANIEL_VERSIONS,
+                   "lmxxf": (LMXXF_VERSION, LMXXF_SHA256)},
+}
+DEFAULT_HOST_VERSION = HOST_VERSION
+
+
+def validate_host(host: str) -> str:
+    if host not in HOST_SPECS:
+        raise ValueError(f"AMDNR {host!r} has no reviewed Linux bridge profile.")
+    return host
+
+
+def compatible_runtimes(host: str) -> tuple[str, ...]:
+    host = validate_host(host)
+    return ("lmxxf", *HOST_SPECS[host]["daniel"])
+
+
+def validate_pair(host: str, runtime: str) -> tuple[str, str]:
+    host = validate_host(host)
+    if runtime not in compatible_runtimes(host):
+        raise ValueError(f"AMDNR {host} does not list neural runtime {runtime}. "
+                         "Select a runtime compatible with this host.")
+    return host, runtime
+
+
+def hosts_catalog() -> dict:
+    versions = sorted(HOST_SPECS, key=lambda version: (
+        tuple(int(part) for part in re.findall(r"\\d+", version)),
+        1 if "R" not in version else 2), reverse=True)
+    return {"default": DEFAULT_HOST_VERSION,
+            "bridge_version": VERSION, "hosts": [
+                {"version": version, "sha256": HOST_SPECS[version]["sha256"],
+                 "runtime_choices": compatible_runtimes(version),
+                 "default_runtime": "lmxxf",
+                 "status": "reviewed_archive_compatibility",
+                 "runtime_verified_during_staging": True}
+                for version in versions]}
+
+
 
 def validate_runtime(runtime: str) -> str:
     if runtime not in RUNTIME_CHOICES:
@@ -148,15 +203,15 @@ def source_path() -> Path:
     return cache_dir() / "source" / SOURCE_ROOT
 
 
-def prepared_path(runtime: str = "lmxxf") -> Path:
-    # Preserve the old v0.3.5.6 staged package and other runtime selections.
-    runtime = validate_runtime(runtime)
-    return cache_dir() / f"package-amdnr-{HOST_VERSION}-{runtime}"
+def prepared_path(runtime: str = "lmxxf", host: str = DEFAULT_HOST_VERSION) -> Path:
+    host, runtime = validate_pair(host, runtime)
+    return cache_dir() / f"package-amdnr-{host}-{runtime}"
 
 
-def package_is_ready(package: Path, runtime: str = "lmxxf") -> bool:
-    """Only recognize a complete staged bundle for the chosen AMDNR host."""
-    runtime = validate_runtime(runtime)
+def package_is_ready(package: Path, runtime: str = "lmxxf",
+                     host: str = DEFAULT_HOST_VERSION) -> bool:
+    """Require the selected reviewed host and runtime in the staged receipt."""
+    host, runtime = validate_pair(host, runtime)
     marker = package / "amdnr-linux/SOURCE.txt"
     components = package / "amdnr-linux/components.json"
     try:
@@ -166,9 +221,10 @@ def package_is_ready(package: Path, runtime: str = "lmxxf") -> bool:
             return False
         description = marker.read_text(encoding="utf-8")
         config = json.loads(components.read_text(encoding="utf-8"))
-        return (f"Host/runtime: AMDNR {HOST_VERSION}," in description and
-                f"Archive SHA-256: {HOST_SHA256}" in description and
-                f"SHA-256 {LMXXF_SHA256}" in description and
+        runtime_archive = HOST_SPECS[host]["lmxxf"]
+        return (f"Host/runtime: AMDNR {host}," in description and
+                f"Archive SHA-256: {HOST_SPECS[host]['sha256']}" in description and
+                (runtime_archive is None or f"SHA-256 {runtime_archive[1]}" in description) and
                 config.get("neural_runtime") == ("lmxxf" if runtime == "lmxxf" else "daniel") and
                 (runtime == "lmxxf" or config.get("daniel", {}).get("version") == runtime))
     except (OSError, ValueError, UnicodeError):
@@ -209,10 +265,11 @@ def game_conflicts(exe: Path) -> list[str]:
     return problems
 
 
-def status(exe: Path | None = None, runtime: str = "lmxxf") -> dict:
-    runtime = validate_runtime(runtime)
+def status(exe: Path | None = None, runtime: str = "lmxxf",
+           host: str = DEFAULT_HOST_VERSION) -> dict:
+    host, runtime = validate_pair(host, runtime)
     src = source_path()
-    package = prepared_path(runtime)
+    package = prepared_path(runtime, host)
     archive = cache_dir() / ARCHIVE
     report = {
         "provider": "hassanm0301/AMDNR-Linux",
@@ -227,10 +284,12 @@ def status(exe: Path | None = None, runtime: str = "lmxxf") -> dict:
             and file_hash(archive) == SHA256,
         "source_ready": (src / "RELEASE-MANIFEST.json").is_file()
             and (src / "linux/setup.py").is_file(),
-        "prepared": package_is_ready(package, runtime),
+        "prepared": package_is_ready(package, runtime, host),
         "selected_runtime": runtime,
-        "runtime_choices": RUNTIME_CHOICES,
-        "host_version": HOST_VERSION,
+        "runtime_choices": compatible_runtimes(host),
+        "host_version": host,
+        "default_host_version": DEFAULT_HOST_VERSION,
+        "host_catalog": hosts_catalog()["hosts"],
         "lmxxf_version": LMXXF_VERSION,
         "legacy_prepared": (cache_dir() / "package/amdnr-linux/run.sh").is_file(),
         "required_proton": "Wine 11-based Proton (tested GE-Proton11-9)",
@@ -245,6 +304,17 @@ def status(exe: Path | None = None, runtime: str = "lmxxf") -> dict:
         report["exe"] = str(exe)
         report["community_installed"] = (exe.parent / "amdnr-linux/run.sh").is_file()
         report["installed_runtime"] = None
+        report["installed_host_version"] = None
+        installed_source = exe.parent / "amdnr-linux/SOURCE.txt"
+        if report["community_installed"] and installed_source.is_file() and not installed_source.is_symlink():
+            try:
+                description = installed_source.read_text(encoding="utf-8")
+                found = re.search(r"^Host/runtime: AMDNR ([^,\\s]+),", description, re.MULTILINE)
+                if found and found.group(1) in HOST_SPECS and (
+                        f"Archive SHA-256: {HOST_SPECS[found.group(1)]['sha256']}" in description):
+                    report["installed_host_version"] = found.group(1)
+            except (OSError, UnicodeError):
+                pass
         components = exe.parent / "amdnr-linux/components.json"
         if report["community_installed"] and components.is_file() and not components.is_symlink():
             try:
@@ -446,14 +516,15 @@ def preparer_python() -> str:
         "for your system Python and retry; no system packages are installed automatically.")
 
 
-def prepare(compiler: Path, runtime: str = "lmxxf") -> dict:
-    runtime = validate_runtime(runtime)
+def prepare(compiler: Path, runtime: str = "lmxxf",
+            host: str = DEFAULT_HOST_VERSION) -> dict:
+    host, runtime = validate_pair(host, runtime)
     interpreter = preparer_python()
     from bridge_discovery import compiler_is_candidate
     if not compiler_is_candidate(compiler):
         raise ValueError("The chosen d3dcompiler_47.dll is not a regular x64 PE file. "
                          "Choose a native x64 compiler from software you own.")
-    if prepared_path(runtime).exists():
+    if prepared_path(runtime, host).exists():
         raise ValueError("Community package already exists. Review it instead of overwriting.")
     archive = fetch_verified()
     src = source_path()
@@ -472,11 +543,11 @@ def prepare(compiler: Path, runtime: str = "lmxxf") -> dict:
     dependency_actions = reuse_or_fetch_pinned_ubuntu_packages(cache_dir() / "upstream-cache")
     if apply_reviewed_libelf_pin(src):
         dependency_actions.append("Applied reviewed libelf1 0.188 pin to private upstream fetch script")
-    if apply_current_amdnr_pin(src):
-        dependency_actions.append(f"Selected SHA-256 pinned AMDNR {HOST_VERSION} and lmxxf {LMXXF_VERSION}")
+    if apply_current_amdnr_pin(src, host):
+        dependency_actions.append(f"Configured reviewed AMDNR {host} host profile")
     command = [interpreter, str(src / "linux/setup.py"), "prepare",
                "--compiler", str(compiler.resolve()),
-               "--output", str(prepared_path(runtime)),
+               "--output", str(prepared_path(runtime, host)),
                "--cache", str(cache_dir() / "upstream-cache")]
     if runtime != "lmxxf":
         command.extend(["--daniel-runtime", runtime])
@@ -487,20 +558,21 @@ def prepare(compiler: Path, runtime: str = "lmxxf") -> dict:
     if finished.returncode:
         raise ValueError("Community setup failed (exit %d): %s" %
                          (finished.returncode, (finished.stdout + "\n" + finished.stderr)[-5000:]))
-    if not package_is_ready(prepared_path(runtime), runtime):
-        raise ValueError("Community setup did not stage the expected current AMDNR/lmxxf package.")
-    return {"prepared": True, "package": str(prepared_path(runtime)), "host_version": HOST_VERSION,
+    if not package_is_ready(prepared_path(runtime, host), runtime, host):
+        raise ValueError("Community setup did not stage the requested AMDNR host/runtime package.")
+    return {"prepared": True, "package": str(prepared_path(runtime, host)), "host_version": host,
             "selected_runtime": runtime,
             "provider": PROJECT, "dependency_actions": dependency_actions,
             "output": finished.stdout[-1500:]}
 
 
-def install(exe: Path, approved: bool, runtime: str = "lmxxf", *, replace_existing: bool = False) -> dict:
-    runtime = validate_runtime(runtime)
+def install(exe: Path, approved: bool, runtime: str = "lmxxf", *,
+            replace_existing: bool = False, host: str = DEFAULT_HOST_VERSION) -> dict:
+    host, runtime = validate_pair(host, runtime)
     if not approved:
         raise ValueError("Bridge installation requires explicit user approval.")
     folder = _game_directory(exe)
-    report = status(exe, runtime)
+    report = status(exe, runtime, host)
     if not report["prepared"]:
         raise ValueError("Prepare the checksum-verified community package first.")
     if report.get("community_installed"):
@@ -525,7 +597,7 @@ def install(exe: Path, approved: bool, runtime: str = "lmxxf", *, replace_existi
         _ensure_not_running(exe)
         from bridge_migration import snapshot_existing
         snapshot = snapshot_existing(exe).get("snapshot")
-    command = [sys.executable, str(manager), "install", str(prepared_path(runtime)),
+    command = [sys.executable, str(manager), "install", str(prepared_path(runtime, host)),
                str(folder), "--exe", str(exe.resolve()), "--proxy", "auto"]
     try:
         finished = subprocess.run(command, cwd=source_path(), text=True,
@@ -548,7 +620,8 @@ def install(exe: Path, approved: bool, runtime: str = "lmxxf", *, replace_existi
         from bridge_migration import mark_installed
         mark_installed(Path(snapshot))
     wrapper = folder / "amdnr-linux/run.sh"
-    return {"installed": True, "exe": str(exe), "manager": PROJECT,
+    return {"installed": True, "exe": str(exe), "manager": PROJECT, "host_version": host,
+            "selected_runtime": runtime,
             "migration_snapshot": snapshot,
             "launch_option_preview": f'"{wrapper}" %command%',
             "steam_modified": False,
