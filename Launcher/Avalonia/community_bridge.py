@@ -1,0 +1,892 @@
+#!/usr/bin/env python3
+"""Opt-in adapter for the separately maintained AMDNR-Linux GPL-3.0+ bridge.
+
+No third-party source is copied into this repository. A checksum-pinned published
+release is downloaded only on explicit Prepare. Its reviewed setup/manage CLI
+does the staging and installation with its own backup and recovery records.
+
+This module never writes Steam settings, Proton configurations or game files
+without a separate --approve-bridge-install / --approve-bridge-remove action.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+from pathlib import Path, PurePosixPath
+import shutil
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+import urllib.request
+
+# Only releases reviewed against the setup/manage interface may be executed.
+# To approve a future release, review the release diff, verify the downloaded
+# source archive hash independently, and add its version/digest here.
+SUPPORTED_RELEASES = {
+    "0.3.7": "7e4ddb01a352a824bbf6009cfd8a1c0728267679e4a170d33fc8e01f91b84423",
+}
+VERSION = max(SUPPORTED_RELEASES, key=lambda version: tuple(map(int, version.split("."))))
+ARCHIVE = f"AMDNR-Linux-v{VERSION}.tar.gz"
+URL = f"https://github.com/hassanm0301/AMDNR-Linux/releases/download/linux-v{VERSION}/{ARCHIVE}"
+SHA256 = SUPPORTED_RELEASES[VERSION]
+RELEASES_API = "https://api.github.com/repos/hassanm0301/AMDNR-Linux/releases?per_page=30"
+RELEASE_TAG = re.compile(r"^linux-v(\d+)\.(\d+)\.(\d+)$")
+PROJECT = "https://github.com/hassanm0301/AMDNR-Linux"
+SOURCE_ROOT = f"AMDNR-Linux-v{VERSION}"
+MAX_ARCHIVE_BYTES = 90 * 1024 * 1024
+MAX_UNPACKED_BYTES = 450 * 1024 * 1024
+OWN_RECORD = ".amdnr-linux-install.json"  # used by both installers, with incompatible formats
+
+# The latest native lmxxf AMDNR host is separate from the Linux bridge release.
+# Exact SHA-256 digests and sizes from the publisher's GitHub release assets.
+# No Daniel/NeuralHub runtime is selected or fetched.
+HOST_VERSION = "0.3.5.8.29"
+HOST_SHA256 = "73f245ebb515b94e6f7ace5edac07e9772d826d6fe773993af8e043b7846be14"
+HOST_SIZE = 551338807
+LMXXF_VERSION = "0.4.6.2"
+LMXXF_SHA256 = "a0c7344a615be5a810c601f3151d28d4bd22c728353ff2a9bbb31baf6f13b498"
+LMXXF_SIZE = 794752422
+HOST_ARCHIVE = f"AMDNR-v{HOST_VERSION}.zip"
+LMXXF_ARCHIVE = f"AMDNR-lmxxf-{LMXXF_VERSION}.zip"
+HOST_RELEASE_URL = f"https://github.com/3zwr1/AMD-NR---OptiScaler/releases/download/Alpha{HOST_VERSION}"
+# Published/pinned by AMDNR-Linux v0.3.7. Every selected runtime is
+# verified again by manage.stage against the actual host's pass DLL hashes.
+DANIEL_VERSIONS = ("0.6.0", "0.5.1", "0.5.0", "0.4.3", "0.4.1", "0.4.0")
+RUNTIME_CHOICES = ("lmxxf", *DANIEL_VERSIONS)
+
+# Reviewed host archives from AMDNR-Linux v0.3.7's manage.RELEASES.
+# The additional 0.3.5.8.28 pin is supplied by our narrowly reviewed source
+# compatibility patch. This is a data-driven registry, not a claim that every
+# future host or GPU has been tested with Proton.
+HOST_SPECS = {
+    "0.3.4.2": {"sha256": "013081a3a225ef927d96d8996b64910d62f796022b20bef6a6ea102670b0cb63",
+                "daniel": ("0.5.0", "0.4.3", "0.4.1", "0.4.0"), "lmxxf": None},
+    "0.3.5.5R4": {"sha256": "725cef9da0608621fe3233a7127e6511b9543061fcecaba8348b2c55c608d448",
+                   "daniel": DANIEL_VERSIONS, "lmxxf": None},
+    "0.3.5.6": {"sha256": "e7ffc09696f1a4e06d26dc0c228d15a9c74a0e56e3d24be6a130a0f5e49968d8",
+                 "daniel": DANIEL_VERSIONS, "lmxxf": None},
+    "0.3.5.8": {"sha256": "5be27149c19442c4b022e993c679fdd17879fa68a5b472afa4521205e1e90695",
+                 "daniel": DANIEL_VERSIONS, "lmxxf": None},
+    "0.3.5.8R2": {"sha256": "a11143327ede14ff4d7fe50ea0ce9d148320aeec4cd163f11c8c9973c944a97d",
+                   "daniel": DANIEL_VERSIONS, "lmxxf": (
+                       "0.3.5.8R2", "58ccdf75c1caace59826433c77a23a00c2c77dc9842868917bfc3be9a10f9607")},
+    "0.3.5.8.28": {"sha256": "94cd51e77676156d5f8c2ad760e6ae2347da9a03fdacf29e3b29d0a6d5895aa9",
+                   "daniel": DANIEL_VERSIONS, "lmxxf": (LMXXF_VERSION, LMXXF_SHA256)},
+    HOST_VERSION: {"sha256": HOST_SHA256, "daniel": DANIEL_VERSIONS,
+                   "lmxxf": (LMXXF_VERSION, LMXXF_SHA256)},
+}
+DEFAULT_HOST_VERSION = HOST_VERSION
+
+
+def validate_host(host: str) -> str:
+    if host not in HOST_SPECS:
+        raise ValueError(f"AMDNR {host!r} has no reviewed Linux bridge profile.")
+    return host
+
+
+def compatible_runtimes(host: str) -> tuple[str, ...]:
+    host = validate_host(host)
+    return ("lmxxf", *HOST_SPECS[host]["daniel"])
+
+
+def validate_pair(host: str, runtime: str) -> tuple[str, str]:
+    host = validate_host(host)
+    if runtime not in compatible_runtimes(host):
+        raise ValueError(f"Unsupported neural runtime {runtime} for AMDNR {host}. "
+                         "Select a runtime compatible with this host.")
+    return host, runtime
+
+
+def hosts_catalog() -> dict:
+    versions = sorted(HOST_SPECS, key=lambda version: (
+        tuple(int(part) for part in re.findall(r"\\d+", version)),
+        1 if "R" not in version else 2), reverse=True)
+    return {"default": DEFAULT_HOST_VERSION,
+            "bridge_version": VERSION, "hosts": [
+                {"version": version, "sha256": HOST_SPECS[version]["sha256"],
+                 "runtime_choices": compatible_runtimes(version),
+                 "default_runtime": "lmxxf",
+                 "status": "reviewed_archive_compatibility",
+                 "runtime_verified_during_staging": True}
+                for version in versions]}
+
+
+
+def validate_runtime(runtime: str) -> str:
+    if runtime not in RUNTIME_CHOICES:
+        raise ValueError(f"Unsupported neural runtime: {runtime!r}. Allowed: {', '.join(RUNTIME_CHOICES)}")
+    return runtime
+
+
+
+
+def check_releases(*, opener=None) -> dict:
+    """Read-only update discovery. Discovery never authorizes third-party code.
+
+    Only SHA-256-reviewed releases in SUPPORTED_RELEASES may be prepared.
+    Network errors are surfaced to the caller; no update is silently selected.
+    """
+    opener = opener or urllib.request.urlopen
+    request = urllib.request.Request(
+        RELEASES_API,
+        headers={"Accept": "application/vnd.github+json",
+                 "User-Agent": "AMDNR-Avalonia-bridge-release-check"},
+    )
+    with opener(request, timeout=15) as response:
+        if not response.geturl().startswith("https://"):
+            raise ValueError("Release lookup redirected to an insecure URL.")
+        payload = response.read(256 * 1024 + 1)
+        if len(payload) > 256 * 1024:
+            raise ValueError("GitHub release listing exceeds size limit.")
+    items = json.loads(payload)
+    if not isinstance(items, list):
+        raise ValueError("GitHub release listing has an unexpected format.")
+    releases = []
+    seen = set()
+    for entry in items:
+        if not isinstance(entry, dict) or entry.get("draft") or entry.get("prerelease"):
+            continue
+        tag = entry.get("tag_name")
+        if not isinstance(tag, str) or not RELEASE_TAG.fullmatch(tag) or tag in seen:
+            continue
+        seen.add(tag)
+        version = tag.removeprefix("linux-v")
+        filename = f"AMDNR-Linux-v{version}.tar.gz"
+        assets = entry.get("assets", [])
+        has_source = isinstance(assets, list) and any(
+            isinstance(asset, dict) and asset.get("name") == filename
+            for asset in assets
+        )
+        if not has_source:
+            continue
+        approved = version in SUPPORTED_RELEASES
+        releases.append({
+            "version": version,
+            "tag": tag,
+            "approved": approved,
+            "compatibility": "reviewed" if approved else "requires_review",
+            "download_allowed": approved,
+            "published_at": entry.get("published_at"),
+        })
+    releases.sort(key=lambda item: tuple(map(int, item["version"].split("."))), reverse=True)
+    latest = releases[0]["version"] if releases else None
+    return {
+        "provider": "hassanm0301/AMDNR-Linux",
+        "installed_adapter_version": VERSION,
+        "approved_versions": sorted(SUPPORTED_RELEASES, key=lambda v: tuple(map(int, v.split("."))), reverse=True),
+        "latest_upstream_version": latest,
+        "newer_upstream_available": bool(latest and
+            tuple(map(int, latest.split("."))) > tuple(map(int, VERSION.split(".")))),
+        "releases": releases,
+        "updated_automatically": False,
+        "notice": "New upstream versions require archive checksum and setup/manage API review before preparation. "
+                  "Discovering a release does not establish GPU, Proton or game compatibility.",
+    }
+
+
+def cache_dir() -> Path:
+    base = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+    return base / "amdnr-linux" / "community-bridge" / VERSION
+
+
+def file_hash(path: Path) -> str:
+    hasher = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            hasher.update(chunk)
+    return hasher.hexdigest()
+
+
+def source_path() -> Path:
+    return cache_dir() / "source" / SOURCE_ROOT
+
+
+def prepared_path(runtime: str = "lmxxf", host: str = DEFAULT_HOST_VERSION) -> Path:
+    host, runtime = validate_pair(host, runtime)
+    return cache_dir() / f"package-amdnr-{host}-{runtime}"
+
+
+def package_is_ready(package: Path, runtime: str = "lmxxf",
+                     host: str = DEFAULT_HOST_VERSION) -> bool:
+    """Require the selected reviewed host and runtime in the staged receipt."""
+    host, runtime = validate_pair(host, runtime)
+    marker = package / "amdnr-linux/SOURCE.txt"
+    components = package / "amdnr-linux/components.json"
+    try:
+        if not (package / "amdnr-linux/run.sh").is_file() or not (package / "d3d12.dll").is_file():
+            return False
+        if not marker.is_file() or marker.is_symlink() or not components.is_file():
+            return False
+        description = marker.read_text(encoding="utf-8")
+        config = json.loads(components.read_text(encoding="utf-8"))
+        runtime_archive = HOST_SPECS[host]["lmxxf"]
+        return (f"Host/runtime: AMDNR {host}," in description and
+                f"Archive SHA-256: {HOST_SPECS[host]['sha256']}" in description and
+                (runtime_archive is None or f"SHA-256 {runtime_archive[1]}" in description) and
+                config.get("neural_runtime") == ("lmxxf" if runtime == "lmxxf" else "daniel") and
+                (runtime == "lmxxf" or config.get("daniel", {}).get("version") == runtime))
+    except (OSError, ValueError, UnicodeError):
+        return False
+
+
+def _game_directory(exe: Path) -> Path:
+    if not exe.is_file() or exe.is_symlink() or exe.suffix.casefold() != ".exe":
+        raise ValueError("Select an existing, regular Windows game executable.")
+    return exe.resolve().parent
+
+
+def game_conflicts(exe: Path) -> list[str]:
+    """Fail closed for our installations, existing ReShade and unmanaged hooks."""
+    target = _game_directory(exe)
+    problems = []
+    # Our own recorded installations can be at the top-level Steam launcher,
+    # even when the real Unreal executable is in a nested Win64 directory.
+    ancestor = target
+    for _ in range(7):
+        marker = ancestor / OWN_RECORD
+        if marker.exists() or marker.is_symlink():
+            problems.append(f"Existing AMDNR installation record: {marker}")
+        backup = ancestor / "AMDNR_backup"
+        if backup.exists() or backup.is_symlink():
+            problems.append(f"Existing launcher backup: {backup}")
+        if ancestor.name.lower() == "common" or ancestor == ancestor.parent:
+            break
+        ancestor = ancestor.parent
+    if (target / "amdnr-linux").exists() or (target / ".amdnr-linux-backup").exists():
+        problems.append("An existing community bridge installation or backup is present.")
+    # Existing ReShade is especially relevant to Subnautica 2. Do not mix hooks.
+    for item in ("ReShade.ini", "ReShade.log", "ReShadePreset.ini", "dxgi.dll",
+                 "winmm.dll", "version.dll", "dbghelp.dll", "wininet.dll", "winhttp.dll",
+                 "d3d12.dll", "d3d12core.dll", "OptiScaler.ini"):
+        if (target / item).exists() or (target / item).is_symlink():
+            problems.append(f"Existing game DLL/mod configuration: {item}")
+    return problems
+
+
+def status(exe: Path | None = None, runtime: str = "lmxxf",
+           host: str = DEFAULT_HOST_VERSION) -> dict:
+    host, runtime = validate_pair(host, runtime)
+    src = source_path()
+    package = prepared_path(runtime, host)
+    archive = cache_dir() / ARCHIVE
+    report = {
+        "provider": "hassanm0301/AMDNR-Linux",
+        "source": PROJECT,
+        "version": VERSION,
+        "approved_versions": sorted(SUPPORTED_RELEASES),
+        "release_approval": "reviewed_sha256_pin",
+        "updates_checked_online": False,
+        "license": "GPL-3.0-or-later; LGPL vkd3d; upstream third-party notices",
+        "archive_sha256": SHA256,
+        "release_verified": archive.is_file() and not archive.is_symlink()
+            and file_hash(archive) == SHA256,
+        "source_ready": (src / "RELEASE-MANIFEST.json").is_file()
+            and (src / "linux/setup.py").is_file(),
+        "prepared": package_is_ready(package, runtime, host),
+        "selected_runtime": runtime,
+        "runtime_choices": compatible_runtimes(host),
+        "host_version": host,
+        "default_host_version": DEFAULT_HOST_VERSION,
+        "host_catalog": hosts_catalog()["hosts"],
+        "lmxxf_version": LMXXF_VERSION,
+        "legacy_prepared": (cache_dir() / "package/amdnr-linux/run.sh").is_file(),
+        "required_proton": "Wine 11-based Proton (tested GE-Proton11-9)",
+        "tested_gpu": "RX 9070 XT; other GPUs not validated",
+        "steam_options_unchanged": True,
+    }
+    if exe is not None:
+        from bridge_migration import pending_snapshot
+        pending = pending_snapshot(exe)
+        report["migration_pending"] = pending is not None
+        report["migration_snapshot"] = str(pending) if pending else None
+        report["exe"] = str(exe)
+        report["community_installed"] = (exe.parent / "amdnr-linux/run.sh").is_file()
+        report["installed_runtime"] = None
+        report["installed_host_version"] = None
+        installed_source = exe.parent / "amdnr-linux/SOURCE.txt"
+        if report["community_installed"] and installed_source.is_file() and not installed_source.is_symlink():
+            try:
+                description = installed_source.read_text(encoding="utf-8")
+                found = re.search(r"^Host/runtime: AMDNR ([^,\\s]+),", description, re.MULTILINE)
+                if found and found.group(1) in HOST_SPECS and (
+                        f"Archive SHA-256: {HOST_SPECS[found.group(1)]['sha256']}" in description):
+                    report["installed_host_version"] = found.group(1)
+            except (OSError, UnicodeError):
+                pass
+        components = exe.parent / "amdnr-linux/components.json"
+        if report["community_installed"] and components.is_file() and not components.is_symlink():
+            try:
+                config = json.loads(components.read_text(encoding="utf-8"))
+                neural = config.get("neural_runtime")
+                if neural == "lmxxf":
+                    report["installed_runtime"] = "lmxxf"
+                elif neural == "daniel" and isinstance(config.get("daniel"), dict):
+                    version = config["daniel"].get("version")
+                    if version in DANIEL_VERSIONS:
+                        report["installed_runtime"] = version
+            except (OSError, ValueError, UnicodeError):
+                pass
+        installed_host = report["installed_host_version"]
+        installed_runtime = report["installed_runtime"]
+        report["rollback_prepared"] = bool(
+            installed_host in HOST_SPECS and
+            installed_runtime in compatible_runtimes(installed_host) and
+            package_is_ready(prepared_path(installed_runtime, installed_host),
+                             installed_runtime, installed_host))
+        if not exe.is_file():
+            report["conflicts"] = ["Selected Windows executable is missing."]
+        else:
+            report["conflicts"] = game_conflicts(exe)
+        report["can_install"] = report["prepared"] and not report["conflicts"]
+    return report
+
+
+def safe_extract(archive: Path, destination: Path) -> Path:
+    """Whitelist regular entries beneath the single expected source root."""
+    if destination.exists():
+        raise ValueError("Source destination already exists. Refusing to overwrite it.")
+    entries = []
+    total = 0
+    with tarfile.open(archive, "r:gz") as opened:
+        for member in opened:
+            name = PurePosixPath(member.name)
+            if (name.is_absolute() or ".." in name.parts or
+                    not name.parts or name.parts[0] != SOURCE_ROOT or
+                    not (member.isfile() or member.isdir())):
+                raise ValueError(f"Unsafe or unsupported archive entry: {member.name}")
+            if member.isfile():
+                total += member.size
+                if total > MAX_UNPACKED_BYTES or member.size < 0:
+                    raise ValueError("Community release expands beyond safe size limit.")
+            entries.append(member)
+        if not any(member.name == SOURCE_ROOT + "/RELEASE-MANIFEST.json"
+                   for member in entries):
+            raise ValueError("Expected community release manifest is missing.")
+        destination.mkdir(parents=True)
+        for member in entries:
+            target = destination.joinpath(*PurePosixPath(member.name).parts)
+            if member.isdir():
+                target.mkdir(parents=True, exist_ok=True)
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with opened.extractfile(member) as source, target.open("xb") as output:
+                    shutil.copyfileobj(source, output)
+                # The release's CLI may include executable shell scripts.
+                target.chmod(0o755 if member.mode & 0o111 else 0o644)
+    return destination / SOURCE_ROOT
+
+
+def fetch_verified() -> Path:
+    destination = cache_dir()
+    destination.mkdir(parents=True, exist_ok=True)
+    archive = destination / ARCHIVE
+    if archive.is_file() and not archive.is_symlink() and file_hash(archive) == SHA256:
+        return archive
+    if archive.exists() or archive.is_symlink():
+        raise ValueError("Cached community release failed SHA-256; inspect/remove it manually.")
+    handle, tmp = tempfile.mkstemp(prefix=".download-", dir=destination)
+    try:
+        with os.fdopen(handle, "wb") as file, urllib.request.urlopen(URL, timeout=40) as response:
+            if response.geturl().split("/")[0] not in ("https:",):
+                raise ValueError("Unexpected insecure download redirect.")
+            size = 0
+            while True:
+                block = response.read(1024 * 1024)
+                if not block:
+                    break
+                size += len(block)
+                if size > MAX_ARCHIVE_BYTES:
+                    raise ValueError("Community release download exceeds size limit.")
+                file.write(block)
+        if file_hash(Path(tmp)) != SHA256:
+            raise ValueError("Pinned community release SHA-256 mismatch.")
+        os.replace(tmp, archive)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    return archive
+
+
+# Versioned compatibility fix for the exact v0.3.7 release. Both the
+# downloaded Debian archive and this source release are checksum-verified.
+# Only this precise dependency entry is changed, and only in the private cache.
+UPSTREAM_LIBELF_PIN = (
+    'e/elfutils/libelf1_0.186-1ubuntu0.1_amd64.deb", '
+    '"2cc781614b045b450a1e073ee3b0902f393ee58ede1d2ea4526ad805fcccf538"'
+)
+REVIEWED_LIBELF_PIN = (
+    'e/elfutils/libelf1_0.188-1~bpo22.04.1_amd64.deb", '
+    '"280b71b2f310fa637e325a4923db4c634964994de1a75f5e5770ef6247179c55"'
+)
+
+
+def apply_reviewed_libelf_pin(src: Path) -> bool:
+    """Patch one old upstream dependency tuple, never relax SHA-256 checking.
+
+    Returns True when an update was applied and False if already updated.
+    Rejects unknown upstream script layouts instead of guessing at a patch.
+    """
+    if VERSION != "0.3.7":
+        raise ValueError("libelf compatibility patch is only reviewed for linux-v0.3.7")
+    script = src / "linux/fetch-rocm.py"
+    if not script.is_file() or script.is_symlink():
+        raise ValueError("Expected regular upstream linux/fetch-rocm.py is missing.")
+    content = script.read_text(encoding="utf-8")
+    if content.count(REVIEWED_LIBELF_PIN) == 1 and UPSTREAM_LIBELF_PIN not in content:
+        return False
+    if content.count(UPSTREAM_LIBELF_PIN) != 1 or REVIEWED_LIBELF_PIN in content:
+        raise ValueError("Unrecognized upstream libelf pin; refusing to alter source.")
+    revised = content.replace(UPSTREAM_LIBELF_PIN, REVIEWED_LIBELF_PIN, 1)
+    # This script lives only under the verified release's private extraction.
+    script.write_text(revised, encoding="utf-8")
+    return True
+
+
+# Upstream v0.3.7 stages only older hosts. This narrowly updates its
+# verified, private source copy; no upstream archive, game or system file is
+# changed. Any unexpected upstream layout is rejected.
+UPSTREAM_DEFAULT_HOST = 'RELEASE_VERSION = "0.3.5.6"'
+UPDATED_DEFAULT_HOST = f'RELEASE_VERSION = "{HOST_VERSION}"'
+UPSTREAM_HOST_ENTRY = '    "a11143327ede14ff4d7fe50ea0ce9d148320aeec4cd163f11c8c9973c944a97d": "0.3.5.8R2",'
+UPDATED_HOST_ENTRY = f'    "{HOST_SHA256}": "{HOST_VERSION}",'
+UPSTREAM_LMXXF_ENTRY = 'LMXXF_ARCHIVES = {'
+UPDATED_LMXXF_ENTRY = (
+    'LMXXF_ARCHIVES = {\n'
+    f'    "{HOST_VERSION}": runtimes.Download(\n'
+    f'        "{LMXXF_ARCHIVE}", "{LMXXF_VERSION}",\n'
+    f'        "{HOST_RELEASE_URL}/{LMXXF_ARCHIVE}",\n'
+    f'        "{LMXXF_SHA256}", {LMXXF_SIZE}),'
+)
+
+
+def apply_current_amdnr_pin(src: Path, host: str = DEFAULT_HOST_VERSION) -> bool:
+    """Configure a reviewed AMDNR host in the private, verified bridge source.
+
+    Older hosts are already SHA-256 pinned by upstream. Our newest host adds a
+    reviewed digest and separate lmxxf tuple. The upstream setup default is
+    changed only between known versions, never arbitrary user input.
+    """
+    host = validate_host(host)
+    if VERSION != "0.3.7":
+        raise ValueError("Host compatibility patches are reviewed for bridge v0.3.7 only.")
+    manager = src / "linux/manage.py"
+    setup = src / "linux/setup.py"
+    for path in (manager, setup):
+        if not path.is_file() or path.is_symlink():
+            raise ValueError(f"Missing regular verified upstream script: {path.name}")
+    original_manager = manager.read_text(encoding="utf-8")
+    original_setup = setup.read_text(encoding="utf-8")
+    if original_manager.count(UPSTREAM_HOST_ENTRY) != 1 or original_manager.count(UPSTREAM_LMXXF_ENTRY) != 1:
+        raise ValueError("Unexpected upstream host-staging interface; refusing current AMDNR override.")
+    amended_manager = original_manager
+    if host in ("0.3.5.8.28", HOST_VERSION):
+        digest = HOST_SPECS[host]["sha256"]
+        host_entry = f'    "{digest}": "{host}",'
+        lmxxf_version, lmxxf_digest = HOST_SPECS[host]["lmxxf"]
+        lmxxf_name = f"AMDNR-lmxxf-{lmxxf_version}.zip"
+        lmxxf_entry = (
+            'LMXXF_ARCHIVES = {\n'
+            f'    "{host}": runtimes.Download(\n'
+            f'        "{lmxxf_name}", "{lmxxf_version}",\n'
+            f'        "https://github.com/3zwr1/AMD-NR---OptiScaler/releases/download/Alpha{host}/{lmxxf_name}",\n'
+            f'        "{lmxxf_digest}", {LMXXF_SIZE}),')
+        if host_entry not in amended_manager:
+            amended_manager = amended_manager.replace(
+                UPSTREAM_HOST_ENTRY, UPSTREAM_HOST_ENTRY + "\n" + host_entry, 1)
+        if f'    "{host}": runtimes.Download(' not in amended_manager:
+            amended_manager = amended_manager.replace(
+                UPSTREAM_LMXXF_ENTRY, lmxxf_entry, 1)
+    # Verify older profiles are actually supported by the upstream source,
+    # even if the Python registry was altered independently.
+    elif f'"{HOST_SPECS[host]["sha256"]}": "{host}"' not in amended_manager:
+        raise ValueError("Selected version is not in the reviewed upstream host registry.")
+    match = re.search(r'^RELEASE_VERSION = "([^"]+)"', original_setup, re.MULTILINE)
+    if not match or match.group(1) not in HOST_SPECS:
+        raise ValueError("Unexpected upstream setup release default; refusing modification.")
+    revised_setup = original_setup[:match.start()] + f'RELEASE_VERSION = "{host}"' + original_setup[match.end():]
+    if amended_manager == original_manager and revised_setup == original_setup:
+        return False
+    # Change only privately extracted, pinned scripts. Preparation itself
+    # verifies SHA-256 and the host's runtime pass digests.
+    manager.write_text(amended_manager, encoding="utf-8")
+    setup.write_text(revised_setup, encoding="utf-8")
+    return True
+
+
+def preparer_python() -> str:
+    """Find an existing Python 3.12+ with zstd support, without installing packages."""
+    candidates = [sys.executable, shutil.which("python3.14"), shutil.which("python3.13"),
+                  shutil.which("python3.12"), "/usr/bin/python3", shutil.which("python3")]
+    checked = set()
+    for candidate in candidates:
+        if not candidate or candidate in checked or not Path(candidate).is_file():
+            continue
+        checked.add(candidate)
+        try:
+            test = subprocess.run(
+                [str(candidate), "-c",
+                 "import sys; assert sys.version_info >= (3,12); "
+                 "import importlib.util; "
+                 "assert sys.version_info >= (3,14) or importlib.util.find_spec('zstandard') is not None"],
+                capture_output=True, timeout=7, check=False)
+            if test.returncode == 0:
+                return str(candidate)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    raise ValueError(
+        "Community preparation needs Python 3.12+ with the 'zstandard' module "
+        "(or Python 3.14+ with built-in compression.zstd). Install that module "
+        "for your system Python and retry; no system packages are installed automatically.")
+
+
+def prepare(compiler: Path, runtime: str = "lmxxf",
+            host: str = DEFAULT_HOST_VERSION) -> dict:
+    host, runtime = validate_pair(host, runtime)
+    interpreter = preparer_python()
+    from bridge_discovery import compiler_is_candidate
+    if not compiler_is_candidate(compiler):
+        raise ValueError("The chosen d3dcompiler_47.dll is not a regular x64 PE file. "
+                         "Choose a native x64 compiler from software you own.")
+    if prepared_path(runtime, host).exists():
+        raise ValueError("Community package already exists. Review it instead of overwriting.")
+    archive = fetch_verified()
+    src = source_path()
+    if not src.exists():
+        safe_extract(archive, src.parent)
+    if not (src / "linux/setup.py").is_file() or not (src / "RELEASE-MANIFEST.json").is_file():
+        raise ValueError("Downloaded release does not have the expected source layout.")
+    manifest = json.loads((src / "RELEASE-MANIFEST.json").read_text())
+    if manifest.get("release") != "linux-v" + VERSION:
+        raise ValueError("Community release manifest identifies a different release.")
+    # The verified upstream release has an unavailable libelf1 0.186 pin.
+    # Fetch a replacement under a reviewed SHA-256 pin, then update the exact
+    # matching upstream fetch-rocm tuple in the private extracted source.
+    # Other upstream dependencies and integrity checking remain unchanged.
+    from bridge_deps import reuse_or_fetch_pinned_ubuntu_packages
+    dependency_actions = reuse_or_fetch_pinned_ubuntu_packages(cache_dir() / "upstream-cache")
+    if apply_reviewed_libelf_pin(src):
+        dependency_actions.append("Applied reviewed libelf1 0.188 pin to private upstream fetch script")
+    if apply_current_amdnr_pin(src, host):
+        dependency_actions.append(f"Configured reviewed AMDNR {host} host profile")
+    command = [interpreter, str(src / "linux/setup.py"), "prepare",
+               "--compiler", str(compiler.resolve()),
+               "--output", str(prepared_path(runtime, host)),
+               "--cache", str(cache_dir() / "upstream-cache")]
+    if runtime != "lmxxf":
+        command.extend(["--daniel-runtime", runtime])
+    # Running third-party GPL setup code requires the user's separate Prepare
+    # click. It fetches pinned upstream AMDNR/ROCm assets into our private cache.
+    finished = subprocess.run(command, cwd=src, text=True, capture_output=True,
+                              timeout=2400, check=False)
+    if finished.returncode:
+        raise ValueError("Community setup failed (exit %d): %s" %
+                         (finished.returncode, (finished.stdout + "\n" + finished.stderr)[-5000:]))
+    if not package_is_ready(prepared_path(runtime, host), runtime, host):
+        raise ValueError("Community setup did not stage the requested AMDNR host/runtime package.")
+    return {"prepared": True, "package": str(prepared_path(runtime, host)), "host_version": host,
+            "selected_runtime": runtime,
+            "provider": PROJECT, "dependency_actions": dependency_actions,
+            "output": finished.stdout[-1500:]}
+
+
+def install(exe: Path, approved: bool, runtime: str = "lmxxf", *,
+            replace_existing: bool = False, host: str = DEFAULT_HOST_VERSION) -> dict:
+    host, runtime = validate_pair(host, runtime)
+    if not approved:
+        raise ValueError("Bridge installation requires explicit user approval.")
+    folder = _game_directory(exe)
+    report = status(exe, runtime, host)
+    if not report["prepared"]:
+        raise ValueError("Prepare the checksum-verified community package first.")
+    if report.get("community_installed"):
+        raise ValueError("An existing community bridge is installed. Restore it using its managed "
+                         "uninstaller before installing a different runtime.")
+    from bridge_migration import pending_snapshot
+    pending = pending_snapshot(exe)
+    if pending is not None:
+        raise ValueError(f"Unfinished migration at {pending}; recover it before installation.")
+    if report["conflicts"] and not replace_existing:
+        raise ValueError("Existing game hooks require explicit backup-and-replace approval:\n" +
+                         "\n".join(report["conflicts"]))
+    manager = source_path() / "linux/manage.py"
+    if not manager.is_file():
+        raise ValueError("Verified community management tool is missing.")
+    # Recheck just before writing; deliberate replacement is a separate action.
+    if game_conflicts(exe) and not replace_existing:
+        raise ValueError("Files changed since preview. Reopen compatibility checks.")
+    snapshot = None
+    if replace_existing:
+        from launcher_maintenance import _ensure_not_running
+        _ensure_not_running(exe)
+        from bridge_migration import snapshot_existing
+        snapshot = snapshot_existing(exe).get("snapshot")
+    command = [sys.executable, str(manager), "install", str(prepared_path(runtime, host)),
+               str(folder), "--exe", str(exe.resolve()), "--proxy", "auto"]
+    try:
+        finished = subprocess.run(command, cwd=source_path(), text=True,
+                                  capture_output=True, timeout=300, check=False)
+        if finished.returncode:
+            raise ValueError("Community manager refused installation:\n" +
+                             (finished.stdout + "\n" + finished.stderr)[-4000:])
+    except Exception as error:
+        if snapshot is not None:
+            from bridge_migration import restore_snapshot
+            restored = restore_snapshot(Path(snapshot))
+            if restored["blocked"]:
+                raise ValueError(
+                    f"Installation failed; original files retained in {snapshot}. "
+                    "Bridge files occupy some original paths. Review managed uninstall "
+                    "and recover the migration before retrying. " +
+                    "; ".join(restored["blocked"])) from error
+        raise
+    if snapshot is not None:
+        from bridge_migration import mark_installed
+        mark_installed(Path(snapshot))
+    wrapper = folder / "amdnr-linux/run.sh"
+    return {"installed": True, "exe": str(exe), "manager": PROJECT, "host_version": host,
+            "selected_runtime": runtime,
+            "migration_snapshot": snapshot,
+            "launch_option_preview": f'"{wrapper}" %command%',
+            "steam_modified": False,
+            "warning": "Copy launch option manually. On first game launch the wrapper "
+                       "will modify the existing Proton prefix with journaled HIP/compiler files. "
+                       "Preserve the community installation folder and backups.",
+            "output": finished.stdout[-1600:]}
+
+
+def switch_version(exe: Path, approved: bool, runtime: str,
+                   host: str = DEFAULT_HOST_VERSION) -> dict:
+    """Switch an installed bridge to a staged, pinned AMDNR host with rollback.
+
+    The new package and the exact installed host/runtime recovery package are
+    verified *before* touching any game files. Upstream's recorded manager
+    restores the original hooks, then installs the selected package. If the
+    second step fails, the previous staged package is reinstalled. Previously
+    migrated game files remain in their on-disk recovery snapshot.
+    """
+    host, runtime = validate_pair(host, runtime)
+    if not approved:
+        raise ValueError("AMDNR version changes require explicit installation approval.")
+    folder = _game_directory(exe)
+    report = status(exe, runtime, host)
+    if not report["community_installed"] or report.get("migration_pending"):
+        raise ValueError("A healthy, managed installed Linux bridge is needed for an update.")
+    old_host = report.get("installed_host_version")
+    old_runtime = report.get("installed_runtime")
+    if old_host not in HOST_SPECS or old_runtime not in compatible_runtimes(old_host):
+        raise ValueError("Installed bridge version/runtime could not be verified. "
+                         "Use the managed recovery tools rather than replacing unknown files.")
+    if (old_host, old_runtime) == (host, runtime):
+        return {"updated": False, "reason": "The selected host and runtime are already installed.",
+                "host_version": host, "selected_runtime": runtime}
+    current = prepared_path(old_runtime, old_host)
+    requested = prepared_path(runtime, host)
+    if not package_is_ready(requested, runtime, host):
+        raise ValueError("Prepare the chosen AMDNR version before starting the update.")
+    if not package_is_ready(current, old_runtime, old_host):
+        raise ValueError("Rollback requires the original verified staging package for AMDNR " +
+                         old_host + " / " + old_runtime + ". Restore it before updating.")
+    record = folder / OWN_RECORD
+    if not record.is_file() or record.is_symlink() or record.stat().st_size > 4 * 1024 * 1024:
+        raise ValueError("Missing or unsafe managed bridge installation record.")
+    data = json.loads(record.read_text(encoding="utf-8"))
+    if data.get("version") != 1 or not isinstance(data.get("launcher"), dict):
+        raise ValueError("Bridge installation record cannot be verified for an update.")
+    manager = source_path() / "linux/manage.py"
+    if not manager.is_file() or manager.is_symlink():
+        raise ValueError("Reviewed bridge manager is missing.")
+    from launcher_maintenance import _ensure_not_running
+    _ensure_not_running(exe)
+    # Prevent an updated host from silently clobbering independently tracked
+    # add-on files. Their checkboxes and managed backup records remain valid.
+    from amdnr_launcher import _component_records
+    owned = set()
+    for entry in _component_records(exe).values():
+        if isinstance(entry, dict):
+            owned.update(entry.get("files", {}))
+            owned.update(entry.get("replaced", {}))
+    if owned:
+        previous_owned = data.get("installed", [])
+        if not isinstance(previous_owned, list) or not all(
+                isinstance(name, str) for name in previous_owned):
+            raise ValueError("Malformed bridge-owned file list; refusing version update.")
+        overlap = owned.intersection(previous_owned)
+        for candidate in requested.rglob("*"):
+            if candidate.is_file():
+                relative = candidate.relative_to(requested).as_posix()
+                if relative == "winmm.dll":
+                    relative = data["launcher"].get("proxy_name", "winmm.dll")
+                if relative in owned:
+                    overlap.add(relative)
+        if overlap:
+            raise ValueError("The chosen AMDNR host overlaps tracked add-on files: " +
+                             ", ".join(sorted(overlap)[:12]) +
+                             ". Uncheck/remove those add-ons first to retain their backups.")
+    # Keep a recovery copy of changed managed bridge bytes even though the
+    # upstream manager is explicitly asked to restore with --force.
+    from bridge_force_remove import preserve_changed_bridge_files
+    preserved = preserve_changed_bridge_files(folder, data)
+    remove_command = [sys.executable, str(manager), "uninstall", str(folder), "--force"]
+    remove_result = subprocess.run(remove_command, cwd=source_path(), text=True,
+                                   capture_output=True, timeout=300)
+    if remove_result.returncode:
+        raise ValueError("AMDNR update stopped before installation: the old bridge could not "
+                         "be restored. Recovery bytes: " + str(preserved.get("snapshot")) +
+                         "\n" + (remove_result.stdout + remove_result.stderr)[-2500:])
+    def stage_install(package: Path):
+        return subprocess.run(
+            [sys.executable, str(manager), "install", str(package), str(folder),
+             "--exe", str(exe.resolve()), "--proxy", "auto"],
+            cwd=source_path(), text=True, capture_output=True, timeout=300)
+    try:
+        finished = stage_install(requested)
+        if finished.returncode:
+            raise ValueError((finished.stdout + "\n" + finished.stderr)[-3000:])
+    except Exception as error:
+        # Never leave this without attempting recovery. On failure, include
+        # both failures and point to retained staged packages and backups.
+        try:
+            rollback = stage_install(current)
+        except Exception as rollback_error:
+            raise ValueError("AMDNR update failed; rollback also raised an error. "
+                             f"Old verified package: {current}; changed-file snapshot: "
+                             f"{preserved.get('snapshot')}. Cause: {error}; "
+                             f"rollback: {rollback_error}") from error
+        if rollback.returncode:
+            raise ValueError("AMDNR update failed; previous version could not be reinstalled. "
+                             f"Old verified package: {current}; recovery snapshot: "
+                             f"{preserved.get('snapshot')}. Install error: {error}; "
+                             "rollback error: " + rollback.stderr[-1500:]) from error
+        raise ValueError(f"AMDNR update failed; previous AMDNR {old_host} / {old_runtime} "
+                         "was restored automatically. New install error: " + str(error)) from error
+    return {"updated": True, "old_host_version": old_host, "host_version": host,
+            "old_runtime": old_runtime, "selected_runtime": runtime,
+            "previous_package": str(current), "new_package": str(requested),
+            "preserved_modified": preserved, "steam_modified": False,
+            "note": "The current Steam launch option remains unchanged; only the managed "
+                    "AMDNR host/runtime was replaced. Proton compatibility is not guaranteed."}
+
+
+def steam_launch_preview(exe: Path, *, steam_report: dict | None = None,
+                         manual_options: str | None = None) -> dict:
+    """Read-only bridge launch preview using Steam's active userdata when unambiguous.
+
+    Existing launch options are never written. Only aliases from verified v1
+    records preserved in the migration snapshot may be dropped automatically.
+    """
+    from bridge_migration import game_root, latest_installed_snapshot
+    from steam_user_launch import preview_bridge_launch
+    if not exe.is_file() or exe.is_symlink():
+        raise ValueError("Selected game executable is missing.")
+    wrapper = exe.resolve().parent / "amdnr-linux/run.sh"
+    aliases = set()
+    snapshot = latest_installed_snapshot(exe)
+    if snapshot is not None:
+        original = snapshot / "original"
+        for record in original.rglob(".amdnr-linux-install.json"):
+            if record.is_symlink() or not record.is_file() or not record.resolve().is_relative_to(original.resolve()):
+                continue
+            if record.stat().st_size > 4 * 1024 * 1024:
+                continue
+            try:
+                payload = json.loads(record.read_text(encoding="utf-8"))
+            except (OSError, ValueError, UnicodeError):
+                continue
+            if payload.get("format") != 1 or not isinstance(payload.get("files"), list):
+                continue
+            alias = payload.get("alias")
+            if isinstance(alias, str) and alias.casefold() in (
+                    "dxgi.dll", "version.dll", "winmm.dll", "winhttp.dll",
+                    "wininet.dll", "dbghelp.dll", "d3d12.dll"):
+                aliases.add(alias)
+    if steam_report is None:
+        steam_report = {"status": "unavailable", "existing": None}
+    steam_status = steam_report.get("status", "unavailable")
+    current = manual_options if manual_options is not None else (
+        steam_report.get("existing") if steam_status in ("found", "empty") else None)
+    if current is not None and not isinstance(current, str):
+        raise ValueError("Unexpected launch options type.")
+    result = preview_bridge_launch(current, str(wrapper), tuple(sorted(aliases)))
+    result.update({
+        "steam_status": "manual" if manual_options is not None else steam_status,
+        "existing": current,
+        "managed_aliases": sorted(aliases),
+        "wrapper": str(wrapper),
+        "steam_modified": False,
+        "proton_modified": False,
+        "instruction": "Paste the reviewed final preview into Steam > Game Properties > General > Launch Options.",
+    })
+    return result
+
+
+def recover_migration(exe: Path, approved: bool) -> dict:
+    if not approved:
+        raise ValueError("Migration recovery requires explicit user approval.")
+    from bridge_migration import recover_pending
+    return recover_pending(exe)
+
+
+def remove(exe: Path, approved: bool, *, restore_previous: bool = True,
+           force: bool = False) -> dict:
+    if not approved:
+        raise ValueError("Community bridge removal requires explicit consent.")
+    if force and restore_previous:
+        raise ValueError("Force removal cannot automatically restore a previous AMDNR installation.")
+    folder = _game_directory(exe)
+    if not (folder / "amdnr-linux/run.sh").is_file():
+        raise ValueError("No community bridge wrapper; refusing removal.")
+    record = folder / OWN_RECORD
+    if not record.is_file() or record.is_symlink():
+        raise ValueError("No trusted community installation record; refusing removal.")
+    data = json.loads(record.read_text())
+    if not isinstance(data.get("launcher"), dict):
+        raise ValueError("Record is not a community-managed installation; refusing removal.")
+    manager = source_path() / "linux/manage.py"
+    if not manager.is_file() and not force:
+        raise ValueError("Original community manager missing; cannot restore backups.")
+    if force:
+        from launcher_maintenance import _ensure_not_running
+        _ensure_not_running(exe)
+        from bridge_force_remove import preserve_changed_bridge_files
+        preserved_bridge = preserve_changed_bridge_files(folder, data)
+    else:
+        preserved_bridge = None
+    command = [sys.executable, str(manager), "uninstall", str(folder)]
+    if force:
+        command.append("--force")  # reviewed v0.3.7 manager's explicit force mode
+    if manager.is_file():
+        finished = subprocess.run(command,
+                                  cwd=source_path(), text=True, capture_output=True, timeout=300)
+    else:
+        finished = subprocess.CompletedProcess(
+            command, 1, "", "Verified upstream manager is not available.")
+    fallback = None
+    if finished.returncode:
+        if not force:
+            raise ValueError("Uninstall stopped; inspect changed files before retrying: " +
+                             (finished.stdout + "\n" + finished.stderr)[-4000:])
+        from bridge_force_remove import quarantine_recorded_bridge
+        fallback = quarantine_recorded_bridge(folder, data)
+    migration = None
+    from bridge_migration import (latest_installed_snapshot, restore_snapshot,
+                                  retain_after_full_uninstall)
+    old_snapshot = latest_installed_snapshot(exe)
+    if old_snapshot is not None:
+        migration = (restore_snapshot(old_snapshot) if restore_previous
+                     else retain_after_full_uninstall(old_snapshot))
+        if restore_previous and migration["blocked"]:
+            raise ValueError("Bridge uninstalled, but some original files could not be restored. "
+                             f"Recovery snapshot: {old_snapshot}; blocked: " +
+                             ", ".join(migration["blocked"]))
+    return {"removed": True, "migration_restoration": migration, "steam_modified": False,
+            "preserved_bridge": preserved_bridge, "forced": force,
+            "fallback": fallback, "prefix_recovery_required": bool(fallback),
+            "previous_install_restored": restore_previous,
+            "warning": ("Remove the bridge wrapper from Steam launch options manually. " +
+                        ("Upstream force removal failed; owned files were quarantined, but Proton "
+                         "prefix recovery requires manual review." if fallback else "")),
+            "output": finished.stdout[-1000:]}
