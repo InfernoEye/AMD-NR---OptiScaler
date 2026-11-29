@@ -535,7 +535,7 @@ class BridgeTests(unittest.TestCase):
         for name in bridge._ALL_RELEASE_BINARIES:
             target = src / name
             target.parent.mkdir(parents=True, exist_ok=True)
-            data = (b"MZ" if name.endswith(".dll") else b"\\x7fELF") + name.encode()
+            data = (b"MZ" if name.endswith(".dll") else b"\x7fELF") + name.encode()
             target.write_bytes(data)
             hashes.append(f"{bridge.file_hash(target)}  {name}")
         (src / "BINARY-SHA256SUMS").write_text("\\n".join(hashes) + "\\n")
@@ -553,7 +553,7 @@ class BridgeTests(unittest.TestCase):
                 target = output / Path(name).relative_to("linux/build")
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes((b"MZ" if name.endswith(".dll")
-                                    else b"\\x7fELF") + b"compiled")
+                                    else b"\x7fELF") + b"compiled")
             return subprocess.CompletedProcess(_command, 0, stdout="built", stderr="")
         with (patch.object(bridge, "apply_neuralhub_hip_exports", return_value=True),
               patch.object(bridge.subprocess, "run", side_effect=successful_build)):
