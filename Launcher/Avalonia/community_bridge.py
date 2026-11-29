@@ -627,6 +627,7 @@ def rebuild_private_hip7_bridge(src: Path) -> dict:
         if not binary.is_file() or binary.is_symlink() or file_hash(binary) != digest:
             raise ValueError(f"Local bridge binary changed or failed checksum: {name}")
     import tempfile
+    cache_dir().mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="amdnr-hip7-", dir=cache_dir()) as workspace:
         temp = Path(workspace)
         # A fresh isolated output prevents a failed build from touching the
@@ -711,7 +712,8 @@ def preparer_python() -> str:
 
 
 def prepare(compiler: Path, runtime: str = "lmxxf",
-            host: str = DEFAULT_HOST_VERSION) -> dict:
+            host: str = DEFAULT_HOST_VERSION, *,
+            experimental_hip7: bool = False) -> dict:
     host, runtime = validate_pair(host, runtime)
     interpreter = preparer_python()
     from bridge_discovery import compiler_is_candidate
@@ -739,8 +741,11 @@ def prepare(compiler: Path, runtime: str = "lmxxf",
         dependency_actions.append("Applied reviewed libelf1 0.188 pin to private upstream fetch script")
     if apply_current_amdnr_pin(src, host):
         dependency_actions.append(f"Configured reviewed AMDNR {host} host profile")
-    if apply_neuralhub_hip_exports(src):
-        dependency_actions.append("Enabled seven reviewed HIP 7 entrypoint forwards in the private Wine bridge")
+    if experimental_hip7:
+        rebuilt = rebuild_private_hip7_bridge(src)
+        dependency_actions.append(
+            "Locally compiled experimental HIP7 PE/Unix bridge; "
+            "NeuralHub D3D12 interop remains unavailable")
     command = [interpreter, str(src / "linux/setup.py"), "prepare",
                "--compiler", str(compiler.resolve()),
                "--output", str(prepared_path(runtime, host)),
@@ -759,6 +764,7 @@ def prepare(compiler: Path, runtime: str = "lmxxf",
     return {"prepared": True, "package": str(prepared_path(runtime, host)), "host_version": host,
             "selected_runtime": runtime,
             "provider": PROJECT, "dependency_actions": dependency_actions,
+            "experimental_hip7": experimental_hip7,
             "output": finished.stdout[-1500:]}
 
 
