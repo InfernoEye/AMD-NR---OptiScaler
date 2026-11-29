@@ -211,6 +211,30 @@ def prepared_path(runtime: str = "lmxxf", host: str = DEFAULT_HOST_VERSION) -> P
     return cache_dir() / f"package-amdnr-{host}-{runtime}"
 
 
+def experimental_hip7_receipt(package: Path) -> dict | None:
+    """Verify that a prepared package actually contains the rebuilt HIP pair."""
+    marker = package / "amdnr-linux/EXPERIMENTAL-HIP7.json"
+    if not marker.is_file() or marker.is_symlink() or marker.stat().st_size > 8192:
+        return None
+    try:
+        data = json.loads(marker.read_text(encoding="utf-8"))
+        if data.get("schema") != 1 or data.get("kind") != "locally_compiled_hip7":
+            return None
+        checksums = data.get("binary_sha256")
+        if not isinstance(checksums, dict) or set(checksums) != set(_HIP_BRIDGE_BINARIES):
+            return None
+        for name, checksum in checksums.items():
+            relative = Path(name).relative_to("linux/build")
+            path = package / "amdnr-linux" / relative
+            if (not path.is_file() or path.is_symlink() or
+                    not re.fullmatch(r"[0-9a-f]{64}", checksum) or
+                    file_hash(path) != checksum):
+                return None
+        return data
+    except (OSError, ValueError, UnicodeError, TypeError):
+        return None
+
+
 def package_is_ready(package: Path, runtime: str = "lmxxf",
                      host: str = DEFAULT_HOST_VERSION) -> bool:
     """Require the selected reviewed host and runtime in the staged receipt."""
@@ -290,6 +314,7 @@ def status(exe: Path | None = None, runtime: str = "lmxxf",
         "source_ready": (src / "RELEASE-MANIFEST.json").is_file()
             and (src / "linux/setup.py").is_file(),
         "prepared": package_is_ready(package, runtime, host),
+        "experimental_hip7": experimental_hip7_receipt(package) is not None,
         "selected_runtime": runtime,
         "runtime_choices": compatible_runtimes(host),
         "host_version": host,
@@ -766,6 +791,16 @@ def prepare(compiler: Path, runtime: str = "lmxxf",
                          (finished.returncode, (finished.stdout + "\n" + finished.stderr)[-5000:]))
     if not package_is_ready(prepared_path(runtime, host), runtime, host):
         raise ValueError("Community setup did not stage the requested AMDNR host/runtime package.")
+    if experimental_hip7:
+        package = prepared_path(runtime, host)
+        receipt_path = package / "amdnr-linux/EXPERIMENTAL-HIP7.json"
+        receipt = {"schema": 1, "kind": "locally_compiled_hip7",
+                   "binary_sha256": rebuilt["binary_sha256"],
+                   "warning": "Additional HIP entrypoints only; NeuralHub rendering not verified"}
+        receipt_path.write_text(json.dumps(receipt, sort_keys=True) + "\n", encoding="utf-8")
+        if experimental_hip7_receipt(package) is None:
+            receipt_path.unlink(missing_ok=True)
+            raise ValueError("Experimental PE/Unix bridge was not staged with its rebuilt SHA-256 files.")
     return {"prepared": True, "package": str(prepared_path(runtime, host)), "host_version": host,
             "selected_runtime": runtime,
             "provider": PROJECT, "dependency_actions": dependency_actions,
