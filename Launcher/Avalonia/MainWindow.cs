@@ -2410,8 +2410,10 @@ public sealed class MainWindow : Window
                 migrationPending = root.GetProperty("migration_pending").GetBoolean();
                 conflicts = root.GetProperty("conflicts").GetArrayLength() > 0;
                 replaceApproval.IsVisible = conflicts && !bridgeInstalled;
-                compilerApproval.IsVisible = !ready && !bridgeInstalled;
-                compilerSource.IsVisible = !ready && !bridgeInstalled;
+                bool needsHostPreparation = !ready && (!bridgeInstalled ||
+                    actualInstalledHost != Host() || actualInstalledRuntime != Runtime());
+                compilerApproval.IsVisible = needsHostPreparation;
+                compilerSource.IsVisible = needsHostPreparation;
                 install.Content = bridgeInstalled ? "INSTALL CHECKED ADD-ONS" :
                     ready ? "INSTALL AMDNR" : "PREPARE & INSTALL AMDNR";
                 state.Text = bridgeInstalled
@@ -2422,7 +2424,7 @@ public sealed class MainWindow : Window
                     : migrationPending ? "Interrupted migration: recover from Advanced."
                     : ready ? "Selected AMDNR version is verified and ready to install."
                     : "Selected version needs initial bridge preparation.";
-                if (!ready && !bridgeInstalled && compiler is null)
+                if (needsHostPreparation && compiler is null)
                 {
                     var (discoveryExit, discovered) = await _backend.RunAsync(
                         new[] { "--bridge-discover-json", "--exe", gameExe });
