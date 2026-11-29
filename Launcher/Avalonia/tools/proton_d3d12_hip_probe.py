@@ -85,7 +85,7 @@ static void handle_details(const char *label, HRESULT hr, HANDLE handle, DWORD l
     strcpy(slash + 1, "d3d12-hip-handle-details.txt");
     FILE *file = fopen(filename, "ab");
     if (!file) return;
-    fprintf(file, "%s hr=0x%08lx handle=%p last_error=%lu\\n",
+    fprintf(file, "%s hr=0x%08lx handle=%p last_error=%lu\n",
             label, (unsigned long)(uint32_t)hr, handle, (unsigned long)last_error);
     fclose(file);
 }
