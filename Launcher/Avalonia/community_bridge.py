@@ -835,12 +835,16 @@ def prepare(compiler: Path, runtime: str = "lmxxf",
 
 
 def install(exe: Path, approved: bool, runtime: str = "lmxxf", *,
-            replace_existing: bool = False, host: str = DEFAULT_HOST_VERSION) -> dict:
+            replace_existing: bool = False, host: str = DEFAULT_HOST_VERSION,
+            experimental_hip7: bool = False) -> dict:
     host, runtime = validate_pair(host, runtime)
     if not approved:
         raise ValueError("Bridge installation requires explicit user approval.")
     folder = _game_directory(exe)
-    report = status(exe, runtime, host)
+    package = prepared_path(runtime, host, experimental_hip7=experimental_hip7)
+    report = status(exe, runtime, host, experimental_hip7=experimental_hip7)
+    if experimental_hip7 and experimental_hip7_receipt(package) is None:
+        raise ValueError("Experimental HIP7 bridge package has no verified local build receipt.")
     if not report["prepared"]:
         raise ValueError("Prepare the checksum-verified community package first.")
     if report.get("community_installed"):
@@ -865,7 +869,7 @@ def install(exe: Path, approved: bool, runtime: str = "lmxxf", *,
         _ensure_not_running(exe)
         from bridge_migration import snapshot_existing
         snapshot = snapshot_existing(exe).get("snapshot")
-    command = [sys.executable, str(manager), "install", str(prepared_path(runtime, host)),
+    command = [sys.executable, str(manager), "install", str(package),
                str(folder), "--exe", str(exe.resolve()), "--proxy", "auto"]
     try:
         finished = subprocess.run(command, cwd=source_path(), text=True,
@@ -890,6 +894,7 @@ def install(exe: Path, approved: bool, runtime: str = "lmxxf", *,
     wrapper = folder / "amdnr-linux/run.sh"
     return {"installed": True, "exe": str(exe), "manager": PROJECT, "host_version": host,
             "selected_runtime": runtime,
+            "experimental_hip7": experimental_hip7,
             "migration_snapshot": snapshot,
             "launch_option_preview": f'"{wrapper}" %command%',
             "steam_modified": False,
