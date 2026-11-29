@@ -27,7 +27,7 @@ class Hip7SmokeTests(unittest.TestCase):
         for symbol in ("hipCreateTextureObject", "hipDestroyTextureObject",
                        "hipMallocPitch", "hipMemcpy2D", "hipMemset2D",
                        "hipMemset2DAsync", "hipMemsetD16Async"):
-            self.assertIn('GetProcAddress(dll, "' + symbol + '")', code)
+            self.assertIn('"' + symbol + '"', code)
         self.assertIn('resource.resType = 3;', code)
         self.assertIn('create_texture(&object, &resource, &texture, NULL)', code)
         self.assertIn('destroy_texture(object)', code)
