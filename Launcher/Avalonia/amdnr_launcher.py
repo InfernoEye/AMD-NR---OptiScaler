@@ -2782,6 +2782,8 @@ def main() -> int:
                         default="lmxxf", help="Native lmxxf or an explicitly pinned Daniel runtime up to 0.6.0")
     parser.add_argument("--bridge-prepare", type=Path, metavar="COMPILER",
                         help="Download pinned GPL community source and prepare bridge using your own shader compiler")
+    parser.add_argument("--bridge-experimental-hip7", action="store_true",
+                        help="Explicit experimental local HIP7 PE/Unix bridge build; requires ROCm, Wine build tools and GPU testing")
     parser.add_argument("--bridge-install", action="store_true",
                         help="Install separately managed bridge beside --exe, with explicit approval")
     parser.add_argument("--approve-bridge-install", action="store_true",
@@ -2801,6 +2803,8 @@ def main() -> int:
     parser.add_argument("--exe", type=Path, help="Full path to Windows game executable")
     parser.add_argument("--alias", default="dxgi.dll", choices=ALIASES)
     args = parser.parse_args()
+    if args.bridge_experimental_hip7 and args.bridge_prepare is None:
+        parser.error("--bridge-experimental-hip7 requires --bridge-prepare")
     if args.bridge_discover_json or args.bridge_status_json or args.bridge_hosts_json or args.bridge_steam_preview_json or args.bridge_check_updates_json or args.bridge_prepare is not None or args.bridge_install or args.bridge_update or args.bridge_remove or args.bridge_recover_migration:
         try:
             import community_bridge
@@ -2826,7 +2830,8 @@ def main() -> int:
                     manual_options=args.bridge_existing_options)
             elif args.bridge_prepare is not None:
                 result = community_bridge.prepare(args.bridge_prepare, args.bridge_runtime,
-                    args.bridge_host_version or community_bridge.DEFAULT_HOST_VERSION)
+                    args.bridge_host_version or community_bridge.DEFAULT_HOST_VERSION,
+                    experimental_hip7=args.bridge_experimental_hip7)
             else:
                 if args.exe is None:
                     parser.error("--bridge-install/--bridge-remove require --exe")
