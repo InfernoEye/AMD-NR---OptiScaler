@@ -479,6 +479,66 @@ modifies installed Proton/game files. A successful roundtrip proves
 only this Compression API behavior, not installer or neural rendering
 compatibility.
 
+### NeuralHub 0.9 retained-prefix WebView2 experiment
+
+The first original NeuralHub 0.9 setup smoke exited zero but emitted an
+unimplemented `cabinet.dll.CreateDecompressor` failure from a Wine
+process. Separate x64 PE probes confirmed this export is missing in
+Wineland and GE-Proton11-13 (as well as CachyOS 11 and Valve Proton 11).
+This is a genuine missing API, but the setup's WebView2 child processes
+might be affected while the main installation completed independently.
+
+Wine bug #58921 reports a WebView2 rendering workaround: set Windows
+version to **win8 only for `msedgewebview2.exe`**, leaving the hosting
+application's Windows version alone. This is separate from changing the
+whole prefix to Windows 8 and does not repair the missing compression
+API. Sources: https://bugs.winehq.org/show_bug.cgi?id=58921 and
+https://github.com/MicrosoftEdge/WebView2Feedback/discussions/5756
+
+The **persistent** opt-in lab below keeps the original unmodified
+installer, independent Proton prefix, logs and installed-file inventory
+under `~/.cache/amdnr-linux/neuralhub09-webview-lab-v1/`. It does not
+change any real game files, installed Proton runners or Steam prefixes.
+The installer is hash-checked against the user's separately inventoried
+local file, **not** authenticated to the publisher.
+
+Preview first (does not launch vendor code):
+
+```bash
+python3 Launcher/Avalonia/tools/neuralhub09_persistent_proton_lab.py \\
+  --phase preview \\
+  --installer "/home/forgottensin/Pobrane/NeuralHub_v0.9.0_setup.exe" \\
+  --proton "$HOME/.steam/root/compatibilitytools.d/Proton-Wineland Latest/proton"
+```
+
+With explicit user consent, add `--phase install
+--approve-vendor-execution --acknowledge-host-access`.
+This first invokes `reg.exe` in the *lab prefix* to set Wine's
+`HKCU\Software\Wine\AppDefaults\msedgewebview2.exe` Version to
+`win8`, verifies it, then runs the **original** installer and preserves
+the prefix for inspection. The test's process output is retained only
+inside its lab; it may contain local paths. Never choose your actual
+game folder in the installer UI.
+
+After setup exits:
+
+```bash
+python3 Launcher/Avalonia/tools/neuralhub09_persistent_proton_lab.py \\
+  --phase inspect
+```
+
+Look at reported installation files and the log before concluding
+whether NeuralHub was installed or WebView2 initialized. An installer
+parent exit code of zero is not proof of success. The code **does not**
+automatically write global NeuralHub `[Compute] Backend=HIP`,
+run the manager against an existing game, or enable unsupported GPUs.
+
+**Security limitation:** Wine is not a security sandbox and may access
+host files through Z: or other mappings, despite the separate prefix.
+Run only with trusted vendor binaries and user consent; never as root.
+Persistent lab files are left in the named cache directory for user
+inspection and deliberate cleanup; no background tasks are scheduled.
+
 ### NeuralHub 0.9 original Windows installer: isolated Proton smoke test
 
 After the read-only NeuralHub 0.9 preflight, a separate experimental
