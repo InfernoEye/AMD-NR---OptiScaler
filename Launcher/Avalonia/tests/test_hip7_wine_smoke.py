@@ -63,6 +63,9 @@ class Hip7SmokeTests(unittest.TestCase):
                         self.assertEqual(command[1], "run")
                         env = kwargs["env"]
                         self.assertTrue(env["STEAM_COMPAT_DATA_PATH"].endswith("/compatdata"))
+                        self.assertTrue(Path(env["STEAM_COMPAT_DATA_PATH"]).is_dir())
+                        self.assertEqual(env["WINEPREFIX"],
+                                         str(Path(env["STEAM_COMPAT_DATA_PATH"]) / "pfx"))
                         self.assertEqual(env["WINEDLLPATH"], "/fake")
                         self.assertEqual(env["WINEDLLOVERRIDES"], "amdhip64_7=b,n")
                         self.assertEqual(env["SteamAppId"], "0")
