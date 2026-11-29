@@ -393,6 +393,39 @@ a Proton flag makes it usable. Use a reviewed legacy Daniel build or lmxxf
 on a host that actually provides that runtime; those still require
 per-game GPU/Proton verification.
 
+### Launcher-managed experimental HIP 7 compatibility build
+
+The Linux launcher now exposes a separate, **off by default** experimental HIP 7
+checkbox on the game install flow and Advanced Bridge preparation page. With
+normal Prepare approval, the launcher itself applies the reviewed seven-function
+HIP generator extension, builds both Wine PE and native Unix halves using the
+upstream `linux/build.sh`, verifies PE/ELF headers, and updates only the **isolated
+prepared-source copy's** local binary checksum manifest. It then invokes the
+already-reviewed upstream staging manager. The original verified release cache,
+upstream GitHub repository, system ROCm libraries, Steam settings, and Windows
+launcher sources are not changed by the feature.
+
+This advanced build requires a locally configured ROCm SDK (matching upstream
+HIP 7 headers), Wine 11 build headers/tools (`winegcc` and `winebuild`),
+MinGW, Vulkan headers, a C compiler and Python 3.12+ with the upstream
+preparation dependencies. A missing tool fails preparation without installing
+game files. The reviewed 0.3.7 bridge binaries are preserved when compilation
+fails. The experimental build is installed only through the usual separate
+game-install approval.
+
+The same opt-in flow is available as:
+
+```bash
+python3 Launcher/Avalonia/amdnr_launcher.py --bridge-prepare "/path/to/d3dcompiler_47.dll" \
+  --bridge-host-version 0.3.5.8.29 --bridge-runtime lmxxf --bridge-experimental-hip7
+```
+
+**Important:** this adds *HIP entrypoint forwarding*, not NeuralHub's missing
+Windows AMD D3D12 driver extension. It does not install Daniel 0.8/0.9,
+validate dynamic symbol resolution on a specific ROCm version, or demonstrate
+neural inference. Treat it as experimental bridge groundwork, not a fully
+compatible NeuralHub release.
+
 ## Experimental AMDNR-Linux ROCm bridge
 
 The **Experimental Linux ROCm Bridge** action on the selected game's details page
