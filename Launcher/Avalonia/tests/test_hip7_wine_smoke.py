@@ -18,6 +18,12 @@ class Hip7SmokeTests(unittest.TestCase):
                        "hipMallocPitch", "hipMemset2D", "hipMemcpy2D", "hipFree"):
             self.assertIn('GetProcAddress(dll, "' + symbol + '")', code)
         self.assertIn("bytes[i] != 0x5a", code)
+        self.assertIn("GetLastError()", code)
+
+    def test_windows_pe_dll_placed_beside_temporary_executable(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn('shutil.copy2(dll, tmp / "amdhip64_7.dll")', source)
+        self.assertNotIn('"WINEPATH": str(dll.parent)', source)
 
     def test_invalid_package_never_starts_wine(self):
         with tempfile.TemporaryDirectory() as work:
