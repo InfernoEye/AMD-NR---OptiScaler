@@ -515,6 +515,26 @@ class BridgeTests(unittest.TestCase):
         marker.write_text("legacy build")
         self.assertFalse(bridge.package_is_ready(package))
 
+    def test_experimental_receipt_rejects_modified_bridge_binary(self):
+        host = bridge.DEFAULT_HOST_VERSION
+        package = bridge.prepared_path("lmxxf", host)
+        assets = package / "amdnr-linux"
+        assets.mkdir(parents=True)
+        checksums = {}
+        for name in bridge._HIP_BRIDGE_BINARIES:
+            path = assets / Path(name).relative_to("linux/build")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"verified-bridge")
+            checksums[name] = bridge.file_hash(path)
+        marker = assets / "EXPERIMENTAL-HIP7.json"
+        marker.write_text(json.dumps({
+            "schema": 1, "kind": "locally_compiled_hip7",
+            "binary_sha256": checksums
+        }))
+        self.assertIsNotNone(bridge.experimental_hip7_receipt(package))
+        path.write_bytes(b"modified-bridge")
+        self.assertIsNone(bridge.experimental_hip7_receipt(package))
+
     def test_malformed_daniel_receipt_is_not_treated_as_prepared(self):
         host = bridge.DEFAULT_HOST_VERSION
         pkg = bridge.prepared_path("0.6.0", host)
