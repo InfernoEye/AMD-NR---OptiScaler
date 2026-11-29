@@ -1112,6 +1112,22 @@ python3 Launcher/Avalonia/tools/hip7_wine_smoke.py \
   --package "$HOME/.cache/amdnr-linux/community-bridge/0.3.7/package-amdnr-0.3.5.8.29-lmxxf-experimental-hip7"
 ```
 
+To test the **actual Proton-Wineland runner** without touching existing Steam
+compatdata, pass its script path:
+
+```bash
+python3 Launcher/Avalonia/tools/hip7_wine_smoke.py \\
+  --package "$HOME/.cache/amdnr-linux/community-bridge/0.3.7/package-amdnr-0.3.5.8.29-lmxxf-experimental-hip7" \\
+  --proton "$HOME/.steam/root/compatibilitytools.d/Proton-Wineland Latest/proton"
+```
+
+The Proton mode invokes `proton run` with private
+`STEAM_COMPAT_DATA_PATH`, `WINEPREFIX`, home and cache directories, and
+`SteamAppId=0`. It keeps the HIP DLL beside the test PE and appends the
+private ROCm library directory. The specific Proton runner may need Steam
+runtime facilities unavailable outside Steam; failure does not invalidate
+the already passed system Wine 11 test. Do not select an existing game prefix.
+
 The test confirms the C ABI for `hipInit`, `hipGetDeviceCount`,
 `hipSetDevice`, `hipMallocPitch`, `hipMemset2D`, `hipMemcpy2D`
 and `hipFree`, including a 32-byte GPU-to-host round-trip.
