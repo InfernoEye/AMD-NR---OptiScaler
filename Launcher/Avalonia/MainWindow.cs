@@ -2084,6 +2084,7 @@ public sealed class MainWindow : Window
         _content.Children.Add(Panel(panel));
 
         bool ready = false;
+        bool rollbackReady = false;
         bool bridgeInstalled = false;
         bool migrationPending = false;
         bool conflicts = false;
@@ -2296,7 +2297,7 @@ public sealed class MainWindow : Window
             bool versionChanged = actualInstalledHost != Host() || actualInstalledRuntime != Runtime();
             updateHost.IsEnabled = !busy && bridgeInstalled && catalogLoaded &&
                 !migrationPending && versionChanged &&
-                (ready || compilerApproval.IsChecked == true);
+                ((ready && rollbackReady) || compilerApproval.IsChecked == true);
             uninstall.IsEnabled = !busy && bridgeInstalled;
             forceUninstall.IsEnabled = !busy && bridgeInstalled && confirmForce.IsChecked == true;
             refresh.IsEnabled = !busy;
@@ -2377,6 +2378,8 @@ public sealed class MainWindow : Window
                 var root = doc.RootElement;
                 ready = root.GetProperty("prepared").GetBoolean();
                 bridgeInstalled = root.GetProperty("community_installed").GetBoolean();
+                rollbackReady = root.TryGetProperty("rollback_prepared", out var rollbackState) &&
+                    rollbackState.ValueKind == JsonValueKind.True;
                 actualInstalledHost = root.TryGetProperty("installed_host_version", out var savedHost) &&
                     savedHost.ValueKind == JsonValueKind.String ? savedHost.GetString() : null;
                 actualInstalledRuntime = root.TryGetProperty("installed_runtime", out var savedRuntime) &&
@@ -2405,13 +2408,16 @@ public sealed class MainWindow : Window
                       " · runtime: " + (actualInstalledRuntime ?? "unknown") +
                       (actualInstalledHost != Host() || actualInstalledRuntime != Runtime()
                           ? "\nSelected AMDNR " + Host() + " / " + Runtime() +
-                            " — change will preserve existing managed backups." : "")
+                            (rollbackReady ? " — verified rollback package available."
+                                : " — the previous version must be prepared for rollback first.") : "")
                     : "Not installed. Selected AMDNR " + Host() + " / " + Runtime();
                 migrationPending = root.GetProperty("migration_pending").GetBoolean();
                 conflicts = root.GetProperty("conflicts").GetArrayLength() > 0;
                 replaceApproval.IsVisible = conflicts && !bridgeInstalled;
-                bool needsHostPreparation = !ready && (!bridgeInstalled ||
-                    actualInstalledHost != Host() || actualInstalledRuntime != Runtime());
+                bool versionChanged = actualInstalledHost != Host() ||
+                    actualInstalledRuntime != Runtime();
+                bool needsHostPreparation = !bridgeInstalled ? !ready :
+                    versionChanged && (!ready || !rollbackReady);
                 compilerApproval.IsVisible = needsHostPreparation;
                 compilerSource.IsVisible = needsHostPreparation;
                 install.Content = bridgeInstalled ? "INSTALL CHECKED ADD-ONS" :
@@ -2419,8 +2425,8 @@ public sealed class MainWindow : Window
                 state.Text = bridgeInstalled
                     ? (actualInstalledHost == Host() && actualInstalledRuntime == Runtime()
                        ? "Linux ROCm Bridge installed; selected host is current."
-                       : ready ? "Selected version is prepared. Ready to update."
-                       : "Selected version needs preparation before updating.")
+                       : ready && rollbackReady ? "Selected version and rollback package are ready."
+                       : "Version update will prepare missing verified staging packages first.")
                     : migrationPending ? "Interrupted migration: recover from Advanced."
                     : ready ? "Selected AMDNR version is verified and ready to install."
                     : "Selected version needs initial bridge preparation.";
@@ -2589,16 +2595,30 @@ public sealed class MainWindow : Window
         {
             if (_backend is null || busy || !bridgeInstalled ||
                 (actualInstalledHost == Host() && actualInstalledRuntime == Runtime())) return;
-            if (!ready && (compilerApproval.IsChecked != true ||
-                           string.IsNullOrWhiteSpace(compiler) || !File.Exists(compiler)))
+            if ((!ready || !rollbackReady) &&
+                (compilerApproval.IsChecked != true ||
+                 string.IsNullOrWhiteSpace(compiler) || !File.Exists(compiler)))
             {
-                feedback.Text = "Verify the compiler source to prepare this version first.";
+                feedback.Text = "Verify the compiler source to prepare this version and its rollback backup.";
                 return;
             }
             busy = true;
             Buttons();
             try
             {
+                if (!rollbackReady)
+                {
+                    if (actualInstalledHost is null || actualInstalledRuntime is null)
+                        throw new InvalidOperationException("The installed host/runtime cannot be verified.");
+                    state.Text = "Preparing the current AMDNR version for safe rollback…";
+                    var (oldExit, oldOutput) = await _backend.RunAsync(new[]
+                    {
+                        "--bridge-prepare", compiler!, "--bridge-runtime", actualInstalledRuntime,
+                        "--bridge-host-version", actualInstalledHost
+                    });
+                    if (oldExit != 0) throw new InvalidOperationException(oldOutput);
+                    rollbackReady = true;
+                }
                 if (!ready)
                 {
                     state.Text = "Preparing AMDNR " + Host() + " / " + Runtime() + "…";
