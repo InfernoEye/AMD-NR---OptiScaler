@@ -2619,6 +2619,9 @@ def _community_installation_report(executable: Path, state: dict) -> dict[str, o
             or len(installed) != len(set(installed))):
         raise ValueError("Invalid community installation journal")
     verified = missing = modified = backup_missing = 0
+    missing_paths = []
+    modified_paths = []
+    backup_missing_paths = []
     backup = root / ".amdnr-linux-backup"
     for name in installed:
         entry = by_path[name]
@@ -2626,8 +2629,10 @@ def _community_installation_report(executable: Path, state: dict) -> dict[str, o
         _check_destination(target, root)
         if not target.is_file() or target.is_symlink():
             missing += 1
+            missing_paths.append(name)
         elif _digest(target).lower() != entry["sha256"].lower():
             modified += 1
+            modified_paths.append(name)
         else:
             verified += 1
         if entry["existed"]:
@@ -2635,6 +2640,7 @@ def _community_installation_report(executable: Path, state: dict) -> dict[str, o
             _check_destination(previous, backup)
             if not previous.is_file() or previous.is_symlink():
                 backup_missing += 1
+                backup_missing_paths.append(name)
     bridge = community_bridge.status(executable)
     return {
         "installed": True,
@@ -2648,6 +2654,9 @@ def _community_installation_report(executable: Path, state: dict) -> dict[str, o
         "missing": missing,
         "modified": modified,
         "backups_missing": backup_missing,
+        "missing_paths": missing_paths,
+        "modified_paths": modified_paths,
+        "backup_missing_paths": backup_missing_paths,
         "installed_runtime": bridge.get("installed_runtime"),
         "installed_host_version": bridge.get("installed_host_version"),
         "migration_pending": bridge.get("migration_pending"),
