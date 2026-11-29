@@ -1117,8 +1117,11 @@ The test confirms the C ABI for `hipInit`, `hipGetDeviceCount`,
 and `hipFree`, including a 32-byte GPU-to-host round-trip.
 The tool copies the verified Windows HIP DLL beside its disposable test
 executable so Windows DLL search can find it, and points `WINEDLLPATH` to
-the paired Unix library. If Wine cannot load the DLL, it reports the numeric
-Windows loader error and limited `+loaddll` diagnostics. If it fails,
+the paired Unix library. Because the PE has Wine's builtin marker,
+the test requests builtin-first loading for the Unix-call interface.
+If Wine cannot load the DLL, it reports the Windows loader error and
+filtered `+module,+loaddll` diagnostics as `relevant_wine_log` so
+the first failure is not lost among prefix setup messages. If it fails,
 send the printed JSON output for diagnosis. Passing does not establish texture descriptor ABI,
 NeuralHub 0.8/0.9 runtime loading, AMD-specific D3D12 interop, or in-game
 neural rendering. Do not inject experimental DLLs into online multiplayer
