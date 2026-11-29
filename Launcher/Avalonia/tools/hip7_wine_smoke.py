@@ -100,6 +100,143 @@ int main(void) {
 """
 
 
+# Opt-in HIP7 verification. Descriptor layout follows AMD ROCm HIP 7
+# driver_types.h and texture_types.h on x86-64. No HIP headers are copied to
+# the repository, and the standalone PE remains compiler-independent.
+HIP7_EXTENDED_TYPES = r"""
+typedef struct { int x, y, z, w, f; } hip_channel_desc;
+typedef struct {
+    int resType;
+    union {
+        void *array;
+        void *mipmap;
+        struct { void *devPtr; hip_channel_desc desc; size_t sizeInBytes; } linear;
+        struct {
+            void *devPtr;
+            hip_channel_desc desc;
+            size_t width, height, pitchInBytes;
+        } pitch2D;
+    } res;
+} hip_resource_desc;
+typedef struct {
+    int addressMode[3], filterMode, readMode, sRGB;
+    float borderColor[4];
+    int normalizedCoords;
+    unsigned int maxAnisotropy;
+    int mipmapFilterMode;
+    float mipmapLevelBias, minMipmapLevelClamp, maxMipmapLevelClamp;
+} hip_texture_desc;
+_Static_assert(sizeof(hip_channel_desc) == 20, "HIP channel ABI mismatch");
+_Static_assert(sizeof(hip_resource_desc) == 64, "HIP resource ABI mismatch");
+_Static_assert(sizeof(hip_texture_desc) == 64, "HIP texture ABI mismatch");
+
+typedef int (WINAPI *hip_memset_2d_async_t)(void *, size_t, int, size_t, size_t, void *);
+typedef int (WINAPI *hip_memset_d16_async_t)(void *, unsigned short, size_t, void *);
+typedef int (WINAPI *hip_sync_t)(void);
+typedef int (WINAPI *hip_texture_create_t)(void **, const hip_resource_desc *,
+                                            const hip_texture_desc *, const void *);
+typedef int (WINAPI *hip_texture_destroy_t)(void *);
+
+static int extended_status(const char *step, int code) {
+    char path[MAX_PATH];
+    DWORD length = GetModuleFileNameA(NULL, path, sizeof(path));
+    if (length && length < sizeof(path)) {
+        char *slash = strrchr(path, '\\');
+        if (slash) {
+            strcpy(slash + 1, "hip7-extended-status.txt");
+            FILE *out = fopen(path, "wb");
+            if (out) {
+                fprintf(out, "%s: %d\n", step, code);
+                fclose(out);
+            }
+        }
+    }
+    if (code) fprintf(stderr, "FAIL: HIP7 %s returned %d\n", step, code);
+    return code;
+}
+#define EXT_OK(label, call) do { if (extended_status(label, (call))) return 1; } while (0)
+"""
+
+HIP7_EXTENDED_BODY = r"""
+    /* Async memory calls must synchronize before any host readback. */
+    hip_memset_2d_async_t fill_async = (hip_memset_2d_async_t)GetProcAddress(
+        dll, "hipMemset2DAsync");
+    hip_memset_d16_async_t fill16_async = (hip_memset_d16_async_t)GetProcAddress(
+        dll, "hipMemsetD16Async");
+    hip_sync_t synchronize = (hip_sync_t)GetProcAddress(dll, "hipDeviceSynchronize");
+    hip_texture_create_t create_texture = (hip_texture_create_t)GetProcAddress(
+        dll, "hipCreateTextureObject");
+    hip_texture_destroy_t destroy_texture = (hip_texture_destroy_t)GetProcAddress(
+        dll, "hipDestroyTextureObject");
+    if (!(fill_async && fill16_async && synchronize && create_texture && destroy_texture)) {
+        extended_status("missing HIP7 Windows export", -1);
+        return 1;
+    }
+    EXT_OK("hipMemset2DAsync", fill_async(device, pitch, 0x3c, 16, 2, NULL));
+    EXT_OK("hipDeviceSynchronize after 2D async", synchronize());
+    unsigned char async_bytes[32] = {0};
+    EXT_OK("hipMemcpy2D after 2D async",
+           copy(async_bytes, 16, device, pitch, 16, 2, 2));
+    for (size_t i = 0; i < sizeof(async_bytes); ++i) {
+        if (async_bytes[i] != 0x3c) {
+            extended_status("hipMemset2DAsync readback mismatch", -1);
+            return 1;
+        }
+    }
+
+    /* Write eight 16-bit words to the first row and verify actual bytes. */
+    EXT_OK("hipMemsetD16Async", fill16_async(device, 0x1234, 8, NULL));
+    EXT_OK("hipDeviceSynchronize after D16 async", synchronize());
+    unsigned char short_bytes[16] = {0};
+    EXT_OK("hipMemcpy2D after D16 async",
+           copy(short_bytes, 16, device, pitch, 16, 1, 2));
+    for (size_t i = 0; i < sizeof(short_bytes); ++i) {
+        if (short_bytes[i] != ((i & 1) ? 0x12 : 0x34)) {
+            extended_status("hipMemsetD16Async readback mismatch", -1);
+            return 1;
+        }
+    }
+
+    /* A real pitched 2D texture descriptor, not a null-pointer export probe.
+       This exercises ROCm image object creation but not a texture fetch kernel. */
+    hip_resource_desc resource = {0};
+    resource.resType = 3; /* hipResourceTypePitch2D */
+    resource.res.pitch2D.devPtr = device;
+    resource.res.pitch2D.desc.x = 8;
+    resource.res.pitch2D.desc.f = 1; /* hipChannelFormatKindUnsigned */
+    resource.res.pitch2D.width = 16;
+    resource.res.pitch2D.height = 2;
+    resource.res.pitch2D.pitchInBytes = pitch;
+    hip_texture_desc texture = {0};
+    texture.addressMode[0] = 1; /* hipAddressModeClamp */
+    texture.addressMode[1] = 1;
+    texture.addressMode[2] = 1;
+    void *object = NULL;
+    EXT_OK("hipCreateTextureObject",
+           create_texture(&object, &resource, &texture, NULL));
+    if (!object) {
+        extended_status("hipCreateTextureObject returned null object", -1);
+        return 1;
+    }
+    EXT_OK("hipDestroyTextureObject", destroy_texture(object));
+    EXT_OK("HIP7 memory and texture validations", 0);
+"""
+
+
+def smoke_source(extended: bool = False) -> str:
+    if not extended:
+        return SMOKE_C
+    if SMOKE_C.count("int main(void) {") != 1 or SMOKE_C.count(
+            "    int free_result = release(device);") != 1:
+        raise ValueError("Unexpected HIP smoke test source layout.")
+    return (SMOKE_C.replace("int main(void) {",
+                            HIP7_EXTENDED_TYPES + "\nint main(void) {", 1)
+            .replace("    int free_result = release(device);",
+                     HIP7_EXTENDED_BODY + "\n    int free_result = release(device);", 1)
+            .replace("PASS: Wine PE -> Unix HIP -> GPU 2D round-trip",
+                     "PASS: Wine PE -> Unix HIP -> GPU HIP7 extended round-trip"))
+
+
 def validate_package(package: Path) -> tuple[Path, Path, Path]:
     package = package.expanduser().resolve(strict=True)
     if not bridge.package_is_ready(package, "lmxxf", bridge.DEFAULT_HOST_VERSION):
@@ -116,7 +253,8 @@ def validate_package(package: Path) -> tuple[Path, Path, Path]:
 
 
 def smoke(package: Path, *, wine: str = "wine", compiler: str = "winegcc",
-          timeout: int = 120, proton: Path | None = None) -> dict:
+          timeout: int = 120, proton: Path | None = None,
+          extended: bool = False) -> dict:
     dll, unix, hip = validate_package(package)
     if timeout < 10 or timeout > 600:
         raise ValueError("Timeout must be between 10 and 600 seconds.")
@@ -133,7 +271,7 @@ def smoke(package: Path, *, wine: str = "wine", compiler: str = "winegcc",
         tmp = Path(scratch)
         source = tmp / "smoke.c"
         target = tmp / "smoke.exe"
-        source.write_text(SMOKE_C, encoding="utf-8")
+        source.write_text(smoke_source(extended), encoding="utf-8")
         build = subprocess.run([compiler, "-b", "x86_64-w64-mingw32", "-m64",
                                 "-O2", str(source), "-o", str(target)],
                                cwd=tmp, capture_output=True, text=True, timeout=timeout)
@@ -188,11 +326,16 @@ def smoke(package: Path, *, wine: str = "wine", compiler: str = "winegcc",
         # Proton often redirects a Windows process's stdout and stderr to
         # its internal logging sink. A fresh marker written only after the
         # actual GPU readback is a stronger success signal than exit code 0.
+        expected = ("PASS: Wine PE -> Unix HIP -> GPU HIP7 extended round-trip"
+                    if extended else "PASS: Wine PE -> Unix HIP -> GPU 2D round-trip")
         marker = tmp / "hip7-smoke-pass.txt"
         marker_passed = (marker.is_file() and not marker.is_symlink() and
-                         marker.read_text(encoding="ascii").strip() ==
-                         "PASS: Wine PE -> Unix HIP -> GPU 2D round-trip")
-        stdout_passed = "PASS: Wine PE -> Unix HIP -> GPU 2D round-trip" in result.stdout
+                         marker.read_text(encoding="ascii").strip() == expected)
+        stdout_passed = expected in result.stdout
+        extended_file = tmp / "hip7-extended-status.txt"
+        extended_status = (extended_file.read_text(encoding="utf-8").strip()[:300]
+                           if extended and extended_file.is_file() and
+                           not extended_file.is_symlink() else None)
         # Keep relevant Wine diagnostics before/after the failure, not just
         # the last noisy prefix-startup messages.
         lines = result.stderr.splitlines()
@@ -204,6 +347,8 @@ def smoke(package: Path, *, wine: str = "wine", compiler: str = "winegcc",
         return {"passed": result.returncode == 0 and marker_passed,
                 "returncode": result.returncode,
                 "gpu_validation_marker": marker_passed,
+                "extended": extended,
+                "extended_status": extended_status,
                 "stdout_pass": stdout_passed,
                 "stdout": result.stdout[-4500:],
                 "stderr": result.stderr[-2000:],
@@ -222,11 +367,13 @@ def main() -> int:
                         help="Full path to a Proton runner script; uses disposable compatdata")
     parser.add_argument("--compiler", default="winegcc")
     parser.add_argument("--timeout", type=int, default=120)
+    parser.add_argument("--extended", action="store_true",
+                        help="Also test HIP7 async memset and pitched 2D texture lifecycle")
     options = parser.parse_args()
     try:
         report = smoke(options.package, wine=options.wine,
                        compiler=options.compiler, timeout=options.timeout,
-                       proton=options.proton)
+                       proton=options.proton, extended=options.extended)
     except (ValueError, OSError, subprocess.TimeoutExpired) as error:
         print(json.dumps({"passed": False, "error": str(error)}))
         return 1
