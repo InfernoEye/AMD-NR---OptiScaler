@@ -90,7 +90,8 @@ def validate_host(host: str) -> str:
 
 def compatible_runtimes(host: str) -> tuple[str, ...]:
     host = validate_host(host)
-    return ("lmxxf", *HOST_SPECS[host]["daniel"])
+    spec = HOST_SPECS[host]
+    return (("lmxxf",) if spec["lmxxf"] is not None else ()) + tuple(spec["daniel"])
 
 
 def validate_pair(host: str, runtime: str) -> tuple[str, str]:
@@ -109,7 +110,7 @@ def hosts_catalog() -> dict:
             "bridge_version": VERSION, "hosts": [
                 {"version": version, "sha256": HOST_SPECS[version]["sha256"],
                  "runtime_choices": compatible_runtimes(version),
-                 "default_runtime": "lmxxf",
+                 "default_runtime": compatible_runtimes(version)[0],
                  "status": "reviewed_archive_compatibility",
                  "runtime_verified_during_staging": True}
                 for version in versions]}
