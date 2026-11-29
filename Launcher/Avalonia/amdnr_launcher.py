@@ -2766,6 +2766,12 @@ def main() -> int:
                         help="Read-only bounded discovery of GPU/Proton and local x64 compiler candidates")
     parser.add_argument("--bridge-status-json", action="store_true",
                         help="Read-only community ROCm bridge compatibility and conflict status")
+    parser.add_argument("--bridge-hosts-json", action="store_true",
+                        help="Show reviewed AMDNR host versions and allowed runtime combinations")
+    parser.add_argument("--bridge-host-version", type=str, default=None,
+                        help="Choose a reviewed AMDNR host version for prepare, install or update")
+    parser.add_argument("--bridge-update", action="store_true",
+                        help="Update or downgrade an existing managed bridge to a prepared reviewed host")
     parser.add_argument("--bridge-steam-preview-json", action="store_true",
                         help="Read existing Steam launch options and compose the prepared Linux bridge wrapper")
     parser.add_argument("--bridge-existing-options", type=str,
@@ -2795,7 +2801,7 @@ def main() -> int:
     parser.add_argument("--exe", type=Path, help="Full path to Windows game executable")
     parser.add_argument("--alias", default="dxgi.dll", choices=ALIASES)
     args = parser.parse_args()
-    if args.bridge_discover_json or args.bridge_status_json or args.bridge_steam_preview_json or args.bridge_check_updates_json or args.bridge_prepare is not None or args.bridge_install or args.bridge_remove or args.bridge_recover_migration:
+    if args.bridge_discover_json or args.bridge_status_json or args.bridge_hosts_json or args.bridge_steam_preview_json or args.bridge_check_updates_json or args.bridge_prepare is not None or args.bridge_install or args.bridge_update or args.bridge_remove or args.bridge_recover_migration:
         try:
             import community_bridge
             if args.bridge_discover_json:
@@ -2804,7 +2810,10 @@ def main() -> int:
                 import bridge_discovery
                 result = bridge_discovery.discover(args.exe)
             elif args.bridge_status_json:
-                result = community_bridge.status(args.exe, args.bridge_runtime)
+                result = community_bridge.status(args.exe, args.bridge_runtime,
+                    args.bridge_host_version or community_bridge.DEFAULT_HOST_VERSION)
+            elif args.bridge_hosts_json:
+                result = community_bridge.hosts_catalog()
             elif args.bridge_check_updates_json:
                 result = community_bridge.check_releases()
             elif args.bridge_steam_preview_json:
@@ -2816,13 +2825,19 @@ def main() -> int:
                     args.exe, steam_report=report,
                     manual_options=args.bridge_existing_options)
             elif args.bridge_prepare is not None:
-                result = community_bridge.prepare(args.bridge_prepare, args.bridge_runtime)
+                result = community_bridge.prepare(args.bridge_prepare, args.bridge_runtime,
+                    args.bridge_host_version or community_bridge.DEFAULT_HOST_VERSION)
             else:
                 if args.exe is None:
                     parser.error("--bridge-install/--bridge-remove require --exe")
                 if args.bridge_install:
                     result = community_bridge.install(args.exe, args.approve_bridge_install, args.bridge_runtime,
-                                                      replace_existing=args.bridge_backup_and_replace)
+                                                      replace_existing=args.bridge_backup_and_replace,
+                                                      host=args.bridge_host_version or community_bridge.DEFAULT_HOST_VERSION)
+                elif args.bridge_update:
+                    result = community_bridge.switch_version(
+                        args.exe, args.approve_bridge_install, args.bridge_runtime,
+                        args.bridge_host_version or community_bridge.DEFAULT_HOST_VERSION)
                 elif args.bridge_recover_migration:
                     result = community_bridge.recover_migration(args.exe, args.approve_bridge_remove)
                 else:
