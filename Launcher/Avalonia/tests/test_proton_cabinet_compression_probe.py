@@ -28,6 +28,23 @@ class CabinetProbeTests(unittest.TestCase):
             "", 0, True)
         self.assertFalse(functional["passed"])
 
+    def test_exit_code_three_reports_missing_export_when_wine_hides_stdout(self):
+        result = probe.evaluate("", "", 3, False)
+        self.assertEqual(result["status"], "create_export_missing")
+        self.assertFalse(result["passed"])
+        self.assertIsNone(result["guest_stage"])
+
+    def test_guest_marker_survives_suppressed_console_stdout(self):
+        result = probe.evaluate("", "", 3, False, "create_export_missing")
+        self.assertEqual(result["status"], "create_export_missing")
+        self.assertEqual(result["guest_stage"], "create_export_missing")
+        success = probe.evaluate("", "", 0, False, "create_export_present")
+        self.assertEqual(success["status"], "create_export_present_not_invoked")
+        self.assertTrue(success["passed"])
+        called = probe.evaluate("", "", 0, True, "create_decompressor_call_passed")
+        self.assertEqual(called["status"], "create_decompressor_call_passed")
+        self.assertTrue(called["passed"])
+
     def test_stub_abort_overrides_parent_success(self):
         result = probe.evaluate(
             "CABINET_PROBE: loaded create_export=1 close_export=1\n",
