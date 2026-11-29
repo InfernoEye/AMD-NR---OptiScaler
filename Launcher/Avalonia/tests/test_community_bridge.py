@@ -630,6 +630,18 @@ class BridgeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "incomplete or modified"):
             bridge.apply_neuralhub_hip_exports(src)
 
+    def test_newer_neuralhub_is_listed_but_cannot_be_installed(self):
+        catalog = bridge.hosts_catalog()
+        versions = {item["version"] for item in catalog["newer_runtime_options"]}
+        self.assertEqual(versions, {"0.8.0", "0.9.0"})
+        for entry in catalog["newer_runtime_options"]:
+            self.assertFalse(entry["installable"])
+            self.assertTrue(entry["reason"])
+            with self.assertRaisesRegex(ValueError, "cannot be installed"):
+                bridge.validate_pair(bridge.DEFAULT_HOST_VERSION, entry["version"])
+            self.assertNotIn(entry["version"],
+                             bridge.compatible_runtimes(bridge.DEFAULT_HOST_VERSION))
+
     def test_legacy_hosts_do_not_offer_missing_lmxxf_runtime(self):
         for host in ("0.3.4.2", "0.3.5.5R4", "0.3.5.6", "0.3.5.8"):
             with self.subTest(host=host):
