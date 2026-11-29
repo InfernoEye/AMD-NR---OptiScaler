@@ -1132,6 +1132,33 @@ code or PE/ROCm library load alone cannot produce a false pass. The specific Pro
 runtime facilities unavailable outside Steam; failure does not invalidate
 the already passed system Wine 11 test. Do not select an existing game prefix.
 
+To isolate the **D3D12 shared-buffer export** stage under Proton-Wineland,
+run the new opt-in diagnostic in a disposable prefix:
+
+```bash
+python3 Launcher/Avalonia/tools/proton_d3d12_hip_probe.py \\
+  --proton "$HOME/.steam/root/compatibilitytools.d/Proton-Wineland Latest/proton"
+```
+
+This first mode compiles a minimal Windows D3D12 PE, creates a 64 KiB
+committed shared buffer and calls `ID3D12Device::CreateSharedHandle`.
+The final JSON `stage` identifies where it fails even if the Proton
+runner redirects Windows stdout. The C probe requires Wine's D3D12
+headers (`d3d12.h`) for `winegcc` and can fail to compile on hosts
+without those headers. That is a tooling failure, not proof of a GPU
+interop failure.
+
+**Experimental follow-up only after shared-handle success:** append
+`--package <verified-experimental-HIP7-package> --import-hip` to check
+`hipImportExternalMemory`, `hipExternalMemoryGetMappedBuffer` and a
+HIP GPU-to-host readback on the imported buffer. This uses the private
+ROCm library and paired Wine Unix-call bridge, but **does not** verify
+a D3D12 readback of data written by HIP, nor NeuralHub rendering. GPU
+imports are higher risk than a read-only extension probe, so the import
+stage is never run by default. Both modes use disposable Proton prefixes
+and do not modify any existing game files or Steam settings. These
+preflight diagnostics do **not** automatically install a vkd3d patch.
+
 To diagnose whether the **selected Proton runner exposes Vulkan's
 external-memory-FD device extension to Windows applications**, run the
 independent, disposable guest-Vulkan probe:
