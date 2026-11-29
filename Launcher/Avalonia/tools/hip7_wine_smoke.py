@@ -132,21 +132,32 @@ def smoke(package: Path, *, wine: str = "wine", compiler: str = "winegcc",
             "WINEPREFIX": str(tmp / "prefix"),
             "WINEARCH": "win64",
             "WINEDLLPATH": str(unix.parent),
-            "WINEDLLOVERRIDES": "amdhip64_7=n",
+            # This PE was marked Wine builtin by winebuild --builtin; the
+            # unixcall gate requires Wine to load it as builtin, not native.
+            "WINEDLLOVERRIDES": "amdhip64_7=b,n",
             "AMDNR_HIP_LIBRARY": str(hip),
             "AMDNR_HIP_TRACE": "1",
-            "WINEDEBUG": "-all,+loaddll",
+            "WINEDEBUG": "-all,+module,+loaddll",
             "HOME": str(tmp),
             "XDG_CACHE_HOME": str(tmp / "cache"),
             "XDG_CONFIG_HOME": str(tmp / "config"),
         })
         result = subprocess.run([wine, str(target)], cwd=tmp, env=env,
                                 text=True, capture_output=True, timeout=timeout)
+        # Keep relevant Wine diagnostics before/after the failure, not just
+        # the last noisy prefix-startup messages.
+        lines = result.stderr.splitlines()
+        keywords = ("amdhip", "unixlib", "unix call", "c0000135", "c0000142",
+                    "err:module", "err:loaddll", "failed", "error", "not found",
+                    "cannot load", "import_dll", "libamdhip")
+        selected = [line[:1000] for line in lines if any(
+            term in line.lower() for term in keywords)]
         return {"passed": result.returncode == 0 and
                 "PASS: Wine PE -> Unix HIP -> GPU 2D round-trip" in result.stdout,
                 "returncode": result.returncode,
                 "stdout": result.stdout[-4500:],
-                "stderr": result.stderr[-4500:],
+                "stderr": result.stderr[-2000:],
+                "relevant_wine_log": selected[-35:],
                 "wine": wine, "temporary_prefix": True, "game_files_modified": False}
 
 
