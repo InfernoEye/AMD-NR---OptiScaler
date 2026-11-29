@@ -1124,7 +1124,11 @@ python3 Launcher/Avalonia/tools/hip7_wine_smoke.py \\
 The Proton mode invokes `proton run` with private
 `STEAM_COMPAT_DATA_PATH`, `WINEPREFIX`, home and cache directories, and
 `SteamAppId=0`. It keeps the HIP DLL beside the test PE and appends the
-private ROCm library directory. The specific Proton runner may need Steam
+private ROCm library directory. Because Proton can suppress guest stdout,
+the test executable writes `hip7-smoke-pass.txt` beside itself **only after**
+successful GPU memory round-trip verification. The Python harness requires
+this marker plus exit code zero to report `passed: true`, so a zero exit
+code or PE/ROCm library load alone cannot produce a false pass. The specific Proton runner may need Steam
 runtime facilities unavailable outside Steam; failure does not invalidate
 the already passed system Wine 11 test. Do not select an existing game prefix.
 
