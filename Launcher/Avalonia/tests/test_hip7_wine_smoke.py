@@ -36,6 +36,42 @@ class Hip7SmokeTests(unittest.TestCase):
                     smoke.smoke(Path(work))
                 runner.assert_not_called()
 
+    def test_proton_entrypoint_uses_disposable_compatdata(self):
+        with tempfile.TemporaryDirectory() as work:
+            runner = Path(work) / "proton"
+            runner.write_text("#!/bin/sh\\n")
+            runner.chmod(0o755)
+            with patch.object(smoke, "validate_package",
+                              return_value=(Path("/fake/amdhip64_7.dll"),
+                                            Path("/fake/x86_64-unix/amdhip64_7.so"),
+                                            Path("/fake/rocm/lib/libamdhip64.so.7"))), \\
+                 patch.object(smoke.shutil, "which", return_value="/usr/bin/winegcc"), \\
+                 patch.object(smoke.shutil, "copy2"), \\
+                 patch.object(smoke.subprocess, "run") as run:
+                def fake_run(command, **kwargs):
+                    result = type("Result", (), {})()
+                    result.returncode = 0
+                    result.stdout = "PASS: Wine PE -> Unix HIP -> GPU 2D round-trip"
+                    result.stderr = ""
+                    if "winegcc" in command[0]:
+                        target = Path(command[command.index("-o") + 1])
+                        target.write_bytes(b"MZ" + b"test")
+                    else:
+                        self.assertEqual(command[0], str(runner))
+                        self.assertEqual(command[1], "run")
+                        env = kwargs["env"]
+                        self.assertTrue(env["STEAM_COMPAT_DATA_PATH"].startswith(work) is False)
+                        self.assertEqual(env["WINEDLLPATH"], "/fake")
+                        self.assertEqual(env["WINEDLLOVERRIDES"], "amdhip64_7=b,n")
+                        self.assertEqual(env["SteamAppId"], "0")
+                        self.assertIn("/fake/rocm/lib", env["LD_LIBRARY_PATH"])
+                    return result
+                run.side_effect = fake_run
+                report = smoke.smoke(Path(work), proton=runner)
+                self.assertTrue(report["passed"])
+                self.assertEqual(report["proton"], str(runner))
+                self.assertEqual(run.call_count, 2)
+
     def test_incompatible_binary_receipt_is_rejected(self):
         with tempfile.TemporaryDirectory() as work:
             package = Path(work)
