@@ -103,12 +103,19 @@ def validate_package(package: Path) -> tuple[Path, Path, Path]:
 
 
 def smoke(package: Path, *, wine: str = "wine", compiler: str = "winegcc",
-          timeout: int = 120) -> dict:
+          timeout: int = 120, proton: Path | None = None) -> dict:
     dll, unix, hip = validate_package(package)
     if timeout < 10 or timeout > 600:
         raise ValueError("Timeout must be between 10 and 600 seconds.")
-    if not shutil.which(compiler) or not shutil.which(wine):
-        raise ValueError("winegcc and Wine are required. Pass --wine and --compiler if needed.")
+    if not shutil.which(compiler):
+        raise ValueError("winegcc is required to compile the Windows smoke test.")
+    if proton is None:
+        if not shutil.which(wine):
+            raise ValueError("Wine is required. Pass --wine or --proton.")
+    else:
+        proton = proton.expanduser().resolve(strict=True)
+        if not proton.is_file() or not os.access(proton, os.X_OK) or proton.name != "proton":
+            raise ValueError("Choose an executable Proton launcher script named 'proton'.")
     with tempfile.TemporaryDirectory(prefix="amdnr-hip7-wine-") as scratch:
         tmp = Path(scratch)
         source = tmp / "smoke.c"
@@ -144,7 +151,21 @@ def smoke(package: Path, *, wine: str = "wine", compiler: str = "winegcc",
             "XDG_CACHE_HOME": str(tmp / "cache"),
             "XDG_CONFIG_HOME": str(tmp / "config"),
         })
-        result = subprocess.run([wine, str(target)], cwd=tmp, env=env,
+        if proton is not None:
+            # Invoke the actual Proton entry point, not just its bundled wine
+            # binary. A private compatdata directory prevents any game prefix
+            # writes; Proton itself adds its runtime library and DLL paths.
+            env["STEAM_COMPAT_DATA_PATH"] = str(tmp / "compatdata")
+            env["STEAM_COMPAT_CLIENT_INSTALL_PATH"] = str(
+                Path.home() / ".steam/root")
+            env["SteamAppId"] = "0"
+            env["SteamGameId"] = "0"
+            env["LD_LIBRARY_PATH"] = str(hip.parent) + (
+                ":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
+            command = [str(proton), "run", str(target)]
+        else:
+            command = [wine, str(target)]
+        result = subprocess.run(command, cwd=tmp, env=env,
                                 text=True, capture_output=True, timeout=timeout)
         # Keep relevant Wine diagnostics before/after the failure, not just
         # the last noisy prefix-startup messages.
@@ -160,7 +181,9 @@ def smoke(package: Path, *, wine: str = "wine", compiler: str = "winegcc",
                 "stdout": result.stdout[-4500:],
                 "stderr": result.stderr[-2000:],
                 "relevant_wine_log": selected[-35:],
-                "wine": wine, "temporary_prefix": True, "game_files_modified": False}
+                "wine": wine if proton is None else None,
+                "proton": str(proton) if proton is not None else None,
+                "temporary_prefix": True, "game_files_modified": False}
 
 
 def main() -> int:
@@ -168,12 +191,15 @@ def main() -> int:
     parser.add_argument("--package", type=Path,
                         default=bridge.prepared_path(experimental_hip7=True))
     parser.add_argument("--wine", default="wine", help="Wine host binary (prefer Wine 11)")
+    parser.add_argument("--proton", type=Path,
+                        help="Full path to a Proton runner script; uses disposable compatdata")
     parser.add_argument("--compiler", default="winegcc")
     parser.add_argument("--timeout", type=int, default=120)
     options = parser.parse_args()
     try:
         report = smoke(options.package, wine=options.wine,
-                       compiler=options.compiler, timeout=options.timeout)
+                       compiler=options.compiler, timeout=options.timeout,
+                       proton=options.proton)
     except (ValueError, OSError, subprocess.TimeoutExpired) as error:
         print(json.dumps({"passed": False, "error": str(error)}))
         return 1
