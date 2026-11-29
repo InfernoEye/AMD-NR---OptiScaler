@@ -29,10 +29,25 @@ typedef BOOL (WINAPI *create_decompressor_fn)(
     DWORD algorithm, void *allocation_routines, void **handle);
 typedef BOOL (WINAPI *close_decompressor_fn)(void *handle);
 
+static void write_probe_marker(const char *text)
+{
+    /* Wine may detach a console application from captured stdout.
+       A temporary file beside the guest executable is the primary
+       outcome channel; it never touches a Steam or game directory. */
+    HANDLE out = CreateFileA("cabinet-probe-result.txt", GENERIC_WRITE, 0,
+                            NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (out != INVALID_HANDLE_VALUE) {
+        DWORD written = 0;
+        WriteFile(out, text, (DWORD)strlen(text), &written, NULL);
+        CloseHandle(out);
+    }
+}
+
 int main(int argc, char **argv)
 {
     HMODULE cabinet = LoadLibraryA("cabinet.dll");
     if (!cabinet) {
+        write_probe_marker("load_failed");
         printf("CABINET_PROBE: load_failed error=%lu\n", GetLastError());
         return 2;
     }
@@ -43,6 +58,7 @@ int main(int argc, char **argv)
     printf("CABINET_PROBE: loaded create_export=%d close_export=%d\n",
            create != NULL, close_fn != NULL);
     fflush(stdout);
+    write_probe_marker(create ? "create_export_present" : "create_export_missing");
     if (!create)
         return 3;
     if (argc > 1 && strcmp(argv[1], "--call-api") == 0) {
@@ -52,10 +68,13 @@ int main(int argc, char **argv)
         SetLastError(0);
         printf("CABINET_PROBE: calling CreateDecompressor\n");
         fflush(stdout);
+        write_probe_marker("calling_create_decompressor");
         BOOL ok = create(2, NULL, &handle);
         printf("CABINET_PROBE: CreateDecompressor returned=%d last_error=%lu handle=%p\n",
                ok, GetLastError(), handle);
         fflush(stdout);
+        write_probe_marker(ok ? "create_decompressor_call_passed" :
+                           "create_decompressor_call_failed");
         if (ok && handle && close_fn)
             close_fn(handle);
         return ok ? 0 : 4;
@@ -65,16 +84,26 @@ int main(int argc, char **argv)
 '''
 
 
-def evaluate(stdout: str, stderr: str, returncode: int, call_api: bool) -> dict:
+def evaluate(stdout: str, stderr: str, returncode: int, call_api: bool,
+             stage: str | None = None) -> dict:
     combined = stdout + "\n" + stderr
     missing_api = [line.strip()[:500] for line in combined.splitlines()
                    if "unimplemented function" in line.casefold()]
     if missing_api:
         status = "wine_unimplemented_api"
-    elif "CABINET_PROBE: load_failed" in stdout:
+    elif stage == "load_failed" or "CABINET_PROBE: load_failed" in stdout:
         status = "cabinet_load_failed"
-    elif "create_export=0" in stdout:
+    elif (stage == "create_export_missing" or "create_export=0" in stdout
+          or (stage is None and returncode == 3)):
         status = "create_export_missing"
+    elif stage == "create_decompressor_call_passed" and returncode == 0:
+        status = "create_decompressor_call_passed"
+    elif stage == "create_decompressor_call_failed":
+        status = "create_decompressor_call_failed"
+    elif (stage == "calling_create_decompressor" and call_api):
+        status = "call_inconclusive"
+    elif (stage == "create_export_present" and not call_api and returncode == 0):
+        status = "create_export_present_not_invoked"
     elif "create_export=1" not in stdout:
         status = "no_probe_result"
     elif call_api and "CABINET_PROBE: CreateDecompressor returned=1" in stdout and returncode == 0:
@@ -91,6 +120,7 @@ def evaluate(stdout: str, stderr: str, returncode: int, call_api: bool) -> dict:
         "status": status, "passed": (status == "create_decompressor_call_passed" if call_api
                                   else status == "create_export_present_not_invoked"),
         "returncode": returncode, "call_api_requested": call_api,
+        "guest_stage": stage,
         "unimplemented_api_lines": missing_api[:12],
         "stdout_tail": stdout[-2500:], "stderr_tail": stderr[-3500:],
         "scope": "Only Windows cabinet Compression API availability; no NeuralHub execution",
@@ -141,8 +171,11 @@ def probe(proton: Path, *, compiler: str = "winegcc", call_api: bool = False,
         result = subprocess.run(
             command, cwd=scratch, env=env, capture_output=True,
             text=True, errors="replace", timeout=timeout)
+        stage_file = scratch / "cabinet-probe-result.txt"
+        stage = (stage_file.read_text(encoding="utf-8").strip()[:100]
+                 if stage_file.is_file() and not stage_file.is_symlink() else None)
         return {
-            **evaluate(result.stdout, result.stderr, result.returncode, call_api),
+            **evaluate(result.stdout, result.stderr, result.returncode, call_api, stage),
             "temporary_prefix": True, "game_files_modified": False,
             "installed_proton_modified": False, "native_override_requested": False,
         }
