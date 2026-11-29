@@ -1154,6 +1154,21 @@ headers (`d3d12.h`) for `winegcc` and can fail to compile on hosts
 without those headers. That is a tooling failure, not proof of a GPU
 interop failure.
 
+**Diagnostic comparison with the already prepared AMDNR v0.3.7 private
+vkd3d-proton pair:** if Proton-Wineland's system D3D12
+`CreateSharedHandle` returns a null handle or `E_NOTIMPL`, first try
+the *same* command with `--package` pointing to the verified
+experimental-HIP7 package. This temporarily copies that package's
+`d3d12.dll` and `d3d12core.dll` **beside the disposable test PE** and
+selects native DLL loading through `WINEDLLOVERRIDES`. It does not
+replace Proton's DLLs or write to any real game directory.
+The JSON `private_vkd3d_requested` and `private_vkd3d_load_log`
+fields identify the selected path and report Wine's actual DLL
+loading. A passing test requires a non-null shared-resource handle;
+a shared-heap handle alone does not count. This is a comparison of
+two vkd3d builds, *not* an actual HIP import, and it does not
+authorize installing the private pair into a real game.
+
 **Experimental follow-up only after shared-handle success:** append
 `--package <verified-experimental-HIP7-package> --import-hip` to check
 `hipImportExternalMemory`, `hipExternalMemoryGetMappedBuffer` and a
