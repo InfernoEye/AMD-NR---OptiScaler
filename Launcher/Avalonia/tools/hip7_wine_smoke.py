@@ -126,12 +126,14 @@ def smoke(package: Path, *, wine: str = "wine", compiler: str = "winegcc",
         # reliable replacement for installing a non-system application DLL.
         # Copy only to this disposable directory; never touch a game/prefix.
         shutil.copy2(dll, tmp / "amdhip64_7.dll")
-        # WINEDLLPATH identifies Wine's native Unix side of the paired module.
+        # Wine appends /x86_64-unix when resolving a paired unixlib. Point
+        # WINEDLLPATH at its parent, not the x86_64-unix directory itself.
+        # This is read-only and never affects an existing Wine/Proton prefix.
         env = os.environ.copy()
         env.update({
             "WINEPREFIX": str(tmp / "prefix"),
             "WINEARCH": "win64",
-            "WINEDLLPATH": str(unix.parent),
+            "WINEDLLPATH": str(unix.parent.parent),
             # This PE was marked Wine builtin by winebuild --builtin; the
             # unixcall gate requires Wine to load it as builtin, not native.
             "WINEDLLOVERRIDES": "amdhip64_7=b,n",
