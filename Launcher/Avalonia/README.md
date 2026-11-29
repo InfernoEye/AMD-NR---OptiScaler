@@ -1115,9 +1115,11 @@ python3 Launcher/Avalonia/tools/hip7_wine_smoke.py \
 The test confirms the C ABI for `hipInit`, `hipGetDeviceCount`,
 `hipSetDevice`, `hipMallocPitch`, `hipMemset2D`, `hipMemcpy2D`
 and `hipFree`, including a 32-byte GPU-to-host round-trip.
-The tool requires a Wine host that accepts `WINEDLLPATH`/Wine Unix-call
-loading for the prepared Unix bridge. If it fails, send the printed JSON
-output for diagnosis. Passing does not establish texture descriptor ABI,
+The tool copies the verified Windows HIP DLL beside its disposable test
+executable so Windows DLL search can find it, and points `WINEDLLPATH` to
+the paired Unix library. If Wine cannot load the DLL, it reports the numeric
+Windows loader error and limited `+loaddll` diagnostics. If it fails,
+send the printed JSON output for diagnosis. Passing does not establish texture descriptor ABI,
 NeuralHub 0.8/0.9 runtime loading, AMD-specific D3D12 interop, or in-game
 neural rendering. Do not inject experimental DLLs into online multiplayer
 or anti-cheat games.
