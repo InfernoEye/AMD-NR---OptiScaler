@@ -47,7 +47,7 @@ def inspect_pe(path: Path) -> dict:
         if read(0, 2) != b"MZ":
             raise PeFormatError("Missing DOS header.")
         pe = u32(0x3c)
-        if pe < 64 or pe + 24 > min(size, 1024 * 1024) or read(pe, 4) != b"PE\\0\\0":
+        if pe < 64 or pe + 24 > min(size, 1024 * 1024) or read(pe, 4) != bytes((80, 69, 0, 0)):
             raise PeFormatError("Missing or invalid PE header.")
         sections = u16(pe + 6)
         optional_size = u16(pe + 20)
