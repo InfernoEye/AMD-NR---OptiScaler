@@ -147,6 +147,55 @@ class PersistentNeuralHubLabTests(unittest.TestCase):
                             report["wine_loader_errors"]))
         self.assertNotIn("MSVCP140.dll", report["output_tail"])
 
+    def test_manager_x11_only_changes_isolated_child_environment(self):
+        root = lab.lab_location()
+        manager = root / "compatdata/pfx/drive_c/users/steamuser/AppData/Local/Danielblnc/NeuralHub/NeuralHub.exe"
+        manager.parent.mkdir(parents=True)
+        manager.write_bytes(b"MZ" + b"manager")
+        (root / lab.MARKER_NAME).write_text(json.dumps({
+            "lab": lab.LAB_NAME, "installer_sha256": lab.KNOWN_LOCAL_SHA256,
+            "proton": str(self.proton)}))
+        original_env = lab._environment
+        def desktop_env(path):
+            result = original_env(path)
+            result.update({"DISPLAY": ":1", "WAYLAND_DISPLAY": "wayland-0",
+                           "XDG_SESSION_TYPE": "wayland"})
+            return result
+        def run(cmd, env, root, name, timeout):
+            self.assertEqual(env["DISPLAY"], ":1")
+            self.assertNotIn("WAYLAND_DISPLAY", env)
+            self.assertEqual(env["XDG_SESSION_TYPE"], "x11")
+            self.assertTrue("neuralhub09-manager.log" in name)
+            return {"status": "exited", "returncode": 0,
+                    "wine_unimplemented_function_errors": []}
+        with (patch.object(lab, "_environment", side_effect=desktop_env),
+              patch.object(lab, "_run_logged", side_effect=run),
+              patch.object(lab, "inventory", return_value={})):
+            result = lab.run_installed_manager(
+                approved=True, acknowledge_host_access=True, force_x11=True)
+        self.assertTrue(result["forced_x11"])
+        self.assertFalse(result["gui_window_verified"])
+
+    def test_manager_x11_fails_safely_without_display(self):
+        root = lab.lab_location()
+        manager = root / "compatdata/pfx/drive_c/users/steamuser/AppData/Local/Danielblnc/NeuralHub/NeuralHub.exe"
+        manager.parent.mkdir(parents=True)
+        manager.write_bytes(b"MZ" + b"manager")
+        (root / lab.MARKER_NAME).write_text(json.dumps({
+            "lab": lab.LAB_NAME, "installer_sha256": lab.KNOWN_LOCAL_SHA256,
+            "proton": str(self.proton)}))
+        original_env = lab._environment
+        def no_display(path):
+            result = original_env(path)
+            result.pop("DISPLAY", None)
+            return result
+        with (patch.object(lab, "_environment", side_effect=no_display),
+              patch.object(lab, "_run_logged") as execute):
+            with self.assertRaisesRegex(ValueError, "requires DISPLAY"):
+                lab.run_installed_manager(
+                    approved=True, acknowledge_host_access=True, force_x11=True)
+            execute.assert_not_called()
+
     def test_manager_nonzero_exit_is_failure_not_success(self):
         root = lab.lab_location()
         manager = root / "compatdata/pfx/drive_c/users/steamuser/AppData/Local/Danielblnc/NeuralHub/NeuralHub.exe"
