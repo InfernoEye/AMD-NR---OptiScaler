@@ -35,6 +35,56 @@ _REQUIRED = ("host-pipeline-baseline.log", "host-pipeline-daniel.log")
 _DANIEL = ("dlssnr_amd_pass1.dll", "dlssnr_amd_pass2.dll",
            "dlssnr_amd_pass3.dll", "dlssnr_on_amd_weights.bin")
 
+# Headers are published beside linux/ in the original upstream tree.
+# The build's quoted ../../main/... includes resolve from linux/tests/.
+_UPSTREAM_HEADERS = (
+    "main/AMDNR-source/optiscaler/dlssnr/lmxxf/runtime/LmxxfNrApi.h",
+    "main/AMDNR-source/optiscaler/dlssnr/amd/TemporalStability.h",
+)
+# These upstream test guests also hardcode gfx1201 when selecting the
+# physical HIP device. Compiling a gfx1030 code object alone is insufficient.
+_TARGETED_TESTS = (
+    "hip_smoke.c", "hip_registration.c", "exception_context.c",
+    "d3d12_interop.cpp",
+)
+
+
+def stage_test_sources(source: Path, destination: Path, script: str,
+                       suite_source: str, gpu_arch: str) -> Path:
+    """Stage only original headers/tests, changing hardcoded GPU selectors in a copy."""
+    if destination.exists():
+        raise ValueError("Acceptance test staging directory already exists.")
+    destination.mkdir(parents=True)
+    linux = destination / "linux"
+    shutil.copytree(source / "linux/tests", linux / "tests", symlinks=False)
+    for name in _UPSTREAM_HEADERS:
+        original = source / name
+        if not original.is_file() or original.is_symlink():
+            raise ValueError("Reviewed upstream test header is missing: " + name)
+        target = destination / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(original, target)
+
+    if script.count(_OFFLOAD) != 2 or script.count("registered.hip") != 2:
+        raise ValueError("Unexpected upstream test compiler targets; review required.")
+    (linux / "build-tests.sh").write_text(
+        script.replace(_OFFLOAD, "--offload-arch=" + gpu_arch), encoding="utf-8")
+    if suite_source.count(_LMXXF_SWITCH) != 1:
+        raise ValueError("Unexpected upstream lmxxf test selection; review required.")
+    (linux / "test.py").write_text(
+        suite_source.replace(_LMXXF_SWITCH, "args.lmxxf = False"),
+        encoding="utf-8")
+    for filename in _TARGETED_TESTS:
+        path = linux / "tests" / filename
+        source_text = path.read_text(encoding="utf-8")
+        if source_text.count('"gfx1201"') != 1:
+            raise ValueError("Unexpected GPU selector in upstream " + filename)
+        path.write_text(
+            source_text.replace('"gfx1201"', '"' + gpu_arch + '"')
+                       .replace("requires gfx1201", "requires " + gpu_arch),
+            encoding="utf-8")
+    return linux
+
 
 def output_change(baseline: Path, candidate: Path) -> dict:
     """Compare real finite float32 host outputs; reject fake/empty evidence."""
@@ -108,12 +158,7 @@ def acceptance(proton: Path, *, runtime: str = "0.6.0",
     if json.loads(manifest.read_text(encoding="utf-8")).get("release") != "linux-v" + bridge.VERSION:
         raise ValueError("Test source has an unexpected release identity.")
     script = original.read_text(encoding="utf-8")
-    if script.count(_OFFLOAD) != 2 or script.count("registered.hip") != 2:
-        # Refuse unrelated/unreviewed build commands and changed source syntax.
-        raise ValueError("Unexpected upstream test compiler targets; review required.")
     suite_source = suite.read_text(encoding="utf-8")
-    if suite_source.count(_LMXXF_SWITCH) != 1:
-        raise ValueError("Unexpected upstream lmxxf test selection; review required.")
     if timeout < 300 or timeout > 7200:
         raise ValueError("Acceptance timeout must be 300-7200 seconds.")
     proton = Path(proton).expanduser().resolve(strict=True)
@@ -131,18 +176,9 @@ def acceptance(proton: Path, *, runtime: str = "0.6.0",
     root = Path(output_root).expanduser() if output_root is not None else bridge.cache_dir() / "acceptance-runs"
     root.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="stage-", dir=root) as staging:
-        build_source = Path(staging) / "linux"
-        build_source.mkdir()
-        shutil.copytree(inputs, build_source / "tests", symlinks=False)
-        adjusted = script.replace(_OFFLOAD, "--offload-arch=" + gpu["arch"])
-        (build_source / "build-tests.sh").write_text(adjusted, encoding="utf-8")
-        # A Daniel-only acceptance must not run the optional lmxxf network on
-        # RDNA2. Keep HIP, D3D12 interop, shaders and the *real host* baseline
-        # and Daniel on frames. Preserve the publisher's source verbatim.
+        build_source = stage_test_sources(
+            source, Path(staging) / "sources", script, suite_source, gpu["arch"])
         private_suite = build_source / "test.py"
-        private_suite.write_text(
-            suite_source.replace(_LMXXF_SWITCH, "args.lmxxf = False"),
-            encoding="utf-8")
         work = Path(tempfile.mkdtemp(prefix="daniel-" + runtime + "-", dir=root))
         build = work / "build"
         env = os.environ.copy()
