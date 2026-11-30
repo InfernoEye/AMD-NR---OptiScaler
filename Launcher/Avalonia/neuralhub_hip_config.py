@@ -103,7 +103,9 @@ def apply(settings: Path, journal: Path, *, approved: bool = False) -> dict:
     if not approved:
         raise ValueError("NeuralHub settings change requires installer approval.")
     settings, journal = Path(settings).absolute(), Path(journal).absolute()
-    if settings.name != "settings.ini" or settings.parent.name.casefold() != "neuralhub":
+    if (settings.name != "settings.ini" or settings.parent.name.casefold() != "neuralhub"
+            or settings.parent.parent.name.casefold() != "danielblnc"
+            or settings.parent.parent.parent.name.casefold() != "local"):
         raise ValueError("Expected the vendor's NeuralHub settings.ini, not the game's neuralhub.ini.")
     if settings.parent.is_symlink() or not settings.parent.is_dir():
         raise ValueError("Vendor configuration folder must exist without symlinks.")
