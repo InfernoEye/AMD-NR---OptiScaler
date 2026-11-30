@@ -144,7 +144,10 @@ GPU1:
             {"pci": "0000:01:00.0", "boot_vga": False, "device_id": "0x73bf"},
             {"pci": "0000:03:00.0", "boot_vga": False, "device_id": "0x73bf"},
         ]
-        vulkan = "GPU0:\\n vendorID = 0x1002\\n deviceID = 0x73bf\\n"
+        vulkan = """GPU0:
+ vendorID = 0x1002
+ deviceID = 0x73bf
+"""
         with patch.object(arches.subprocess, "run",
                           return_value=subprocess.CompletedProcess(
                               ["vulkaninfo", "--summary"], 0, vulkan, "")):
