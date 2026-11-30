@@ -155,6 +155,53 @@ def prepare_host_from_proton_lab(cache: Path) -> dict:
     return result
 
 
+def configure_isolated_lab_hip(*, approved: bool = False) -> dict:
+    """Set NeuralHub HIP in the *marked isolated lab*, never in a game prefix.
+
+    The same journaled transaction will be used by future managed installs.
+    A publisher setup must already have created its own vendor directory.
+    """
+    if not approved:
+        raise ValueError("Isolated NeuralHub HIP configuration requires explicit approval.")
+    from tools import neuralhub09_persistent_proton_lab as lab
+    import neuralhub_hip_config
+    root = lab.lab_location()
+    lab._safe_lab(root)
+    metadata = lab._read_marker(root)
+    if metadata.get("installer_sha256") != OFFICIAL_SETUP_SHA256:
+        raise ValueError("Isolated NeuralHub lab does not use the official pinned setup.")
+    prefix = root / "compatdata/pfx"
+    settings = neuralhub_hip_config.settings_for_prefix(prefix)
+    journal = root / "logs/neuralhub-hip-settings-recovery"
+    report = neuralhub_hip_config.apply(settings, journal, approved=True)
+    return {
+        **report, "status": "isolated_lab_hip_config",
+        "scope": "isolated_vendor_proton_lab",
+        "runtime": RUNTIME_VERSION, "installable": False,
+        "game_files_modified": False, "steam_prefix_modified": False,
+    }
+
+
+def restore_isolated_lab_hip() -> dict:
+    """Restore the exact prior isolated vendor settings without touching Steam."""
+    from tools import neuralhub09_persistent_proton_lab as lab
+    import neuralhub_hip_config
+    root = lab.lab_location()
+    lab._safe_lab(root)
+    metadata = lab._read_marker(root)
+    if metadata.get("installer_sha256") != OFFICIAL_SETUP_SHA256:
+        raise ValueError("Isolated NeuralHub lab does not use the official pinned setup.")
+    prefix = root / "compatdata/pfx"
+    settings = neuralhub_hip_config.settings_for_prefix(prefix)
+    result = neuralhub_hip_config.restore(settings, root / "logs/neuralhub-hip-settings-recovery")
+    return {
+        **result, "status": "isolated_lab_hip_restored",
+        "scope": "isolated_vendor_proton_lab",
+        "runtime": RUNTIME_VERSION, "installable": False,
+        "game_files_modified": False, "steam_prefix_modified": False,
+    }
+
+
 def execute_official_setup_in_lab(
     cache: Path, proton: Path, *, approved: bool = False,
     acknowledge_host_access: bool = False, timeout: int = 300,
