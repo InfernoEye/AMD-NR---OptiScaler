@@ -355,9 +355,15 @@ def run_installed_manager(*, approved: bool = False,
         finally:
             if os.path.exists(scratch):
                 os.unlink(scratch)
-        # Exact native-only loading, process scoped, no registry/prefix changes.
+        # Proton starts Wine's steam.exe bootstrap before NeuralHub.
+        # Native-only cabinet=n breaks that bootstrap: steam.exe loads
+        # msi.dll which requires cabinet.dll, but cannot see the DLL staged
+        # next to NeuralHub.exe. Native-first, builtin-fallback lets the
+        # bootstrap load Wine's builtin cabinet and NeuralHub attempt its
+        # own adjacent Windows cabinet once the manager starts.
+        # The override is process-environment-only; no registry changes.
         existing = env.get("WINEDLLOVERRIDES", "")
-        env["WINEDLLOVERRIDES"] = existing + (";" if existing else "") + "cabinet=n"
+        env["WINEDLLOVERRIDES"] = existing + (";" if existing else "") + "cabinet=n,b"
     try:
         run = _run_logged(
             [str(proton), "run", str(manager)], env, root,
