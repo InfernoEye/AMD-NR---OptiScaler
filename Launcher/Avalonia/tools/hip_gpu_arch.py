@@ -74,10 +74,10 @@ def choose(requested: str = "auto", *, available: tuple[str, ...] | None = None)
 
 # A physical PCI device is represented canonically; no marketing-name
 # guesses or user-entered GPU family are needed for automatic selection.
-_PCI = re.compile(r"^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\\.[0-7]$", re.I)
-_AGENT = re.compile(r"^\\s*Agent\\s+\\d+\\s*$", re.I | re.M)
-_BDF = re.compile(r"^\\s*BDFID:\\s*(\\d+)\\s*$", re.I | re.M)
-_VENDOR = re.compile(r"^\\s*Device Type:\\s*GPU\\s*$", re.I | re.M)
+_PCI = re.compile(r"^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]$", re.I)
+_AGENT = re.compile(r"^\s*Agent\s+\d+\s*$", re.I | re.M)
+_BDF = re.compile(r"^\s*BDFID:\s*(\d+)\s*$", re.I | re.M)
+_VENDOR = re.compile(r"^\s*Device Type:\s*GPU\s*$", re.I | re.M)
 
 
 def parse_gpu_agents(report: str) -> list[dict]:
