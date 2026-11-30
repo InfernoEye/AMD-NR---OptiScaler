@@ -2866,6 +2866,8 @@ def main() -> int:
                         help="Stage the official host already installed in the isolated Proton NeuralHub lab")
     parser.add_argument("--neuralhub-official-prepare", action="store_true",
                         help="Download and SHA256-verify the publisher's NeuralHub v0.9 setup into private source cache; does not execute or install")
+    parser.add_argument("--neuralhub-readiness-json", action="store_true",
+                        help="Read-only staged NeuralHub 0.9 source/model/bridge readiness (never installs)")
     parser.add_argument("--neuralhub-nr-auto-prepare", action="store_true",
                         help="Find a compatible user-owned DLSS 5 NR DLL in installed Steam games and stage it privately")
     parser.add_argument("--neuralhub-nr-local-prepare", type=Path, metavar="DLL",
@@ -2915,6 +2917,10 @@ def main() -> int:
     parser.add_argument("--exe", type=Path, help="Full path to Windows game executable")
     parser.add_argument("--alias", default="dxgi.dll", choices=ALIASES)
     args = parser.parse_args()
+    if args.neuralhub_readiness_json:
+        import neuralhub_readiness
+        print(json.dumps(neuralhub_readiness.inspect(), ensure_ascii=False))
+        return 0
     if (args.neuralhub_nr_auto_prepare or args.neuralhub_nr_local_prepare is not None
             or args.neuralhub_official_prepare or args.neuralhub_lab_import
             or args.neuralhub_lab_hip_config or args.neuralhub_lab_hip_restore
