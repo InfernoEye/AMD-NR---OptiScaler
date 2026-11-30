@@ -167,15 +167,24 @@ def _vulkan_default_pci(devices: list[dict]) -> str | None:
     info = first.group(1)
     vendor = re.search(r"(?m)^\s*vendorID\s*=\s*(0x[0-9a-fA-F]+)", info)
     device = re.search(r"(?m)^\s*deviceID\s*=\s*(0x[0-9a-fA-F]+)", info)
-    if vendor is None or device is None or int(vendor.group(1), 16) != 0x1002:
+    if vendor is None or device is None:
         return None
+    if int(vendor.group(1), 16) != 0x1002:
+        # Vulkan has explicitly selected a non-AMD GPU. Never replace
+        # that decision with an unrelated AMD boot_vga fallback.
+        raise ValueError("Vulkan's selected graphics GPU is not AMD.")
     selected_device = int(device.group(1), 16)
     matching = [
         item for item in devices
         if item.get("device_id") is not None
         and int(item["device_id"], 16) == selected_device
     ]
-    return matching[0]["pci"] if len(matching) == 1 else None
+    if len(matching) != 1:
+        # Identical AMD GPUs share the PCI device ID. Falling back to
+        # boot_vga can silently choose a different card from Vulkan GPU0.
+        raise ValueError(
+            "Vulkan graphics GPU cannot be uniquely matched to an AMD PCI device.")
+    return matching[0]["pci"]
 
 
 def _selected_pci(devices: list[dict], *, env: dict[str, str]) -> str | None:
