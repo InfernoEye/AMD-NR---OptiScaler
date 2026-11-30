@@ -212,9 +212,11 @@ def inventory(host_path: Path) -> dict:
         for path in sorted(entries):
             if path.name.startswith(".") or path.is_symlink() or not path.is_file():
                 raise ValueError("Unexpected NeuralHub companion entry (symlink or non-file).")
-            if not re.fullmatch(r"[A-Za-z0-9._-]{1,120}\.dll", path.name, re.I):
+            is_license = path.name == "LICENSE_AMD_FSR_SDK.txt"
+            is_dll = bool(re.fullmatch(r"[A-Za-z0-9._-]{1,120}\.dll", path.name, re.I))
+            if not (is_license or is_dll):
                 raise ValueError("Unexpected NeuralHub companion filename.")
-            if not _regular(path, MAX_COMPANION):
+            if not _regular(path, 1024 * 1024 if is_license else MAX_COMPANION):
                 raise ValueError("NeuralHub companion exceeds local staging limit.")
             total += path.stat().st_size
             if total > MAX_TOTAL:
@@ -322,7 +324,10 @@ def prepare(host_path: Path, cache: Path) -> dict:
                 for item in source["companions"]
             )
         for src, dst, checksum in files:
-            if not _regular(src, MAX_COMPANION if src != host else MAX_HOST):
+            limit = (MAX_HOST if src == host else
+                     1024 * 1024 if src.name == "LICENSE_AMD_FSR_SDK.txt"
+                     else MAX_COMPANION)
+            if not _regular(src, limit):
                 raise ValueError("NeuralHub source changed during staging.")
             with src.open("rb") as incoming, dst.open("xb") as outgoing:
                 shutil.copyfileobj(incoming, outgoing, 1024 * 1024)
