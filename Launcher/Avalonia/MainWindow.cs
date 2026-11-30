@@ -2005,6 +2005,9 @@ public sealed class MainWindow : Window
         var neuralHubOfficial = Button("PREPARE OFFICIAL NEURALHUB 0.9");
         neuralHubOfficial.IsVisible = false;
         panel.Children.Add(neuralHubOfficial);
+        var neuralHubLabImport = Button("IMPORT HOST FROM ISOLATED PROTON INSTALL");
+        neuralHubLabImport.IsVisible = false;
+        panel.Children.Add(neuralHubLabImport);
         var neuralHubSource = Button("USE LOCAL SETUP / HOST INSTEAD");
         neuralHubSource.IsVisible = false;
         panel.Children.Add(neuralHubSource);
@@ -2766,6 +2769,40 @@ public sealed class MainWindow : Window
                 neuralHubSource.IsEnabled = true;
             }
         };
+        neuralHubLabImport.Click += async (_, _) =>
+        {
+            if (busy || _backend is null) return;
+            busy = true;
+            neuralHubOfficial.IsEnabled = false;
+            neuralHubLabImport.IsEnabled = false;
+            neuralHubSource.IsEnabled = false;
+            neuralHubSourceStatus.Text = "Checking the isolated NeuralHub Proton environment for an installed host…";
+            try
+            {
+                var (exit, raw) = await _backend.RunAsync(new[] { "--neuralhub-lab-import" });
+                if (exit != 0) throw new InvalidOperationException(raw);
+                using var result = JsonDocument.Parse(raw);
+                if (!result.RootElement.GetProperty("prepared").GetBoolean() ||
+                    result.RootElement.GetProperty("installable").GetBoolean())
+                    throw new InvalidOperationException("NeuralHub host import has no safe receipt.");
+                neuralHubSourceStatus.Text =
+                    "The existing isolated Proton-installed host is staged in the private cache. " +
+                    "The game's files remain unchanged. Version and GPU compatibility still need validation.";
+            }
+            catch (Exception ex)
+            {
+                neuralHubSourceStatus.Text =
+                    "No usable original NeuralHub host was found in the isolated Proton environment. " +
+                    ex.Message;
+            }
+            finally
+            {
+                busy = false;
+                neuralHubOfficial.IsEnabled = true;
+                neuralHubLabImport.IsEnabled = true;
+                neuralHubSource.IsEnabled = true;
+            }
+        };
         neuralHubSource.Click += async (_, _) =>
         {
             if (busy || _backend is null) return;
@@ -2809,6 +2846,7 @@ public sealed class MainWindow : Window
         {
             var isNeuralHub09 = Runtime() == "0.9.0";
             neuralHubOfficial.IsVisible = isNeuralHub09;
+            neuralHubLabImport.IsVisible = isNeuralHub09;
             neuralHubSource.IsVisible = isNeuralHub09;
             neuralHubSourceStatus.IsVisible = isNeuralHub09;
             if (catalogLoaded && !syncingInstalledRuntime) await Check();
