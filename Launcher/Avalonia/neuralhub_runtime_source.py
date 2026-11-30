@@ -107,6 +107,54 @@ def fetch_official_setup(cache: Path, *, opener=None) -> Path:
             temp.unlink(missing_ok=True)
 
 
+def find_host_in_proton_lab() -> Path | None:
+    """Locate a single host in the existing isolated NeuralHub vendor lab.
+
+    Do not traverse an installed game's Proton prefix. Never execute the
+    vendor setup or treat a file found by name as proven version 0.9.
+    """
+    from tools import neuralhub09_persistent_proton_lab as lab
+    root = lab.lab_location()
+    lab._safe_lab(root)
+    metadata = lab._read_marker(root)
+    if metadata.get("installer_sha256") != OFFICIAL_SETUP_SHA256:
+        raise ValueError("Isolated NeuralHub lab does not use the official pinned setup.")
+    drive = root / "compatdata/pfx/drive_c"
+    if drive.is_symlink() or not drive.is_dir():
+        return None
+    roots = (drive / "users", drive / "Program Files", drive / "Program Files (x86)")
+    matches = []
+    visited = 0
+    for base in roots:
+        if base.is_symlink() or not base.is_dir():
+            continue
+        for current, dirs, filenames in os.walk(base, followlinks=False):
+            visited += 1
+            if visited > 6000:
+                raise ValueError("Isolated NeuralHub lab file traversal limit reached.")
+            dirs[:] = [item for item in dirs if not (Path(current) / item).is_symlink()]
+            for name in filenames:
+                if name.casefold() == "neuralhub_host.dll":
+                    candidate = Path(current) / name
+                    if candidate.is_symlink() or not _regular(candidate, MAX_HOST):
+                        raise ValueError("Isolated NeuralHub host is unsafe or outside size limit.")
+                    matches.append(candidate)
+                    if len(matches) > 1:
+                        raise ValueError("Multiple NeuralHub hosts found in Proton lab; refusing ambiguous import.")
+    return matches[0] if matches else None
+
+
+def prepare_host_from_proton_lab(cache: Path) -> dict:
+    """Import an already-installed vendor host to the private cache, not a game."""
+    host = find_host_in_proton_lab()
+    if host is None:
+        raise ValueError("No neuralhub_host.dll was produced by the isolated official Proton installation.")
+    result = prepare(host, Path(cache).expanduser().absolute() / "neuralhub-runtime-source")
+    result["source_origin"] = "isolated_vendor_proton_lab"
+    result["runtime_version_verified"] = False
+    return result
+
+
 def prepare_official_setup(cache: Path, *, opener=None) -> dict:
     """Prepare publisher-pinned original setup in the private launcher cache."""
     root = Path(cache).expanduser().absolute()
