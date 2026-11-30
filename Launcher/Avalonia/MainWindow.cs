@@ -2002,6 +2002,12 @@ public sealed class MainWindow : Window
         // NeuralHub's official runtime is user-owned and must be prepared from
         // a real host DLL, never silently replaced by Daniel's 0.6 pass DLLs.
         // This is preparation only; install remains gated by Linux GPU support.
+        var neuralHubModelAuto = Button("FIND OWNED DLSS 5 NR MODEL");
+        neuralHubModelAuto.IsVisible = false;
+        panel.Children.Add(neuralHubModelAuto);
+        var neuralHubModelLocal = Button("SELECT OWNED DLSS NR DLL");
+        neuralHubModelLocal.IsVisible = false;
+        panel.Children.Add(neuralHubModelLocal);
         var neuralHubOfficial = Button("PREPARE OFFICIAL NEURALHUB 0.9");
         neuralHubOfficial.IsVisible = false;
         panel.Children.Add(neuralHubOfficial);
@@ -2760,6 +2766,82 @@ public sealed class MainWindow : Window
             finally { syncingInstalledRuntime = false; }
             await Check();
         };
+        neuralHubModelAuto.Click += async (_, _) =>
+        {
+            if (busy || _backend is null) return;
+            busy = true;
+            neuralHubModelAuto.IsEnabled = false;
+            neuralHubModelLocal.IsEnabled = false;
+            neuralHubSourceStatus.Text = "Checking installed Steam games for your own compatible DLSS 5 NR DLL…";
+            try
+            {
+                var (exit, raw) = await _backend.RunAsync(new[] { "--neuralhub-nr-auto-prepare" });
+                if (exit != 0) throw new InvalidOperationException(raw);
+                using var result = JsonDocument.Parse(raw);
+                if (!result.RootElement.GetProperty("prepared").GetBoolean() ||
+                    result.RootElement.GetProperty("installable").GetBoolean())
+                    throw new InvalidOperationException("NeuralHub NR input does not have a safe receipt.");
+                var version = result.RootElement.GetProperty("file_version").GetString();
+                var cc = result.RootElement.GetProperty("cc_model_eligible").GetBoolean();
+                neuralHubSourceStatus.Text =
+                    "A user-owned DLSS NR " + version + " DLL was staged privately. " +
+                    (cc ? "The CC model's minimum source version is met. "
+                        : "Only the older HT model's source version is met. ") +
+                    "The NVIDIA model has not yet been imported into NeuralHub; " +
+                    "no game files were changed.";
+            }
+            catch (Exception ex)
+            {
+                neuralHubSourceStatus.Text =
+                    "Automatic model discovery could not find a compatible owned copy. " +
+                    "Use SELECT OWNED DLSS NR DLL if you have one in another location. " + ex.Message;
+            }
+            finally
+            {
+                busy = false;
+                neuralHubModelAuto.IsEnabled = true;
+                neuralHubModelLocal.IsEnabled = true;
+            }
+        };
+        neuralHubModelLocal.Click += async (_, _) =>
+        {
+            if (busy || _backend is null) return;
+            var selected = await PickFileAsync(
+                "Select nvngx_dlssnr.dll from a DLSS 5 game you own",
+                new FilePickerFileType("DLSS 5 Neural Rendering") {
+                    Patterns = new[] { "nvngx_dlssnr.dll" }
+                });
+            if (string.IsNullOrWhiteSpace(selected)) return;
+            busy = true;
+            neuralHubModelAuto.IsEnabled = false;
+            neuralHubModelLocal.IsEnabled = false;
+            neuralHubSourceStatus.Text = "Validating your local DLSS 5 NR model DLL and its PE version…";
+            try
+            {
+                var (exit, raw) = await _backend.RunAsync(
+                    new[] { "--neuralhub-nr-local-prepare", selected });
+                if (exit != 0) throw new InvalidOperationException(raw);
+                using var result = JsonDocument.Parse(raw);
+                if (!result.RootElement.GetProperty("prepared").GetBoolean() ||
+                    result.RootElement.GetProperty("installable").GetBoolean())
+                    throw new InvalidOperationException("NeuralHub NR model source was not staged safely.");
+                neuralHubSourceStatus.Text =
+                    "Your original DLSS NR DLL version " +
+                    result.RootElement.GetProperty("file_version").GetString() +
+                    " was staged privately with a checksum receipt. It has not been " +
+                    "imported into NeuralHub or installed in the game.";
+            }
+            catch (Exception ex)
+            {
+                neuralHubSourceStatus.Text = "Owned DLSS NR model preparation stopped: " + ex.Message;
+            }
+            finally
+            {
+                busy = false;
+                neuralHubModelAuto.IsEnabled = true;
+                neuralHubModelLocal.IsEnabled = true;
+            }
+        };
         neuralHubOfficial.Click += async (_, _) =>
         {
             if (busy || _backend is null) return;
@@ -3008,6 +3090,8 @@ public sealed class MainWindow : Window
         runtimePicker.SelectionChanged += async (_, _) =>
         {
             var isNeuralHub09 = Runtime() == "0.9.0";
+            neuralHubModelAuto.IsVisible = isNeuralHub09;
+            neuralHubModelLocal.IsVisible = isNeuralHub09;
             neuralHubOfficial.IsVisible = isNeuralHub09;
             neuralHubLabConsent.IsVisible = isNeuralHub09;
             neuralHubRunSetup.IsVisible = isNeuralHub09;
