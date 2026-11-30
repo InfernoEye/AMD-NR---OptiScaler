@@ -45,6 +45,17 @@ def _assert_dir(path: Path) -> None:
         raise ValueError(f"Missing, symlinked or invalid private lab: {path}")
 
 
+def _check_cloned_manager(prefix: Path, relative: Path, expected_digest: str) -> Path:
+    manager = prefix / relative
+    # A symlink in any parent of manager could redirect vendor writes back
+    # into the original Proton lab or a real Steam installation.
+    if (manager.is_symlink() or not manager.is_file()
+            or not manager.resolve().is_relative_to(prefix.resolve())
+            or _digest(manager) != expected_digest):
+        raise ValueError("Cloned manager is missing, redirected or modified.")
+    return manager
+
+
 def prepare_clone() -> dict:
     """Full independent prefix copy; refuse any ambiguous partial results."""
     source = lab.lab_location()
@@ -74,9 +85,7 @@ def prepare_clone() -> dict:
             raise ValueError("DComp clone marker/source mismatch; refusing reuse.")
         prefix = root / "pfx"
         _assert_dir(prefix)
-        manager = prefix / relative
-        if manager.is_symlink() or not manager.is_file() or _digest(manager) != digest:
-            raise ValueError("Existing DComp manager changed or disappeared.")
+        manager = _check_cloned_manager(prefix, relative, digest)
         return {"status": "dcomp_clone_reused", "root": str(root),
                 "prefix": str(prefix), "manager": str(manager),
                 "source_prefix_unmodified_by_clone": True}
@@ -89,9 +98,7 @@ def prepare_clone() -> dict:
     try:
         temporary = pending / "pfx"
         shutil.copytree(source_prefix, temporary, symlinks=True)
-        manager = temporary / relative
-        if manager.is_symlink() or not manager.is_file() or _digest(manager) != digest:
-            raise ValueError("Cloned manager differs from the original 0.9 host.")
+        manager = _check_cloned_manager(temporary, relative, digest)
         (root / "logs").mkdir(mode=0o700)
         # Atomic promotion, then receipt. Any crash before marker safely
         # fails closed instead of silently resuming a partial prefix.
