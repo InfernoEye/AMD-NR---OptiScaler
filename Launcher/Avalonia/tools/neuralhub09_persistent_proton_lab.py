@@ -224,6 +224,87 @@ def inventory(root: Path) -> dict:
     }
 
 
+def installed_manager(root: Path) -> Path:
+    """Find exactly one real manager executable in the marked vendor lab."""
+    _safe_lab(root)
+    metadata = _read_marker(root)
+    if metadata.get("installer_sha256") != KNOWN_LOCAL_SHA256:
+        raise ValueError("Lab does not belong to the pinned NeuralHub 0.9 setup.")
+    drive = root / "compatdata/pfx/drive_c"
+    if not drive.is_dir() or drive.is_symlink():
+        raise ValueError("The isolated NeuralHub Proton prefix has not been installed.")
+    matches = []
+    visited = 0
+    for dirname in ("Program Files", "Program Files (x86)", "users"):
+        base = drive / dirname
+        if not base.is_dir() or base.is_symlink():
+            continue
+        for current, dirs, filenames in os.walk(base, followlinks=False):
+            visited += 1
+            if visited > 6000:
+                raise ValueError("NeuralHub manager lookup exceeded the traversal limit.")
+            dirs[:] = [name for name in dirs if not (Path(current) / name).is_symlink()]
+            for name in filenames:
+                if name.casefold() != "neuralhub.exe":
+                    continue
+                candidate = Path(current) / name
+                if candidate.is_symlink() or not candidate.is_file() or candidate.stat().st_size > 256 * 1024 * 1024:
+                    raise ValueError("NeuralHub manager executable is unsafe.")
+                with candidate.open("rb") as stream:
+                    if stream.read(2) != b"MZ":
+                        raise ValueError("NeuralHub manager executable is not a PE file.")
+                matches.append(candidate)
+                if len(matches) > 1:
+                    raise ValueError("Ambiguous NeuralHub manager executables in isolated lab.")
+    if not matches:
+        raise ValueError("No NeuralHub.exe installed in isolated lab; run original setup first.")
+    return matches[0]
+
+
+def run_installed_manager(*, approved: bool = False,
+                          acknowledge_host_access: bool = False,
+                          timeout: int = 1800) -> dict:
+    """Run publisher's actual NeuralHub manager for its own model import UI.
+
+    Only the *marked isolated lab* is eligible. Import remains a vendor GUI
+    workflow: we do not spoof the opaque vendor model index or declare success
+    from a zero exit status. No Steam/game prefix is passed.
+    """
+    if not approved or not acknowledge_host_access:
+        raise ValueError("Running the vendor NeuralHub manager requires explicit "
+                         "approval and acknowledgement of Wine host-file access.")
+    if not 30 <= timeout <= 3600:
+        raise ValueError("NeuralHub manager timeout must be 30-3600 seconds.")
+    if os.geteuid() == 0:
+        raise ValueError("Refusing to run vendor manager as root.")
+    root = lab_location()
+    manager = installed_manager(root)
+    metadata = _read_marker(root)
+    proton = Path(metadata.get("proton", ""))
+    if (proton.name != "proton" or proton.is_symlink() or
+            not proton.is_file() or not os.access(proton, os.X_OK)):
+        raise ValueError("Original lab Proton runner is no longer available.")
+    run = _run_logged(
+        [str(proton), "run", str(manager)], _environment(root), root,
+        "neuralhub09-manager.log", timeout)
+    return {
+        "status": "vendor_manager_exited" if run["status"] == "exited"
+                  else "vendor_manager_timeout",
+        "vendor_manager_exit_code": run["returncode"],
+        "manager": str(manager),
+        "run": run,
+        "inventory": inventory(root),
+        "vendor_model_import_verified": False,
+        "neuralhub_rendering_verified": False,
+        "game_files_modified_by_launcher": False,
+        "steam_prefix_modified_by_launcher": False,
+        "notice": ("The official NeuralHub GUI can import an owned nvngx_dlssnr.dll "
+                   "into this isolated prefix. A completed GUI session is not "
+                   "proof of a usable model or in-game rendering. Wine can "
+                   "access user files; do not select a Steam game for installation."),
+    }
+
+
 def execute(installer: Path, proton: Path, timeout: int) -> dict:
     if not 30 <= timeout <= 600:
         raise ValueError("Timeout must be between 30 and 600 seconds.")
