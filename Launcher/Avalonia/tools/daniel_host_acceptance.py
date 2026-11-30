@@ -30,6 +30,7 @@ from tools.hip_gpu_arch import select_local_gpu
 # compilation is patched ONLY in a new private workspace, never in the
 # checksum-pinned extracted source or the staged game installation.
 _OFFLOAD = "--offload-arch=gfx1201"
+_LMXXF_SWITCH = 'args.lmxxf = all((package / name).is_file() for name in LMXXF_FILES)'
 _REQUIRED = ("host-pipeline-baseline.log", "host-pipeline-daniel.log")
 _DANIEL = ("dlssnr_amd_pass1.dll", "dlssnr_amd_pass2.dll",
            "dlssnr_amd_pass3.dll", "dlssnr_on_amd_weights.bin")
@@ -110,6 +111,9 @@ def acceptance(proton: Path, *, runtime: str = "0.6.0",
     if script.count(_OFFLOAD) != 2 or script.count("registered.hip") != 2:
         # Refuse unrelated/unreviewed build commands and changed source syntax.
         raise ValueError("Unexpected upstream test compiler targets; review required.")
+    suite_source = suite.read_text(encoding="utf-8")
+    if suite_source.count(_LMXXF_SWITCH) != 1:
+        raise ValueError("Unexpected upstream lmxxf test selection; review required.")
     if timeout < 300 or timeout > 7200:
         raise ValueError("Acceptance timeout must be 300-7200 seconds.")
     proton = Path(proton).expanduser().resolve(strict=True)
@@ -132,6 +136,13 @@ def acceptance(proton: Path, *, runtime: str = "0.6.0",
         shutil.copytree(inputs, build_source / "tests", symlinks=False)
         adjusted = script.replace(_OFFLOAD, "--offload-arch=" + gpu["arch"])
         (build_source / "build-tests.sh").write_text(adjusted, encoding="utf-8")
+        # A Daniel-only acceptance must not run the optional lmxxf network on
+        # RDNA2. Keep HIP, D3D12 interop, shaders and the *real host* baseline
+        # and Daniel on frames. Preserve the publisher's source verbatim.
+        private_suite = build_source / "test.py"
+        private_suite.write_text(
+            suite_source.replace(_LMXXF_SWITCH, "args.lmxxf = False"),
+            encoding="utf-8")
         work = Path(tempfile.mkdtemp(prefix="daniel-" + runtime + "-", dir=root))
         build = work / "build"
         env = os.environ.copy()
@@ -143,7 +154,9 @@ def acceptance(proton: Path, *, runtime: str = "0.6.0",
             if built.returncode:
                 raise ValueError("Real upstream GPU test compilation failed: " +
                                  (built.stdout + "\n" + built.stderr)[-3000:])
-            cmd = [sys.executable, str(suite), "--proton", str(proton),
+            env["PYTHONPATH"] = str(source / "linux") + (
+                os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+            cmd = [sys.executable, str(private_suite), "--proton", str(proton),
                    "--package", str(package), "--build", str(build),
                    "--output", str(work), "--frames", "720", "--host-pipeline",
                    "--daniel-runtime", str(package)]
