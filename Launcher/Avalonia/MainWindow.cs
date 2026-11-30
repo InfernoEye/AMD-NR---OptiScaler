@@ -2469,9 +2469,11 @@ public sealed class MainWindow : Window
                         neuralHubReadiness.Text =
                             "Original setup: " + (Has("official_setup_verified") ? "verified" : "missing") +
                             " · host: " + (Has("staged_host_available") ? "staged" : "missing") +
-                            "\nHost gfx1030 code objects: " +
-                            (Has("gfx1030_host_code_objects_present")
-                             ? "detected (not executed)" : "not verified") +
+                            "\nHost AMD GPU code objects: " +
+                            (report.GetProperty("host_gpu_targets").GetArrayLength() > 0
+                             ? string.Join(", ", report.GetProperty("host_gpu_targets")
+                                 .EnumerateArray().Select(x => x.GetString())) + " (not executed)"
+                             : "not verified") +
                             "\nOwned DLSS NR input: " +
                             (Has("owned_nr_model_available") ? "staged" + versionText : "missing") +
                             " · HIP7 bridge: " +
