@@ -583,7 +583,7 @@ class BridgeTests(unittest.TestCase):
         build.write_text("#!/bin/sh\nexit 0\n")
         generator = src / "linux/bridge/generate.py"
         generator.parent.mkdir(parents=True, exist_ok=True)
-        generator.write_text("API = [\\n" + bridge._HIP_GENERATOR_ANCHOR + "\\n]\\n")
+        generator.write_text("API = [\n" + bridge._HIP_GENERATOR_ANCHOR + "\n]\n")
         return src
 
     def test_experimental_hip7_rebuild_stages_both_halves_and_retains_dx12(self):
@@ -645,7 +645,7 @@ class BridgeTests(unittest.TestCase):
                 target = output / Path(name).relative_to("linux/build")
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes((b"MZ" if name.endswith(".dll")
-                                    else b"\\x7fELF") + b"compiled")
+                                    else b"\x7fELF") + b"compiled")
             self.assertIn(bridge._HIP_GENERATOR_SENTINEL, generator.read_text())
             return subprocess.CompletedProcess(_command, 0, stdout="ok", stderr="")
 
