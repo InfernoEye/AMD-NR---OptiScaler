@@ -127,16 +127,22 @@ def inventory(host_path: Path) -> dict:
         with host.open("rb") as stream:
             if stream.read(2) != b"MZ":
                 raise ValueError("NeuralHub setup is not a Windows PE executable.")
+        if host.stat().st_size != OFFICIAL_SETUP_SIZE:
+            raise ValueError("NeuralHub setup size does not match the official v0.9.0 release.")
+        verified_digest = _digest(host)
+        if verified_digest != OFFICIAL_SETUP_SHA256:
+            raise ValueError("NeuralHub setup SHA-256 does not match the official v0.9.0 release.")
         return {
             "runtime": RUNTIME_VERSION, "host": str(host),
             "source_kind": "original_setup_executable",
             "staged_filename": SETUP_FILENAME,
-            "host_sha256": _digest(host), "host_size": host.stat().st_size,
+            "host_sha256": verified_digest, "host_size": host.stat().st_size,
             "host_architecture": None, "host_imports": [], "host_exports": [],
             "companions": [], "total_bytes": host.stat().st_size,
             "runtime_source": "user_owned_local", "installable": False,
-            "publisher_signature_verified": False, "runtime_version_verified": False,
-            "source_verification": "local_SHA256_only",
+            "publisher_signature_verified": False, "runtime_version_verified": True,
+            "release_asset_sha256_verified": True,
+            "source_verification": "official_GitHub_release_SHA256",
             "install_blocker": "Official setup is staged intact; an isolated installation and verified Linux GPU bridge are still required.",
             "game_files_modified": False, "vendor_code_executed": False,
         }
@@ -219,7 +225,9 @@ def _verify_prepared_cache(folder: Path, source: dict) -> bool:
             return False
     except OSError:
         return False
-    if record.get("installable") is not False or record.get("runtime_version_verified") is not False:
+    if (record.get("installable") is not False or
+            record.get("runtime_version_verified") is not source["runtime_version_verified"] or
+            record.get("source_verification") != source["source_verification"]):
         return False
     host = folder / source["staged_filename"]
     max_size = MAX_SETUP if source["source_kind"] == "original_setup_executable" else MAX_HOST
