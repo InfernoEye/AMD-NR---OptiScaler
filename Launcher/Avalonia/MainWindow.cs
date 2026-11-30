@@ -2026,12 +2026,12 @@ public sealed class MainWindow : Window
         panel.Children.Add(neuralHubRunSetup);
         var neuralHubInteropConsent = new CheckBox
         {
-            Content = "I approve a disposable experimental D3D12/HIP GPU bridge test. " +
-                      "It can exercise and potentially hang the GPU; the game is not touched.",
+            Content = "I approve disposable D3D12/HIP texture and gfx1030 kernel tests. " +
+                      "They can exercise and potentially hang the GPU; the game is not touched.",
             Foreground = ForegroundBrush, IsChecked = false, IsVisible = false,
         };
         panel.Children.Add(neuralHubInteropConsent);
-        var neuralHubInterop = Button("CHECK EXPERIMENTAL GPU BRIDGE");
+        var neuralHubInterop = Button("CHECK HIP7 TEXTURE + GFX1030 KERNEL");
         neuralHubInterop.IsVisible = false;
         panel.Children.Add(neuralHubInterop);
         var neuralHubRestoreHip = Button("RESTORE ISOLATED HIP SETTINGS");
@@ -3019,7 +3019,7 @@ public sealed class MainWindow : Window
             busy = true;
             neuralHubInterop.IsEnabled = false;
             neuralHubSourceStatus.Text =
-                "Testing verified experimental HIP7 shared-buffer interop in a disposable prefix…";
+                "Testing HIP7 D3D12 texture-object interop and gfx1030 module execution in disposable Proton…";
             try
             {
                 var (exit, raw) = await _backend.RunAsync(new[]
@@ -3031,10 +3031,10 @@ public sealed class MainWindow : Window
                 using var result = JsonDocument.Parse(raw);
                 var passed = result.RootElement.GetProperty("gpu_interop_passed").GetBoolean();
                 neuralHubSourceStatus.Text = passed
-                    ? "The experimental bridge passed bidirectional D3D12/HIP buffer sharing. " +
-                      "This does not validate NeuralHub's textures, kernels, or rendering; " +
-                      "the game's NeuralHub 0.9 install is still disabled."
-                    : "The experimental D3D12/HIP buffer check failed; NeuralHub 0.9 remains disabled.";
+                    ? "The experimental bridge passed imported-buffer texture creation and an original " +
+                      "gfx1030 HIP kernel launch/readback. This does NOT validate NeuralHub model " +
+                      "import, texture sampling, or in-game rendering. Game installation remains disabled."
+                    : "The D3D12/HIP texture or gfx1030 kernel acceptance check failed; NeuralHub 0.9 remains disabled.";
             }
             catch (Exception ex)
             {
