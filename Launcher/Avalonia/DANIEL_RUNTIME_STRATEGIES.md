@@ -140,6 +140,32 @@ Current ROCm external-memory interop exposes buffer mapping, but
 on Linux; texture interop therefore must not be inferred from successful
 buffer round-trips. See the [HIP 7.2 external resource documentation](https://rocm.docs.amd.com/projects/HIP/en/docs-7.2.3/doxygen/html/group___external.html).
 
+## Unified launcher readiness (no false Install states)
+
+When Daniel 0.9.0 is selected, the native Install page calls
+`amdnr_launcher.py --neuralhub-readiness-json` as a read-only status check.
+The report verifies actual private-cache bytes, not just receipt filenames:
+
+- The publisher-pinned original setup by SHA-256 and size.
+- A locally hashed existing x64 NeuralHub host plus bounded companions.
+- The user-owned `nvngx_dlssnr.dll` by its private receipt, source SHA-256,
+  real x64 PE VERSION resource and HT/CC source eligibility.
+- The reviewed experimental HIP7 package and its checksum receipt.
+
+It labels the vendor **model import/index** and real **Subnautica 2 GPU
+rendering** as outstanding regardless of the cache state. In particular,
+having a model DLL in a private cache is **not** equivalent to importing its
+weights into NeuralHub, and passing an experimental GPU test is **not**
+evidence that NeuralHub itself can render the game. The report never runs a
+vendor process, scans new games, downloads an installer, writes a game file,
+or sets `installable=true`. The current 0.6/legacy install remains
+independent.
+
+Receipts are untrusted local JSON: the reader strictly checks file names
+and companion paths before resolving anything into the cached directory,
+avoids symlinks, and bounds the number of entries inspected. No input
+asset is redistributed.
+
 ## User-owned NVIDIA DLSS 5 NR input (required)
 
 NeuralHub 0.9's model weights must be imported from the user's **own**
