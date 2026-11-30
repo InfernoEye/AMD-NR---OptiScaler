@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""Real gfx1030 HIP code-object dispatch through the reviewed Wine HIP bridge.
+
+Compile an ORIGINAL trivial HIP kernel into an RDNA2 code object using hipcc.
+The PE guest calls the bridge's hipModuleLoad, hipModuleGetFunction,
+hipModuleLaunchKernel, hipMemcpy and validates computed bytes. This is an
+opt-in, disposable Proton integration test, not NeuralHub model execution.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from proton_d3d12_hip_probe import verify_package
+
+KERNEL = r"""
+#include <hip/hip_runtime.h>
+extern "C" __global__ void amdnr_gfx1030_compute(unsigned int *data, unsigned int seed) {
+    unsigned int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < 64) data[i] = seed + i * 7u;
+}
+"""
+
+GUEST = r"""
+#include <windows.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef int (WINAPI *hip_init_t)(unsigned int);
+typedef int (WINAPI *hip_count_t)(int *);
+typedef int (WINAPI *hip_set_device_t)(int);
+typedef int (WINAPI *hip_malloc_t)(void **, size_t);
+typedef int (WINAPI *hip_free_t)(void *);
+typedef int (WINAPI *hip_module_load_t)(void **, const char *);
+typedef int (WINAPI *hip_module_get_t)(void **, void *, const char *);
+typedef int (WINAPI *hip_module_launch_t)(void *, unsigned int, unsigned int, unsigned int,
+    unsigned int, unsigned int, unsigned int, unsigned int, void *, void **, void **);
+typedef int (WINAPI *hip_module_unload_t)(void *);
+typedef int (WINAPI *hip_sync_t)(void);
+typedef int (WINAPI *hip_copy_t)(void *, const void *, size_t, int);
+static void stage(const char *text, int code) {
+    FILE *f = fopen("hip7-kernel-stage.txt", "wb");
+    if (f) { fprintf(f, "%s: %d\n", text, code); fclose(f); }
+    fprintf(stderr, "HIP7 module %s: %d\n", text, code);
+}
+#define REQUIRE(label, call) do { int e = (call); if (e) { stage(label, e); return 1; } } while (0)
+int main(int argc, char **argv) {
+    if (argc != 2) { stage("missing compiled HSACO", -1); return 1; }
+    HMODULE h = LoadLibraryA("amdhip64_7.dll");
+    if (!h) { stage("load Windows HIP bridge", (int)GetLastError()); return 1; }
+    hip_init_t init = (hip_init_t)GetProcAddress(h, "hipInit");
+    hip_count_t count = (hip_count_t)GetProcAddress(h, "hipGetDeviceCount");
+    hip_set_device_t set_device = (hip_set_device_t)GetProcAddress(h, "hipSetDevice");
+    hip_malloc_t alloc = (hip_malloc_t)GetProcAddress(h, "hipMalloc");
+    hip_free_t release = (hip_free_t)GetProcAddress(h, "hipFree");
+    hip_module_load_t load = (hip_module_load_t)GetProcAddress(h, "hipModuleLoad");
+    hip_module_get_t get = (hip_module_get_t)GetProcAddress(h, "hipModuleGetFunction");
+    hip_module_launch_t launch = (hip_module_launch_t)GetProcAddress(h, "hipModuleLaunchKernel");
+    hip_module_unload_t unload = (hip_module_unload_t)GetProcAddress(h, "hipModuleUnload");
+    hip_sync_t sync = (hip_sync_t)GetProcAddress(h, "hipDeviceSynchronize");
+    hip_copy_t copy = (hip_copy_t)GetProcAddress(h, "hipMemcpy");
+    if (!(init && count && set_device && alloc && release && load && get &&
+          launch && unload && sync && copy)) {
+        stage("missing HIP module or launch export", -1); return 1;
+    }
+    REQUIRE("hipInit", init(0));
+    int devices = 0;
+    REQUIRE("hipGetDeviceCount", count(&devices));
+    if (devices < 1) { stage("no HIP GPU", -1); return 1; }
+    REQUIRE("hipSetDevice", set_device(0));
+    void *dev = NULL;
+    REQUIRE("hipMalloc", alloc(&dev, 64 * sizeof(uint32_t)));
+    void *module = NULL;
+    REQUIRE("hipModuleLoad(gfx1030 HSACO)", load(&module, argv[1]));
+    if (!module) { stage("hipModuleLoad returned null", -1); return 1; }
+    void *function = NULL;
+    REQUIRE("hipModuleGetFunction", get(&function, module, "amdnr_gfx1030_compute"));
+    if (!function) { stage("hipModuleGetFunction returned null", -1); return 1; }
+    const uint32_t seed = 41;
+    void *args[] = { &dev, (void *)&seed };
+    REQUIRE("hipModuleLaunchKernel(gfx1030)", launch(
+        function, 1, 1, 1, 64, 1, 1, 0, NULL, args, NULL));
+    REQUIRE("hipDeviceSynchronize", sync());
+    uint32_t host[64] = {0};
+    REQUIRE("hipMemcpy(kernel D2H)", copy(host, dev, sizeof(host), 2));
+    for (unsigned int i = 0; i < 64; ++i) {
+        if (host[i] != seed + i * 7u) {
+            stage("gfx1030 kernel arithmetic mismatch", (int)i); return 1;
+        }
+    }
+    REQUIRE("hipModuleUnload", unload(module));
+    REQUIRE("hipFree", release(dev));
+    stage("gfx1030 PE HIP module launch and readback passed", 0);
+    return 0;
+}
+"""
+
+
+def probe(proton: Path, package: Path, *, gpu_arch: str = "gfx1030",
+          hipcc: str = "hipcc", winegcc: str = "winegcc", timeout: int = 180) -> dict:
+    if gpu_arch != "gfx1030":
+        raise ValueError("Only the reviewed RX 6900 XT gfx1030 GPU target is supported.")
+    if not 30 <= timeout <= 600:
+        raise ValueError("HIP kernel smoke timeout must be 30–600 seconds.")
+    proton = Path(proton).expanduser().resolve(strict=True)
+    if proton.name != "proton" or not proton.is_file() or not os.access(proton, os.X_OK):
+        raise ValueError("Select an executable Proton launcher named proton.")
+    dll, unix, hip = verify_package(Path(package))
+    if not shutil.which(hipcc) or not shutil.which(winegcc):
+        raise ValueError("Kernel acceptance check requires installed hipcc and winegcc.")
+    with tempfile.TemporaryDirectory(prefix="amdnr-hip7-kernel-") as work:
+        scratch = Path(work)
+        source = scratch / "kernel.hip"
+        object_file = scratch / "kernel.hsaco"
+        guest = scratch / "kernel-guest.c"
+        exe = scratch / "kernel-guest.exe"
+        source.write_text(KERNEL, encoding="utf-8")
+        guest.write_text(GUEST, encoding="utf-8")
+        kernel_build = subprocess.run(
+            [hipcc, "--genco", "--offload-arch=" + gpu_arch, "-O2", "-x", "hip",
+             str(source), "-o", str(object_file)],
+            cwd=scratch, capture_output=True, text=True, timeout=timeout, check=False)
+        if kernel_build.returncode or not object_file.is_file():
+            raise ValueError("HIP gfx1030 code-object compilation failed: " +
+                             (kernel_build.stdout + "\n" + kernel_build.stderr)[-3000:])
+        with object_file.open("rb") as stream:
+            if stream.read(4) != b"\x7fELF":
+                raise ValueError("hipcc did not emit an ELF HIP code object.")
+        wine_build = subprocess.run(
+            [winegcc, "-b", "x86_64-w64-mingw32", "-m64", "-O2",
+             str(guest), "-o", str(exe)],
+            cwd=scratch, capture_output=True, text=True, timeout=timeout, check=False)
+        if wine_build.returncode or not exe.is_file():
+            raise ValueError("Windows HIP module guest compilation failed: " +
+                             (wine_build.stdout + "\n" + wine_build.stderr)[-3000:])
+        with exe.open("rb") as stream:
+            if stream.read(2) != b"MZ":
+                raise ValueError("winegcc did not emit an x64 PE guest.")
+        shutil.copy2(dll, scratch / "amdhip64_7.dll")
+        compat = scratch / "compatdata"
+        compat.mkdir(mode=0o700)
+        env = os.environ.copy()
+        env.update({
+            "HOME": str(scratch),
+            "XDG_CACHE_HOME": str(scratch / "cache"),
+            "XDG_CONFIG_HOME": str(scratch / "config"),
+            "STEAM_COMPAT_DATA_PATH": str(compat),
+            "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(Path.home() / ".steam/root"),
+            "WINEPREFIX": str(compat / "pfx"),
+            "WINEARCH": "win64",
+            "SteamAppId": "0", "SteamGameId": "0",
+            "WINEDLLPATH": str(unix.parent.parent),
+            "WINEDLLOVERRIDES": "amdhip64_7=b,n",
+            "AMDNR_HIP_LIBRARY": str(hip),
+        })
+        env["LD_LIBRARY_PATH"] = str(hip.parent) + (
+            ":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
+        # Proton's default Z: mapping resolves the scratch host path. This
+        # is NOT the game's Steam prefix and is never a user-selected path.
+        guest_hsaco = "Z:" + str(object_file).replace("/", "\\")
+        finished = subprocess.run(
+            [str(proton), "run", str(exe), guest_hsaco],
+            cwd=scratch, env=env, capture_output=True, text=True,
+            timeout=timeout, check=False)
+        marker = scratch / "hip7-kernel-stage.txt"
+        stage = (marker.read_text(encoding="utf-8").strip()[:250]
+                 if marker.is_file() and not marker.is_symlink() else None)
+        passed = finished.returncode == 0 and stage == (
+            "gfx1030 PE HIP module launch and readback passed: 0")
+        return {
+            "passed": passed, "status": "gfx1030_hip_kernel_passed" if passed else "gfx1030_hip_kernel_failed",
+            "stage": stage, "returncode": finished.returncode,
+            "gpu_arch": gpu_arch, "windows_hip_module_launch": True,
+            "hip_kernel_execution_verified": passed,
+            "neuralhub_rendering_verified": False, "game_files_modified": False,
+            "temporary_prefix": True, "proton": str(proton),
+            "stderr_tail": finished.stderr[-2500:],
+        }
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--proton", type=Path, required=True)
+    p.add_argument("--package", type=Path, required=True)
+    p.add_argument("--arch", default="gfx1030")
+    p.add_argument("--hipcc", default="hipcc")
+    p.add_argument("--winegcc", default="winegcc")
+    args = p.parse_args()
+    try:
+        result = probe(args.proton, args.package, gpu_arch=args.arch,
+                       hipcc=args.hipcc, winegcc=args.winegcc)
+    except (ValueError, OSError, subprocess.TimeoutExpired) as error:
+        print(json.dumps({"passed": False, "error": str(error)}))
+        return 1
+    print(json.dumps(result, indent=2))
+    return 0 if result["passed"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
