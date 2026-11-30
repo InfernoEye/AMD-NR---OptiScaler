@@ -302,7 +302,8 @@ def run_installed_manager(*, approved: bool = False,
                           acknowledge_host_access: bool = False,
                           timeout: int = 1800,
                           native_cabinet: Path | None = None,
-                          force_x11: bool = False) -> dict:
+                          force_x11: bool = False,
+                          software_webview: bool = False) -> dict:
     """Run the real >0.6 NeuralHub vendor manager in its isolated Proton lab.
 
     Optional *user-owned genuine* Windows cabinet.dll works around Wine's
@@ -328,7 +329,14 @@ def run_installed_manager(*, approved: bool = False,
     # The observed exit 53 / NTSTATUS 0xc0000135 indicates a missing DLL.
     # Trace the actual Wine loader for this original manager run only; the
     # installer and all real Steam prefixes keep their existing diagnostics.
-    env["WINEDEBUG"] = "-all,+err,+warn,+module,+loaddll"
+    # Only errors/warnings: module traces obscure the real Chromium errors
+    # and generated megabytes of irrelevant loader output in the user's log.
+    env["WINEDEBUG"] = "-all,+err,+warn"
+    if software_webview:
+        env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] += (
+            " --disable-gpu --disable-gpu-compositing --disable-gpu-rasterization"
+            " --disable-accelerated-2d-canvas"
+        )
     # WebView2 can remain blank when Wine uses native Wayland surfaces.
     # This is opt-in and affects only the isolated manager's child process.
     if force_x11:
@@ -394,6 +402,7 @@ def run_installed_manager(*, approved: bool = False,
         "vendor_manager_exit_code": run["returncode"],
         "manager": str(manager),
         "forced_x11": force_x11,
+        "software_webview": software_webview,
         "gui_window_verified": False,
         "run": run,
         "likely_missing_dll": (run.get("returncode") in (53, -1073741515)
