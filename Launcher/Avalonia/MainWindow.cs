@@ -2002,12 +2002,12 @@ public sealed class MainWindow : Window
         // NeuralHub's official runtime is user-owned and must be prepared from
         // a real host DLL, never silently replaced by Daniel's 0.6 pass DLLs.
         // This is preparation only; install remains gated by Linux GPU support.
-        var neuralHubSource = Button("SELECT MY NEURALHUB 0.9 HOST");
+        var neuralHubSource = Button("SELECT NEURALHUB 0.9 SETUP OR HOST");
         neuralHubSource.IsVisible = false;
         panel.Children.Add(neuralHubSource);
         var neuralHubSourceStatus = Text(
-            "NeuralHub 0.9 needs its original host from an installation you own. " +
-            "Source preparation does not install it into the game.", 12, MutedBrush);
+            "Select the original NeuralHub 0.9 setup.exe, or a host from an existing installation. " +
+            "The launcher stages your files without installing anything into the game.", 12, MutedBrush);
         neuralHubSourceStatus.IsVisible = false;
         panel.Children.Add(neuralHubSourceStatus);
         var compilerSource = Text("", 12, MutedBrush);
@@ -2735,8 +2735,10 @@ public sealed class MainWindow : Window
         {
             if (busy || _backend is null) return;
             var selected = await PickFileAsync(
-                "Select the original NeuralHub 0.9 neuralhub_host.dll from your own installation",
-                new FilePickerFileType("NeuralHub host") { Patterns = new[] { "neuralhub_host.dll" } });
+                "Select original NeuralHub_v0.9.0_setup.exe or neuralhub_host.dll",
+                new FilePickerFileType("NeuralHub setup or host") {
+                    Patterns = new[] { "NeuralHub_v0.9.0_setup.exe", "neuralhub_host.dll" }
+                });
             if (string.IsNullOrWhiteSpace(selected)) return;
             busy = true;
             neuralHubSource.IsEnabled = false;
@@ -2750,9 +2752,12 @@ public sealed class MainWindow : Window
                 if (!result.RootElement.GetProperty("prepared").GetBoolean() ||
                     result.RootElement.GetProperty("installable").GetBoolean())
                     throw new InvalidOperationException("NeuralHub source preparation did not return a safe receipt.");
+                var sourceKind = result.RootElement.GetProperty("source_kind").GetString();
                 neuralHubSourceStatus.Text =
-                    "Selected NeuralHub files were checksum-checked in a private cache. " +
-                    "Their official version/signature remains unverified. No game files changed. " +
+                    (sourceKind == "original_setup_executable"
+                     ? "Your original NeuralHub setup is staged intact, without being executed. "
+                     : "Your existing NeuralHub host and companion files are staged. ") +
+                    "Local checksums do not verify official provenance. No game files changed. " +
                     "Installation remains unavailable until Linux GPU compatibility is validated.";
             }
             catch (Exception ex)
