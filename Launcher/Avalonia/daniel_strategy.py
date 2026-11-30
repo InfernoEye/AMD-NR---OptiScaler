@@ -57,7 +57,7 @@ def resolve(requested: str, compatible: tuple[str, ...]) -> tuple[str, Strategy]
             "it using the legacy pass-DLL method or silently downgrade.")
     if requested not in supported:
         raise RuntimeUnavailable(
-            f"Daniel {requested!r} has no verified runtime profile for this host.")
+            f"Unsupported neural runtime {requested!r}: no verified profile for this host.")
     if version_key(requested) >= version_key("0.8.0"):
         raise RuntimeUnavailable(
             f"Daniel {requested} requires a verified NeuralHub host strategy.")
