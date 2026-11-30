@@ -16,12 +16,20 @@ import re
 import shutil
 import stat
 import tempfile
+import urllib.request
 
 from tools.neuralhub_pe_imports import inspect_pe, PeFormatError
 
 MAX_HOST = 256 * 1024 * 1024
 MAX_SETUP = 256 * 1024 * 1024
 SETUP_FILENAME = "NeuralHub_v0.9.0_setup.exe"
+OFFICIAL_SETUP_URL = (
+    "https://github.com/danielblnc/DLSS-NR-on-AMD/releases/download/"
+    "v0.9.0/NeuralHub_v0.9.0_setup.exe"
+)
+# Pinned from the publisher's GitHub v0.9.0 release asset metadata.
+OFFICIAL_SETUP_SHA256 = "a8923446226db558c1c4662e0308b37ec9bf17f0c89a6fd70703e0b67f4d8df4"
+OFFICIAL_SETUP_SIZE = 30925039
 MAX_COMPANION = 256 * 1024 * 1024
 MAX_COMPANIONS = 64
 MAX_TOTAL = 512 * 1024 * 1024
@@ -43,6 +51,71 @@ def _digest(path: Path) -> str:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             sha.update(chunk)
     return sha.hexdigest()
+
+
+def fetch_official_setup(cache: Path, *, opener=None) -> Path:
+    """Download only the exact pinned official v0.9.0 setup, never execute it.
+
+    The GitHub release asset's size and SHA-256 are both required. Any
+    unexpected bytes are deleted and no existing cached file is overwritten.
+    """
+    base = Path(cache).expanduser().absolute()
+    if base.is_symlink():
+        raise ValueError("Refusing symlinked NeuralHub official download cache.")
+    base.mkdir(parents=True, exist_ok=True)
+    target = base / SETUP_FILENAME
+    if target.exists() or target.is_symlink():
+        if (not _regular(target, MAX_SETUP) or
+                target.stat().st_size != OFFICIAL_SETUP_SIZE or
+                _digest(target) != OFFICIAL_SETUP_SHA256):
+            raise ValueError("Official NeuralHub cached setup is modified; refusing overwrite.")
+        return target
+    open_url = opener if opener is not None else urllib.request.urlopen
+    temp = None
+    try:
+        # Keep a partial download separate from the verified, reusable path.
+        with tempfile.NamedTemporaryFile(prefix=".neuralhub-09-download-",
+                                         suffix=".tmp", dir=base, delete=False) as pending:
+            temp = Path(pending.name)
+            sha = hashlib.sha256()
+            count = 0
+            with open_url(OFFICIAL_SETUP_URL, timeout=90) as response:
+                while True:
+                    chunk = response.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    count += len(chunk)
+                    if count > OFFICIAL_SETUP_SIZE:
+                        raise ValueError("Official NeuralHub download exceeded published asset size.")
+                    pending.write(chunk)
+                    sha.update(chunk)
+            pending.flush()
+            os.fsync(pending.fileno())
+        if count != OFFICIAL_SETUP_SIZE or sha.hexdigest() != OFFICIAL_SETUP_SHA256:
+            raise ValueError("Official NeuralHub setup SHA-256 or size mismatch.")
+        with temp.open("rb") as stream:
+            if stream.read(2) != b"MZ":
+                raise ValueError("Official NeuralHub setup is not a PE executable.")
+        if target.exists() or target.is_symlink():
+            raise ValueError("Official setup cache target appeared during download.")
+        temp.chmod(0o600)
+        # Exclusive destination; do not replace even if another fetch won.
+        os.link(temp, target)
+        return target
+    finally:
+        if temp is not None:
+            temp.unlink(missing_ok=True)
+
+
+def prepare_official_setup(cache: Path, *, opener=None) -> dict:
+    """Prepare publisher-pinned original setup in the private launcher cache."""
+    root = Path(cache).expanduser().absolute()
+    setup = fetch_official_setup(root / "official-download", opener=opener)
+    report = prepare(setup, root / "neuralhub-runtime-source")
+    report["release_asset_sha256_verified"] = True
+    report["official_release"] = OFFICIAL_SETUP_URL
+    report["publisher_signature_verified"] = False
+    return report
 
 
 def inventory(host_path: Path) -> dict:
