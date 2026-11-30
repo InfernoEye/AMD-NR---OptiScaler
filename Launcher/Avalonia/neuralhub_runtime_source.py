@@ -223,7 +223,8 @@ def execute_official_setup_in_lab(
     result = {
         "status": report["status"],
         "lab_report": report,
-        "vendor_code_executed": True,
+        # Registry setup can fail before the publisher installer begins.
+        "vendor_code_executed": "installer_result" in report,
         "game_files_modified_by_launcher": False,
         "steam_prefix_modified_by_launcher": False,
         "installable": False,
