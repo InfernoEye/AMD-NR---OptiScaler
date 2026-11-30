@@ -38,6 +38,22 @@ class NeuralHubHipSettingsTests(unittest.TestCase):
         other.symlink_to(self.vendor.parents[3], target_is_directory=True)
         self.assertEqual(config.settings_for_prefix(self.root / "pfx"), self.target)
 
+    def test_rejects_symlinked_drive_c_ancestor(self):
+        prefix = self.root / "redirected-pfx"
+        prefix.mkdir()
+        (prefix / "drive_c").symlink_to(self.root / "pfx/drive_c", target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "safe drive_c"):
+            config.settings_for_prefix(prefix)
+
+    def test_rejects_symlinked_appdata_ancestor(self):
+        other = self.root / "other-pfx/drive_c/users/user"
+        other.mkdir(parents=True)
+        (other / "AppData").symlink_to(
+            self.root / "pfx/drive_c/users/user/AppData", target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "unambiguously"):
+            config.settings_for_prefix(self.root / "other-pfx")
+        self.assertTrue(self.vendor.exists())
+
     def test_inserts_into_correct_section_preserving_other_settings_and_crlf(self):
         original = b"[Display]\r\nScale=80\r\n[Compute]\r\nBackend=Auto ; user note\r\n[Logging]\r\nLevel=1\r\n"
         result = config.render_hip_setting(original)
