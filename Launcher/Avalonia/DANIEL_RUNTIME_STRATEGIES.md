@@ -37,6 +37,34 @@ The manager process can access user files through Wine; explicit
 approvals are required. The actual vendor GUI should be used for
 the model import, never an invented model-index format.
 
+### NeuralHub manager: exact Wine decompression failure
+
+On Proton-Wineland Latest, the publisher's installed manager fails with
+`wine: ... cabinet.dll.CreateDecompressor, aborting` (process exit 1).
+Wine's upstream `dlls/cabinet/compressapi.c` currently implements a
+placeholder copy rather than real compressed-data handling, so merely
+having an exported symbol is not enough.
+
+For users with a legitimately owned Windows 10/11 x64 `cabinet.dll`:
+```sh
+python3 Launcher/Avalonia/amdnr_launcher.py --neuralhub-lab-manager \\
+  --neuralhub-native-cabinet "/path/to/your/windows/System32/cabinet.dll" \\
+  --neuralhub-approve-vendor-execution \\
+  --neuralhub-acknowledge-host-access
+```
+The launcher validates the PE x64 architecture, required compression API
+exports and SHA-256, copies the native DLL only next to the executable
+in the separately marked NeuralHub lab, selects native loading for this
+process, then unlinks the staged copy in a finally block. Any pre-existing
+`cabinet.dll` at that location is never overwritten. The owned source
+is never modified. The user's Steam prefix, games and working Daniel 0.6
+installation are never touched. This is a **compatibility attempt**, not
+a promise that the native DLL's additional imports will work under Wine;
+results require actual testing.
+
+The manager now returns an unsuccessful CLI exit status when it exits
+nonzero. No imported model or rendering success is inferred from exit 0.
+
 **Crucial limit:** A completed GUI session is not an independently
 verified successful model import, nor evidence that NeuralHub can
 execute its proprietary kernels / D3D12 texture path under Proton.
