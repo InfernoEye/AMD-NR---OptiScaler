@@ -158,15 +158,15 @@ def prepare_host_from_proton_lab(cache: Path) -> dict:
 def verify_experimental_gpu_interop(
     proton: Path, *, approved: bool = False, compiler: str = "winegcc",
 ) -> dict:
-    """Test the existing HIP7/D3D12 bridge in disposable Proton, never a game.
+    """Exercise imported-buffer texture creation and gfx1030 HIP kernels.
 
-    Bidirectional buffer sharing and readback are a necessary prerequisite
-    for NeuralHub, but do not validate textures, model kernels or in-game NR.
+    These are real compute/interop prerequisites, not proof of NeuralHub's
+    proprietary model code, texture sampling, or finished in-game rendering.
     """
     if not approved:
         raise ValueError("Experimental GPU interop requires explicit approval.")
     import community_bridge
-    from tools import proton_d3d12_hip_probe
+    from tools import proton_d3d12_hip_probe, neuralhub09_hip_kernel_smoke
     package = community_bridge.prepared_path(
         "lmxxf", community_bridge.DEFAULT_HOST_VERSION,
         experimental_hip7=True,
@@ -175,23 +175,35 @@ def verify_experimental_gpu_interop(
         raise ValueError(
             "Prepare the checksum-verified experimental HIP7 bridge in the "
             "launcher before running D3D12/HIP interop.")
-    result = proton_d3d12_hip_probe.probe(
+    buffer_result = proton_d3d12_hip_probe.probe(
         Path(proton), package=package, import_hip=True,
         d3d12_readback=True, bidirectional=True,
         texture_from_import=True, compiler=compiler,
     )
+    if not buffer_result["passed"]:
+        return {
+            "status": "d3d12_hip_interop_failed", "gpu_interop_passed": False,
+            "hip_kernel_execution_verified": False,
+            "imported_buffer_texture_object_requested": True,
+            "texture_sampling_verified": False, "neuralhub_09_rendering_verified": False,
+            "installable": False, "runtime": RUNTIME_VERSION,
+            "experimental_hip7": True, "game_files_modified": False,
+            "steam_prefix_modified": False, "details": {"buffer": buffer_result},
+        }
+    kernel_result = neuralhub09_hip_kernel_smoke.probe(
+        Path(proton), package, gpu_arch="gfx1030", winegcc=compiler)
+    passed = bool(kernel_result["passed"])
     return {
-        "status": "d3d12_hip_interop_passed" if result["passed"] else "d3d12_hip_interop_failed",
-        "gpu_interop_passed": bool(result["passed"]),
+        "status": "gpu_prerequisites_passed" if passed else "gfx1030_hip_kernel_failed",
+        "gpu_interop_passed": bool(buffer_result["passed"]),
+        "hip_kernel_execution_verified": passed,
         "imported_buffer_texture_object_requested": True,
         "texture_sampling_verified": False,
         "neuralhub_09_rendering_verified": False,
-        "installable": False,
-        "runtime": RUNTIME_VERSION,
-        "experimental_hip7": True,
-        "game_files_modified": False,
+        "installable": False, "runtime": RUNTIME_VERSION,
+        "experimental_hip7": True, "game_files_modified": False,
         "steam_prefix_modified": False,
-        "details": result,
+        "details": {"buffer": buffer_result, "kernel": kernel_result},
     }
 
 
