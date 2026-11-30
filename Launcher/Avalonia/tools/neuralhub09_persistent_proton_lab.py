@@ -166,14 +166,34 @@ def _run_logged(command: list[str], env: dict, root: Path,
     # last few kilobytes of the parent log. Scan *all* lines for
     # unimplemented-function aborts; keep only a bounded sample.
     missing_calls = []
+    loader_errors = []
+    # Keep the loader's first and last relevant diagnostic lines: the exact
+    # missing DLL can occur well before the process-exit tail. Only return
+    # bounded excerpts, not a massive Wine trace.
+    loader_markers = (
+        "err:module:", "err:loaddll:", "library ", " not found",
+        "failed to load", "failed to import", "import_dll",
+        "status_dll_not_found", "c0000135",
+    )
     with log_file.open("r", encoding="utf-8", errors="replace") as log:
         for line in log:
-            if "unimplemented function" in line.casefold():
-                if len(missing_calls) < 20:
-                    missing_calls.append(line.strip()[:420])
+            folded = line.casefold()
+            if "unimplemented function" in folded and len(missing_calls) < 20:
+                missing_calls.append(line.strip()[:420])
+            if any(marker in folded for marker in loader_markers):
+                if len(loader_errors) < 40:
+                    loader_errors.append(line.strip()[:480])
+                elif len(loader_errors) < 60:
+                    loader_errors.append(line.strip()[:480])
+                else:
+                    # Preserve the final 20 matches without losing initial
+                    # dependency failures that show the root cause.
+                    loader_errors.pop(40)
+                    loader_errors.append(line.strip()[:480])
     return {"status": status, "returncode": rc, "log": str(log_file),
             "log_size_bytes": log_file.stat().st_size,
             "wine_unimplemented_function_errors": missing_calls,
+            "wine_loader_errors": loader_errors,
             "alerts_tail": alerts[-15:], "output_tail": tail[-2500:]}
 
 
@@ -304,6 +324,10 @@ def run_installed_manager(*, approved: bool = False,
             not proton.is_file() or not os.access(proton, os.X_OK)):
         raise ValueError("Original lab Proton runner is no longer available.")
     env = _environment(root)
+    # The observed exit 53 / NTSTATUS 0xc0000135 indicates a missing DLL.
+    # Trace the actual Wine loader for this original manager run only; the
+    # installer and all real Steam prefixes keep their existing diagnostics.
+    env["WINEDEBUG"] = "-all,+err,+warn,+module,+loaddll"
     destination = manager.parent / "cabinet.dll"
     staged = False
     source_report = None
@@ -349,6 +373,8 @@ def run_installed_manager(*, approved: bool = False,
         "vendor_manager_exit_code": run["returncode"],
         "manager": str(manager),
         "run": run,
+        "likely_missing_dll": (run.get("returncode") in (53, -1073741515)
+                               and not run.get("wine_unimplemented_function_errors", [])),
         "inventory": inventory(root),
         "native_cabinet_used": bool(source_report),
         "native_cabinet_sha256": (source_report["sha256"] if source_report else None),
