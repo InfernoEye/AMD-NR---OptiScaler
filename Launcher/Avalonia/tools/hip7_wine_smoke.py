@@ -197,6 +197,32 @@ HIP7_EXTENDED_BODY = r"""
         }
     }
 
+    /* Exercise host->device->host HIP2D copies with different pitches and
+       row-dependent data. Uniform memset cannot detect row-stride bugs. */
+    unsigned char rows_in[2 * 23];
+    unsigned char rows_out[2 * 29];
+    memset(rows_in, 0xee, sizeof(rows_in));
+    memset(rows_out, 0xa5, sizeof(rows_out));
+    for (size_t row = 0; row < 2; ++row)
+        for (size_t col = 0; col < 16; ++col)
+            rows_in[row * 23 + col] = (unsigned char)(row * 73 + col * 7);
+    EXT_OK("hipMemcpy2D host->device pitched rows",
+           copy(device, pitch, rows_in, 23, 16, 2, 1));
+    EXT_OK("hipMemcpy2D device->host pitched rows",
+           copy(rows_out, 29, device, pitch, 16, 2, 2));
+    for (size_t row = 0; row < 2; ++row) {
+        for (size_t col = 0; col < 16; ++col)
+            if (rows_out[row * 29 + col] != rows_in[row * 23 + col]) {
+                extended_status("hipMemcpy2D pitched row mismatch", -1);
+                return 1;
+            }
+        for (size_t col = 16; col < 29; ++col)
+            if (rows_out[row * 29 + col] != 0xa5) {
+                extended_status("hipMemcpy2D touched host padding", -1);
+                return 1;
+            }
+    }
+
     /* A real pitched 2D texture descriptor, not a null-pointer export probe.
        This exercises ROCm image object creation but not a texture fetch kernel. */
     hip_resource_desc resource = {0};
