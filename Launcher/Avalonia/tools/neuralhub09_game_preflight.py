@@ -20,7 +20,7 @@ sys.path.insert(0, str(ROOT))
 
 import amdnr_launcher
 import community_bridge
-from neuralhub_pe_imports import inspect_pe, PeFormatError
+from tools.neuralhub_pe_imports import inspect_pe, PeFormatError
 
 OFFICIAL_RELEASES = "https://github.com/danielblnc/DLSS-NR-on-AMD/releases/tag/v0.9.0"
 REQUIRED_VERSION = "0.9.0"
