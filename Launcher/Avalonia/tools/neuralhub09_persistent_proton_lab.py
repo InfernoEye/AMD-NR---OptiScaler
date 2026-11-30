@@ -324,7 +324,9 @@ def run_installed_manager(*, approved: bool = False,
                 raise ValueError("Native cabinet changed during isolated staging.")
             if destination.exists() or destination.is_symlink():
                 raise ValueError("Isolated cabinet path became occupied.")
-            os.rename(scratch, destination)
+            # link(2) fails if another file appears; rename(2) would
+            # silently replace it despite the existence check above.
+            os.link(scratch, destination)
             staged = True
         finally:
             if os.path.exists(scratch):
