@@ -54,8 +54,13 @@ python3 Launcher/Avalonia/amdnr_launcher.py --neuralhub-lab-manager \\
 ```
 The launcher validates the PE x64 architecture, required compression API
 exports and SHA-256, copies the native DLL only next to the executable
-in the separately marked NeuralHub lab, selects native loading for this
-process, then unlinks the staged copy in a finally block. Any pre-existing
+in the separately marked NeuralHub lab, selects native-first/builtin-fallback
+(`cabinet=n,b`) only for the Proton invocation, then unlinks the staged copy
+in a finally block. Native-only (`cabinet=n`) was observed to break
+Proton's `steam.exe` bootstrap via its `msi.dll` import of cabinet.dll
+with NTSTATUS `c0000135`, before NeuralHub was even launched. Builtin
+fallback is needed for that bootstrapping phase; it does not prove that
+the Windows cabinet is used by NeuralHub's own process. Any pre-existing
 `cabinet.dll` at that location is never overwritten. The owned source
 is never modified. The user's Steam prefix, games and working Daniel 0.6
 installation are never touched. This is a **compatibility attempt**, not
