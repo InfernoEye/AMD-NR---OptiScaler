@@ -36,6 +36,7 @@ chmod +x "$OUTPUT/usr/bin/python3"
 cp "$ROOT/Launcher/Avalonia/"*.py "$OUTPUT/usr/share/amdnr/"
 cp "$ROOT/Launcher/Avalonia/VERSION" "$OUTPUT/usr/share/amdnr/"
 cp -a "$ROOT/Launcher/Avalonia/model-tools" "$OUTPUT/usr/share/amdnr/"
+cp -a "$ROOT/Launcher/Avalonia/tools" "$OUTPUT/usr/share/amdnr/"
 cp "$ROOT/packaging/linux/amdnr-linux.desktop" "$OUTPUT/usr/share/applications/"
 python3 "$ROOT/packaging/linux/make_icon.py" \
   "$OUTPUT/usr/share/icons/hicolor/128x128/apps/amdnr-linux.png"
