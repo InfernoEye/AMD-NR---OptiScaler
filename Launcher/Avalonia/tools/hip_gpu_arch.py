@@ -128,14 +128,54 @@ def _amd_render_nodes(sysfs: Path) -> list[dict]:
                 continue
             boot = (node / "device/boot_vga")
             is_primary = boot.is_file() and boot.read_text().strip() == "1"
+            device_file = node / "device/device"
+            device_id = (device_file.read_text().strip().lower()
+                         if device_file.is_file() else None)
             devices.append({"pci": pci, "bdf_short": pci[5:],
                             "boot_vga": is_primary,
+                            "device_id": device_id,
                             "render_node": node.name})
         except (OSError, UnicodeError):
             continue
         if len(devices) > 32:
             raise ValueError("Too many AMD DRM render nodes.")
     return devices
+
+
+def _vulkan_default_pci(devices: list[dict]) -> str | None:
+    """Match Vulkan's first graphics device to a unique AMD DRM PCI device.
+
+    vkEnumeratePhysicalDevices order is the GPU order presented by the
+    Vulkan loader under the active Mesa/device-selection environment.
+    Use numeric PCI *device IDs* only when they uniquely identify a DRM
+    card. If Vulkan is unavailable or identical cards are installed, the
+    existing explicit DRM/PRIME policy handles it instead.
+    """
+    try:
+        completed = subprocess.run(
+            ["vulkaninfo", "--summary"], capture_output=True,
+            text=True, timeout=10, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if completed.returncode or len(completed.stdout) > 1024 * 1024:
+        return None
+    first = re.search(
+        r"(?ms)^\\s*GPU0:\\s*$([\\s\\S]*?)(?=^\\s*GPU1:\\s*$|\\Z)",
+        completed.stdout)
+    if first is None:
+        return None
+    info = first.group(1)
+    vendor = re.search(r"(?m)^\\s*vendorID\\s*=\\s*(0x[0-9a-fA-F]+)", info)
+    device = re.search(r"(?m)^\\s*deviceID\\s*=\\s*(0x[0-9a-fA-F]+)", info)
+    if vendor is None or device is None or int(vendor.group(1), 16) != 0x1002:
+        return None
+    selected_device = int(device.group(1), 16)
+    matching = [
+        item for item in devices
+        if item.get("device_id") is not None
+        and int(item["device_id"], 16) == selected_device
+    ]
+    return matching[0]["pci"] if len(matching) == 1 else None
 
 
 def _selected_pci(devices: list[dict], *, env: dict[str, str]) -> str | None:
@@ -155,6 +195,9 @@ def _selected_pci(devices: list[dict], *, env: dict[str, str]) -> str | None:
         secondary = [x for x in devices if not x["boot_vga"]]
         if len(secondary) == 1:
             return secondary[0]["pci"]
+    vulkan_pci = _vulkan_default_pci(devices)
+    if vulkan_pci is not None:
+        return vulkan_pci
     primary = [x for x in devices if x["boot_vga"]]
     if len(primary) == 1:
         return primary[0]["pci"]
