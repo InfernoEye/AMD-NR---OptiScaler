@@ -64,6 +64,8 @@ def inspect_pe(path: Path) -> dict:
         if optional_size < directory_offset + 16:
             raise PeFormatError("Missing PE import directory.")
         num_directories = u32(optional + directory_count)
+        export_rva = u32(optional + directory_offset) if num_directories > 0 else 0
+        export_size = u32(optional + directory_offset + 4) if num_directories > 0 else 0
         import_rva = u32(optional + directory_offset + 8) if num_directories > 1 else 0
         import_size = u32(optional + directory_offset + 12) if num_directories > 1 else 0
         section_table = optional + optional_size
@@ -137,6 +139,19 @@ def inspect_pe(path: Path) -> dict:
             if not terminated:
                 raise PeFormatError("PE import descriptors have no terminator.")
 
+        exports = []
+        if export_rva and export_size:
+            if export_size < 40:
+                raise PeFormatError("Truncated export directory.")
+            export_dir = read(at_rva(export_rva, 40), 40)
+            number_of_names = struct.unpack_from("<I", export_dir, 24)[0]
+            names_rva = struct.unpack_from("<I", export_dir, 32)[0]
+            if number_of_names > MAX_IMPORT_SYMBOLS:
+                raise PeFormatError("PE export name count exceeds bounded limit.")
+            for i in range(number_of_names):
+                pointer = u32(at_rva(names_rva + i * 4, 4))
+                exports.append(name(pointer))
+
         sha = hashlib.sha256()
         stream.seek(0)
         while chunk := stream.read(1024 * 1024):
@@ -145,6 +160,7 @@ def inspect_pe(path: Path) -> dict:
         "path": str(path.resolve()), "sha256": sha.hexdigest(), "size_bytes": size,
         "architecture": "x86_64" if magic == 0x20b else "x86",
         "imports": imports, "import_dlls": [item["dll"] for item in imports],
+        "exports": exports,
         "import_count": symbol_total,
         "limitation": "Static PE imports only; dynamically resolved or delay-loaded APIs are not enumerated.",
         "executed": False, "game_files_modified": False,
