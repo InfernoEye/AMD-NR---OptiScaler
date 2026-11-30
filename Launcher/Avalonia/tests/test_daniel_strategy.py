@@ -5,6 +5,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import daniel_strategy as ds
+import community_bridge as bridge
 
 
 class StrategyTests(unittest.TestCase):
@@ -34,6 +35,18 @@ class StrategyTests(unittest.TestCase):
     def test_invalid_is_not_accepted(self):
         with self.assertRaises(ds.RuntimeUnavailable):
             ds.resolve("../0.6.0", ("0.6.0",))
+
+    def test_launcher_resolves_latest_before_staging(self):
+        host, selected = bridge.validate_pair(bridge.DEFAULT_HOST_VERSION, "latest")
+        self.assertEqual(host, bridge.DEFAULT_HOST_VERSION)
+        self.assertEqual(selected, "0.6.0")
+
+    def test_launcher_catalog_offers_latest(self):
+        self.assertIn("latest", bridge.compatible_runtimes(bridge.DEFAULT_HOST_VERSION))
+
+    def test_launcher_rejects_neuralhub_without_strategy(self):
+        with self.assertRaises(ds.RuntimeUnavailable):
+            bridge.validate_pair(bridge.DEFAULT_HOST_VERSION, "0.9.0")
 
     def test_lmxxf_is_preserved(self):
         self.assertEqual(ds.resolve("lmxxf", ("lmxxf",))[1].kind, "lmxxf")
