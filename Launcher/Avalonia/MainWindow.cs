@@ -2469,6 +2469,9 @@ public sealed class MainWindow : Window
                         neuralHubReadiness.Text =
                             "Original setup: " + (Has("official_setup_verified") ? "verified" : "missing") +
                             " · host: " + (Has("staged_host_available") ? "staged" : "missing") +
+                            "\nHost gfx1030 code objects: " +
+                            (Has("gfx1030_host_code_objects_present")
+                             ? "detected (not executed)" : "not verified") +
                             "\nOwned DLSS NR input: " +
                             (Has("owned_nr_model_available") ? "staged" + versionText : "missing") +
                             " · HIP7 bridge: " +
