@@ -32,6 +32,58 @@ class NeuralHubSourceTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
+    def test_original_setup_stages_intact_through_launcher(self):
+        setup = self.source / "NeuralHub_v0.9.0_setup.exe"
+        original = b"MZ" + b"official-setup-fixture" * 24
+        setup.write_bytes(original)
+        with patch.object(nh, "inspect_pe") as inspect:
+            info = nh.inventory(setup)
+            self.assertEqual(info["source_kind"], "original_setup_executable")
+            self.assertEqual(info["staged_filename"], "NeuralHub_v0.9.0_setup.exe")
+            self.assertFalse(info["installable"])
+            self.assertFalse(info["runtime_version_verified"])
+            self.assertFalse(info["vendor_code_executed"])
+            inspect.assert_not_called()
+        cache = self.root / "private_cache"
+        with (patch.object(bridge, "cache_dir", return_value=cache),
+              patch.object(sys, "argv",
+                           ["amdnr_launcher", "--neuralhub-host-prepare", str(setup)])):
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                self.assertEqual(launcher.main(), 0)
+        result = json.loads(output.getvalue())
+        self.assertEqual(result["source_kind"], "original_setup_executable")
+        self.assertTrue(result["prepared"])
+        self.assertFalse(result["installable"])
+        staged = Path(result["location"])
+        self.assertEqual((staged / setup.name).read_bytes(), original)
+        self.assertEqual(setup.read_bytes(), original)
+        receipt = json.loads((staged / nh.RECEIPT).read_text())
+        self.assertEqual(receipt["source_kind"], "original_setup_executable")
+        self.assertEqual(receipt["host_sha256"], nh._digest(setup))
+        self.assertEqual(sorted(x.name for x in staged.iterdir()), [nh.RECEIPT, setup.name])
+        again = nh.prepare(setup, cache / "neuralhub-runtime-source")
+        self.assertTrue(again["reused"])
+        (staged / setup.name).write_bytes(b"tampered")
+        with self.assertRaisesRegex(ValueError, "modified or incomplete"):
+            nh.prepare(setup, cache / "neuralhub-runtime-source")
+
+    def test_original_setup_rejects_non_pe_or_symlink(self):
+        setup = self.source / "NeuralHub_v0.9.0_setup.exe"
+        setup.write_bytes(b"no" + b"x" * 120)
+        with self.assertRaisesRegex(ValueError, "Windows PE"):
+            nh.inventory(setup)
+        setup.unlink()
+        setup.symlink_to(self.host)
+        with self.assertRaisesRegex(ValueError, "regular"):
+            nh.inventory(setup)
+
+    def test_invalid_installer_version_is_not_mislabeled_as_09(self):
+        setup = self.source / "NeuralHub_v0.8.0_setup.exe"
+        setup.write_bytes(b"MZ" + b"foo" * 40)
+        with self.assertRaisesRegex(ValueError, "neuralhub_host.dll"):
+            nh.inventory(setup)
+
     def test_inventory_is_read_only(self):
         result = nh.inventory(self.host)
         self.assertEqual(result["runtime"], "0.9.0")
