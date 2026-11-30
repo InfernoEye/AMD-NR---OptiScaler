@@ -161,6 +161,38 @@ loopback. This is a practical path around the broken Wine compositor
 missing CDP target, and model import are still unverified on this AMD
 system. A real rendering frame from Daniel 0.9 is not yet demonstrated.
 
+### Alternative WebView2 compatibility mode (actual UI white; CDP port refused)
+
+The user's WebView2 runtime version 158.0.4370.45 creates the real
+NeuralHub manager window but displays an entirely white surface under
+Wine. Turning off Chromium GPU flags and using X11 did not fix the
+image. An opt-in local CDP mirror also failed because **nothing
+listened** on port 19327; contemporary WebView2 150+ versions have a
+reported remote-debugging port regression. Do not equate opening an
+empty manager window or process exit 0 with working import.
+
+The isolated lab setup already pins `msedgewebview2.exe` to **Windows
+8** (which is one supported Wine workaround), so it is worth testing
+the other documented older target, **Windows 7**, without altering the
+global Wine version or Steam prefixes. The opt-in launcher flag below
+requires that Win8 baseline in the isolated lab, applies Win7 to the
+WebView2.exe **app-specific** registry key, runs the original NeuralHub
+manager, then restores Win8 on exit:
+
+```sh
+python3 Launcher/Avalonia/amdnr_launcher.py --neuralhub-lab-manager \\
+  --neuralhub-native-cabinet "$HOME/Pobrane/cabinet.dll" \\
+  --neuralhub-manager-x11 --neuralhub-webview-win7 \\
+  --neuralhub-approve-vendor-execution \\
+  --neuralhub-acknowledge-host-access
+```
+
+This is unverified on the user's machine. Windows 7 changes browser
+compatibility behavior, not the AMD HIP neural inference backend; it
+does not guarantee a visible interface. The live original host and
+a compatible 310.9.16.0 CC-eligible NR DLL are **staged**, but no
+proprietary model import or neural-rendered frame is yet confirmed.
+
 NeuralHub's Steam game scan previously aborted at 100,000 directory
 entries in large asset trees before it could find an owned NR DLL.
 The read-only scanner now avoids common asset/cache trees, allows up
