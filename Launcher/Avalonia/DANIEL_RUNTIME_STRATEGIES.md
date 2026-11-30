@@ -120,6 +120,55 @@ UI, **not** the Daniel HIP neural-rendering compute backend. A white
 window may persist if Wine's WebView2 DirectComposition/API support is
 incomplete; no successful UI rendering or model import is claimed.
 
+### Functional Linux view for the real manager page despite blank Wine window
+
+The official WebView2 host continues to show an entirely white window
+even after X11 and software-rendering flags. Wine bug 59370 documents
+that the WebView2 renderer may produce a **nonblank Chrome DevTools
+Protocol screenshot** while its DirectComposition/SharedImage handoff
+to the Wine window presents only white. Rather than fabricating a
+replacement UI or model-import protocol, the launcher now has an
+**opt-in local CDP browser mirror**. This sends mouse and keyboard
+events back to the *actual publisher WebView2 renderer*, retaining its
+own native Tauri/backend handlers.
+
+Terminal 1, start original manager with local-only browser inspection:
+
+```sh
+python3 Launcher/Avalonia/amdnr_launcher.py --neuralhub-lab-manager \\
+  --neuralhub-native-cabinet "$HOME/Pobrane/cabinet.dll" \\
+  --neuralhub-manager-x11 --neuralhub-webview-debug-port 19327 \\
+  --neuralhub-approve-vendor-execution \\
+  --neuralhub-acknowledge-host-access
+```
+
+Terminal 2, while it runs, start the **local** real-page mirror:
+
+```sh
+python3 Launcher/Avalonia/tools/neuralhub09_webview_mirror.py --cdp-port 19327
+```
+
+The mirror prints and opens a localhost URL with a random URL token.
+It requests real CDP `Page.captureScreenshot` frames, maps browser
+clicks, wheel and keyboard input to CDP `Input.*` on the real page.
+It has no replacement fake model buttons or injected privileged JS.
+It uses only Python stdlib and binds both endpoints to 127.0.0.1.
+The DevTools port is **privileged and unauthenticated** for other local
+processes: only enable on a trusted local machine for this experiment,
+close the app and mirror afterward, never expose either port outside
+loopback. This is a practical path around the broken Wine compositor
+**if** the original Chromium renderer is healthy; a blank CDP image,
+missing CDP target, and model import are still unverified on this AMD
+system. A real rendering frame from Daniel 0.9 is not yet demonstrated.
+
+NeuralHub's Steam game scan previously aborted at 100,000 directory
+entries in large asset trees before it could find an owned NR DLL.
+The read-only scanner now avoids common asset/cache trees, allows up
+to 1,000,000 entries and explicitly distinguishes an incomplete scan
+from a completed scan with no compatible DLSS 5 NR DLL. It does not
+create model data or substitute for proprietary vendor import.
+
+
 
 
 **Crucial limit:** A completed GUI session is not an independently
