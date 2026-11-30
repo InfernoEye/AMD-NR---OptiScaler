@@ -39,6 +39,8 @@ class NeuralHubSourceTests(unittest.TestCase):
         self.assertEqual(result["host_imports"], ["amdhip64_7.dll", "amdxc64.dll"])
         self.assertEqual(len(result["companions"]), 1)
         self.assertFalse(result["installable"])
+        self.assertFalse(result["runtime_version_verified"])
+        self.assertFalse(result["publisher_signature_verified"])
         self.assertFalse(result["vendor_code_executed"])
         self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["source"])
 
@@ -65,6 +67,15 @@ class NeuralHubSourceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "modified or incomplete"):
             nh.prepare(self.host, destination)
         self.assertEqual((staged / "neuralhub_host.dll").read_bytes(), b"tampered")
+
+    def test_cache_rejects_untracked_files(self):
+        cache = self.root / "private_cache"
+        result = nh.prepare(self.host, cache)
+        staged = Path(result["location"])
+        (staged / "unexpected.dll").write_bytes(b"not in manifest")
+        with self.assertRaisesRegex(ValueError, "modified or incomplete"):
+            nh.prepare(self.host, cache)
+        self.assertTrue((staged / "unexpected.dll").exists())
 
     def test_rejects_symlink_host(self):
         link = self.root / "neuralhub_host.dll"
