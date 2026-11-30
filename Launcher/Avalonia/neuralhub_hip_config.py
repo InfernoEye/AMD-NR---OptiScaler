@@ -100,6 +100,37 @@ def _write_atomic(path: Path, data: bytes) -> None:
             pending.unlink(missing_ok=True)
 
 
+def settings_for_prefix(prefix: Path) -> Path:
+    """Find the vendor-global LocalAppData config within a chosen Proton prefix.
+
+    Never guess between Windows user profiles or follow symlinks. An absent
+    vendor installation is a guided prerequisite, not a reason to create a
+    fake NeuralHub runtime in a game's prefix.
+    """
+    prefix = Path(prefix).expanduser().absolute()
+    users = prefix / "drive_c/users"
+    if prefix.is_symlink() or users.is_symlink() or not users.is_dir():
+        raise ValueError("Selected Proton prefix has no safe drive_c/users directory.")
+    profiles = list(users.iterdir())
+    if len(profiles) > 64:
+        raise ValueError("Too many Windows user profiles in the prefix.")
+    matches = []
+    for user in profiles:
+        if user.name.casefold() in {"public", "default", "default user", "all users"}:
+            continue
+        if user.is_symlink() or not user.is_dir():
+            continue
+        local = user / "AppData/Local"
+        vendor = local / "Danielblnc/NeuralHub"
+        if (not local.is_symlink() and not vendor.is_symlink()
+                and vendor.is_dir() and not vendor.parent.is_symlink()):
+            matches.append(vendor / "settings.ini")
+    if len(matches) != 1:
+        raise ValueError(
+            "Cannot unambiguously locate NeuralHub's global settings in the selected Proton prefix.")
+    return matches[0]
+
+
 def apply(settings: Path, journal: Path, *, approved: bool = False) -> dict:
     """Write HIP configuration only after explicit approval, journaling first."""
     if not approved:
