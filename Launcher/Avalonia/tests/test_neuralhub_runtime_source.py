@@ -233,6 +233,60 @@ class NeuralHubSourceTests(unittest.TestCase):
         self.assertEqual(json.loads(output.getvalue())["source_origin"],
                          "isolated_vendor_proton_lab")
 
+    def test_vendor_lab_requires_approval_before_download_or_execution(self):
+        from tools import neuralhub09_persistent_proton_lab as lab
+        with (patch.object(nh, "fetch_official_setup") as download,
+              patch.object(lab, "execute") as execute):
+            for approved, host_access in ((False, False), (True, False), (False, True)):
+                with self.subTest(approved=approved, host_access=host_access):
+                    with self.assertRaisesRegex(ValueError, "approval"):
+                        nh.execute_official_setup_in_lab(
+                            self.root / "private_cache", self.root / "proton",
+                            approved=approved, acknowledge_host_access=host_access)
+            download.assert_not_called()
+            execute.assert_not_called()
+
+    def test_vendor_lab_executes_only_pinned_source_and_imports_host(self):
+        from tools import neuralhub09_persistent_proton_lab as lab
+        proton = self.root / "proton"
+        proton.write_text("test runner")
+        approved_report = {"status": "setup_test_completed", "inventory": {}}
+        staged = {"prepared": True, "receipt": str(self.root / "staged.json")}
+        with (patch.object(nh, "fetch_official_setup", return_value=self.host) as download,
+              patch.object(lab, "execute", return_value=approved_report) as execute,
+              patch.object(nh, "prepare_host_from_proton_lab", return_value=staged) as importer):
+            result = nh.execute_official_setup_in_lab(
+                self.root / "private_cache", proton,
+                approved=True, acknowledge_host_access=True)
+        self.assertEqual(download.call_count, 1)
+        execute.assert_called_once_with(self.host, proton, 300)
+        importer.assert_called_once_with(self.root / "private_cache")
+        self.assertTrue(result["host_staged"])
+        self.assertFalse(result["installable"])
+        self.assertTrue(result["vendor_code_executed"])
+        self.assertFalse(result["game_files_modified_by_launcher"])
+
+    def test_vendor_lab_failed_setup_never_claims_host_or_install(self):
+        from tools import neuralhub09_persistent_proton_lab as lab
+        with (patch.object(nh, "fetch_official_setup", return_value=self.host),
+              patch.object(lab, "execute",
+                           return_value={"status": "setup_test_timeout"}) as execute,
+              patch.object(nh, "prepare_host_from_proton_lab") as importer):
+            result = nh.execute_official_setup_in_lab(
+                self.root / "private_cache", self.root / "proton",
+                approved=True, acknowledge_host_access=True)
+        self.assertEqual(result["status"], "setup_test_timeout")
+        self.assertFalse(result["host_staged"])
+        importer.assert_not_called()
+
+    def test_launcher_vendor_lab_action_requires_explicit_approval_flags(self):
+        with patch.object(sys, "argv",
+                          ["amdnr_launcher", "--neuralhub-lab-setup-proton", str(self.root / "proton")]):
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                self.assertEqual(launcher.main(), 1)
+        self.assertIn("approval", json.loads(output.getvalue())["error"])
+
     def test_inventory_is_read_only(self):
         result = nh.inventory(self.host)
         self.assertEqual(result["runtime"], "0.9.0")
