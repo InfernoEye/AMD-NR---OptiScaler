@@ -31,6 +31,24 @@ A strategy becomes selectable only when its assets, host API, graphics/HIP
 path and transactional installer are tested. A new upstream release alone
 cannot enable a strategy.
 
+## Evidence-based NeuralHub host import inspection
+
+The optional read-only PE inspector under
+`Launcher/Avalonia/tools/neuralhub_pe_imports.py` parses the official user's
+`neuralhub_host.dll` import table without loading the Windows library:
+
+```sh
+python3 Launcher/Avalonia/tools/neuralhub09_game_preflight.py \\
+  --exe /path/to/Game-Win64-Shipping.exe \\
+  --host-dll /path/to/neuralhub_host.dll
+```
+
+The `neuralhub_host_imports` field includes DLL names, imported symbols,
+static HIP functions, SHA-256, and whether `amdxc64.dll` appears among
+static imports. A missing static import does **not** establish that the API is
+unused: delayed or dynamically resolved functions are not enumerated, and
+none of this validates provenance, GPU interop, or runtime compatibility.
+
 ## Engineering follow-up for NeuralHub 0.9
 
 1. Complete hardware validation of the seven existing experimental HIP API forwards in PR #2, including Wine/Unixlib ABI, texture data, pitched allocations and copies. Do not install a competing HIP DLL.
