@@ -2848,6 +2848,10 @@ def main() -> int:
     parser.add_argument("--recover-transaction", action="store_true", help="Restore crash-recovery snapshot with strict hash checks")
     parser.add_argument("--try-next-proxy", action="store_true", help="Switch clean managed proxy to next unoccupied DLL alias")
     parser.add_argument("--uninstall", action="store_true", help="Uninstall and restore backups")
+    parser.add_argument("--neuralhub-lab-hip-config", action="store_true",
+                        help="Set HIP compute in original NeuralHub's isolated Proton lab, journaling prior INI")
+    parser.add_argument("--neuralhub-lab-hip-restore", action="store_true",
+                        help="Restore the exact previous original NeuralHub HIP setting in isolated Proton lab")
     parser.add_argument("--neuralhub-lab-setup-proton", type=Path, metavar="PROTON",
                         help="Run pinned original NeuralHub 0.9 setup in a separate Proton prefix, never in the game")
     parser.add_argument("--neuralhub-approve-vendor-execution", action="store_true",
@@ -2904,11 +2908,14 @@ def main() -> int:
     parser.add_argument("--alias", default="dxgi.dll", choices=ALIASES)
     args = parser.parse_args()
     if (args.neuralhub_official_prepare or args.neuralhub_lab_import
+            or args.neuralhub_lab_hip_config or args.neuralhub_lab_hip_restore
             or args.neuralhub_lab_setup_proton is not None
             or args.neuralhub_host_inventory is not None
             or args.neuralhub_host_prepare is not None):
         if sum((bool(args.neuralhub_official_prepare),
                 bool(args.neuralhub_lab_import),
+                bool(args.neuralhub_lab_hip_config),
+                bool(args.neuralhub_lab_hip_restore),
                 args.neuralhub_lab_setup_proton is not None,
                 args.neuralhub_host_inventory is not None,
                 args.neuralhub_host_prepare is not None)) != 1:
@@ -2921,6 +2928,11 @@ def main() -> int:
             elif args.neuralhub_lab_import:
                 import community_bridge
                 result = neuralhub.prepare_host_from_proton_lab(community_bridge.cache_dir())
+            elif args.neuralhub_lab_hip_config:
+                result = neuralhub.configure_isolated_lab_hip(
+                    approved=args.neuralhub_approve_vendor_execution)
+            elif args.neuralhub_lab_hip_restore:
+                result = neuralhub.restore_isolated_lab_hip()
             elif args.neuralhub_lab_setup_proton is not None:
                 import community_bridge
                 result = neuralhub.execute_official_setup_in_lab(
