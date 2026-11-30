@@ -37,6 +37,32 @@ class NeuralHub09GamePreflightTests(unittest.TestCase):
             self.assertFalse(report["game_files_modified"])
             self.assertFalse(report["steam_modified"])
 
+    def test_optional_host_static_imports_are_reported_but_not_approved(self):
+        with tempfile.TemporaryDirectory() as work:
+            exe = Path(work) / "Game.exe"
+            exe.write_bytes(b"MZguest")
+            host = Path(work) / "neuralhub_host.dll"
+            host.write_bytes(b"MZfake")
+            expected = {
+                "path": str(host), "import_dlls": ["amdhip64_7.dll", "amdxc64.dll"],
+                "imports": [
+                    {"dll": "amdhip64_7.dll", "symbols": ["hipCreateTextureObject"]},
+                    {"dll": "amdxc64.dll", "symbols": ["AmdGetDriverVersion"]},
+                ],
+            }
+            with (patch.object(probe.amdnr_launcher, "installation_report",
+                               return_value={"installed": False}),
+                  patch.object(probe.community_bridge, "status",
+                               return_value={"prepared": False, "experimental_hip7": False}),
+                  patch.object(probe, "inspect_pe", return_value=expected.copy()) as inspect):
+                report = probe.assess(exe, host_dll=host)
+            inspect.assert_called_once_with(host)
+            self.assertTrue(report["neuralhub_host_imports"]["requires_windows_amd_driver_statically"])
+            self.assertEqual(report["neuralhub_host_imports"]["static_hip_functions"],
+                             ["hipCreateTextureObject"])
+            self.assertEqual(report["status"], "blocked_for_automatic_install")
+            self.assertTrue(report["read_only"])
+
     def test_local_installer_header_and_checksum_never_verify_provenance(self):
         with tempfile.TemporaryDirectory() as work:
             path = Path(work) / "NeuralHub_v0.9.0_setup.exe"
