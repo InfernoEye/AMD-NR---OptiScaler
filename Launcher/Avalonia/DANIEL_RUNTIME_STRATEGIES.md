@@ -3,6 +3,54 @@
 This is the source-of-truth contract for the reviewed bridge version selector in
 `Launcher/Avalonia/community_bridge.py`.
 
+## Real Daniel 0.6 acceptance — not another HIP-only smoke
+
+For the existing RX 6900 XT (gfx1030), start with **Daniel 0.6.0**, not
+NeuralHub 0.9. The pinned upstream AMDNR-Linux source already includes a
+720-frame NGX/FSR2 **released-host** validation with baseline NR off and
+Daniel 0.6 on. It requires completed pass jobs and actual output changes;
+this is the shortest credible GPU test before touching Subnautica 2.
+
+Run from the root of this PR branch, after preparing the normal (not HIP7
+experimental) Daniel 0.6.0 community package with the launcher:
+
+```sh
+python3 Launcher/Avalonia/tools/daniel_host_acceptance.py \
+  --runtime 0.6.0 \
+  --proton "$HOME/.steam/root/compatibilitytools.d/Proton-Wineland Latest/proton"
+```
+
+This command uses the **verified package**, original publisher tests in the
+checksum-pinned AMDNR-Linux 0.3.7 source, and a new private workspace. It
+copies the upstream test sources and fixes **only the private test compiler
+script's two hardcoded gfx1201 targets** to the GPU architecture that local
+ROCm/DRM/Vulkan actually reports. It does **not** rebuild Daniel's proprietary
+runtime or patch the installed game. The full upstream suite runs in a
+disposable Proton prefix (and may take significant time). It requires ROCm's
+`hipcc`, mingw-w64, Vulkan/Wine/D3D12 development headers and an existing
+Proton 11 installation as upstream specifies. The command keeps the
+`results.json`, `host-pipeline-baseline.log`, `host-pipeline-daniel.log`,
+`amd_presr-host-daniel.log`, and frame outputs under
+`~/.cache/amdnr-linux/community-bridge/0.3.7/acceptance-runs/daniel-*/`.
+
+**Success requires** upstream PASS plus fresh baseline and Daniel host-pipeline
+test entries, each with a genuine PASS log and zero process exit, and finite
+materially different Daniel frame output. A missing, skipped, crashed or
+unchanged Daniel result fails. The output JSON includes the exact evidence
+folder, GPU target and pixel-difference metrics. This is stronger than the
+standalone HIP7 launch probes, but still does not prove a specific game works.
+
+**After that passes**, launch Subnautica 2 *through Steam using its existing
+compatdata and verified community wrapper* and verify active neural passes,
+composed outputs and visual quality in a real gameplay scene. Do not edit the
+working Daniel 0.6 game installation or its Proton prefix while this isolated
+acceptance test runs. A synthetic host pass must never be renamed "game
+working" until the player confirms the live result.
+
+If validation fails, use the saved `results.json` and the failing per-stage
+logs to fix the specific HIP/D3D12/host step. Do not switch to 0.9 or add
+new diagnostic gates merely because this test fails.
+
 ## User workflow
 
 The user chooses **Latest compatible** or a specific Daniel version. The
