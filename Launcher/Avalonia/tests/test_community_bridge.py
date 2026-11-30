@@ -649,10 +649,57 @@ class BridgeTests(unittest.TestCase):
             self.assertIn(bridge._HIP_GENERATOR_SENTINEL, generator.read_text())
             return subprocess.CompletedProcess(_command, 0, stdout="ok", stderr="")
 
-        with patch.object(bridge.subprocess, "run", side_effect=build):
+        with (patch.object(bridge.subprocess, "run", side_effect=build),
+              patch("tools.neuralhub_pe_imports.inspect_pe",
+                    return_value={"architecture": "x86_64", "exports": [
+                        name for name, _, _ in bridge.NEURALHUB_HIP_EXPORTS]})):
             result = bridge.rebuild_private_hip7_bridge(src)
         self.assertEqual(result["source"], "locally_compiled_experimental")
         self.assertEqual(generator.read_bytes(), original)
+
+    def test_hip7_build_refuses_missing_actual_windows_exports(self):
+        src = self._fake_verified_bridge_source()
+        expected_manifest = (src / "BINARY-SHA256SUMS").read_bytes()
+        original_dll = (src / bridge._HIP_BRIDGE_BINARIES[0]).read_bytes()
+        original_generator = (src / "linux/bridge/generate.py").read_bytes()
+
+        def build(_command, **kwargs):
+            output = Path(kwargs["env"]["AMDNR_BUILD_DIR"])
+            for name in bridge._HIP_BRIDGE_BINARIES:
+                target = output / Path(name).relative_to("linux/build")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes((b"MZ" if name.endswith(".dll")
+                                    else b"\\x7fELF") + b"compiled")
+            return subprocess.CompletedProcess(_command, 0, stdout="ok", stderr="")
+
+        with (patch.object(bridge.subprocess, "run", side_effect=build),
+              patch("tools.neuralhub_pe_imports.inspect_pe",
+                    return_value={"architecture": "x86_64", "exports": [
+                        "hipCreateTextureObject", "hipDestroyTextureObject"]})):
+            with self.assertRaisesRegex(ValueError, "missing required exports"):
+                bridge.rebuild_private_hip7_bridge(src)
+        self.assertEqual((src / bridge._HIP_BRIDGE_BINARIES[0]).read_bytes(), original_dll)
+        self.assertEqual((src / "BINARY-SHA256SUMS").read_bytes(), expected_manifest)
+        self.assertEqual((src / "linux/bridge/generate.py").read_bytes(), original_generator)
+
+    def test_hip7_build_refuses_wrong_windows_architecture(self):
+        src = self._fake_verified_bridge_source()
+
+        def build(_command, **kwargs):
+            output = Path(kwargs["env"]["AMDNR_BUILD_DIR"])
+            for name in bridge._HIP_BRIDGE_BINARIES:
+                target = output / Path(name).relative_to("linux/build")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes((b"MZ" if name.endswith(".dll")
+                                    else b"\\x7fELF") + b"compiled")
+            return subprocess.CompletedProcess(_command, 0, stdout="ok", stderr="")
+
+        with (patch.object(bridge.subprocess, "run", side_effect=build),
+              patch("tools.neuralhub_pe_imports.inspect_pe",
+                    return_value={"architecture": "x86", "exports": [
+                        name for name, _, _ in bridge.NEURALHUB_HIP_EXPORTS]})):
+            with self.assertRaisesRegex(ValueError, "not x64"):
+                bridge.rebuild_private_hip7_bridge(src)
 
     def test_neuralhub_hip_generator_patch_is_idempotent_and_guarded(self):
         src = self.root / "source"
