@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools import neuralhub09_hip_kernel_smoke as smoke
 
 
-class Gfx1030KernelSmokeTests(unittest.TestCase):
+class MultiGpuKernelSmokeTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -33,29 +33,33 @@ class Gfx1030KernelSmokeTests(unittest.TestCase):
         for name in ("hipModuleLoadData", "hipModuleGetFunction", "hipModuleLaunchKernel",
                      "hipDeviceSynchronize", "hipMemcpy", "hipModuleUnload"):
             self.assertIn(name, smoke.GUEST)
-        self.assertIn("hipModuleLoadData(gfx1030 HSACO)", smoke.GUEST)
+        self.assertIn("hipModuleLoadData(selected GPU HSACO)", smoke.GUEST)
         self.assertNotIn('GetProcAddress(h, "hipModuleLoad")', smoke.GUEST)
         self.assertIn("object_size > 16 * 1024 * 1024", smoke.GUEST)
         self.assertIn("host[i] != seed + i * 7u", smoke.GUEST)
-        self.assertIn("amdnr_gfx1030_compute", smoke.KERNEL)
+        self.assertIn("amdnr_hip_compute", smoke.KERNEL)
         self.assertIn("blockIdx.x", smoke.KERNEL)
-        self.assertIn("gfx1030 PE HIP module launch and readback passed", smoke.GUEST)
+        self.assertIn("HIP PE module launch and readback passed", smoke.GUEST)
 
     def test_wrong_gpu_arch_refused_without_compiling(self):
-        with patch.object(smoke.subprocess, "run") as process:
-            with self.assertRaisesRegex(ValueError, "gfx1030"):
+        with (patch.object(smoke.hip_gpu_arch, "discover",
+                           return_value=("gfx1030",)),
+              patch.object(smoke.subprocess, "run") as process):
+            with self.assertRaisesRegex(ValueError, "not reported"):
                 smoke.probe(self.proton, self.package, gpu_arch="gfx1100")
             process.assert_not_called()
 
     def test_bridge_verification_occurs_before_any_compiler(self):
-        with (patch.object(smoke, "verify_package", side_effect=ValueError("not verified")),
+        with (patch.object(smoke.hip_gpu_arch, "discover", return_value=("gfx1030",)),
+              patch.object(smoke, "verify_package", side_effect=ValueError("not verified")),
               patch.object(smoke.subprocess, "run") as process):
             with self.assertRaisesRegex(ValueError, "not verified"):
                 smoke.probe(self.proton, self.package)
             process.assert_not_called()
 
     def test_missing_toolchain_fails_before_subprocess(self):
-        with (patch.object(smoke, "verify_package",
+        with (patch.object(smoke.hip_gpu_arch, "discover", return_value=("gfx1030",)),
+              patch.object(smoke, "verify_package",
                            return_value=(self.dll, self.unix, self.hip)),
               patch.object(smoke.shutil, "which", return_value=None),
               patch.object(smoke.subprocess, "run") as process):
@@ -86,7 +90,8 @@ class Gfx1030KernelSmokeTests(unittest.TestCase):
         return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
     def test_successful_guest_stage_is_hardware_gate_not_neuralhub_success(self):
-        with (patch.object(smoke, "verify_package",
+        with (patch.object(smoke.hip_gpu_arch, "discover", return_value=("gfx1030",)),
+              patch.object(smoke, "verify_package",
                            return_value=(self.dll, self.unix, self.hip)),
               patch.object(smoke.shutil, "which", return_value="/usr/bin/hipcc"),
               patch.object(smoke.subprocess, "run", side_effect=self._fake_subprocess) as run):
@@ -105,7 +110,8 @@ class Gfx1030KernelSmokeTests(unittest.TestCase):
             if command[0] == "winegcc":
                 Path(command[command.index("-o") + 1]).write_bytes(b"MZfake")
             return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
-        with (patch.object(smoke, "verify_package",
+        with (patch.object(smoke.hip_gpu_arch, "discover", return_value=("gfx1030",)),
+              patch.object(smoke, "verify_package",
                            return_value=(self.dll, self.unix, self.hip)),
               patch.object(smoke.shutil, "which", return_value="/usr/bin/hipcc"),
               patch.object(smoke.subprocess, "run", side_effect=fake_process)):
