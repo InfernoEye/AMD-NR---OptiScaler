@@ -2,6 +2,7 @@
 from pathlib import Path
 import sys
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -25,6 +26,87 @@ Agent 5
 """
         self.assertEqual(arches.parse_rocminfo(report),
                          ("gfx1030", "gfx1100", "gfx1201"))
+
+    def _render_node(self, drm, devices, node, bdf, primary):
+        physical = devices / bdf
+        physical.mkdir(parents=True, exist_ok=True)
+        (physical / "vendor").write_text("0x1002\n")
+        (physical / "boot_vga").write_text("1\n" if primary else "0\n")
+        link = drm / node
+        link.mkdir(parents=True)
+        (link / "device").symlink_to(physical, target_is_directory=True)
+
+    def test_automatic_gpu_matches_primary_pci_to_rocm_agent(self):
+        report = """
+Agent 1
+  Name: x86-64
+  Device Type: CPU
+Agent 2
+  Name: gfx1030
+  Device Type: GPU
+  BDFID: 256
+Agent 3
+  Name: gfx1100
+  Device Type: GPU
+  BDFID: 768
+"""
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            drm = root / "drm"
+            drm.mkdir()
+            physical = root / "pci"
+            self._render_node(drm, physical, "renderD128", "0000:01:00.0", False)
+            self._render_node(drm, physical, "renderD129", "0000:03:00.0", True)
+            with patch.object(arches.subprocess, "run",
+                              return_value=subprocess.CompletedProcess(
+                                  ["rocminfo"], 0, report, "")):
+                result = arches.select_local_gpu(drm_root=drm, env={})
+        self.assertEqual(result["arch"], "gfx1100")
+        self.assertEqual(result["pci"], "0000:03:00.0")
+        self.assertEqual(result["selection"], "linux_drm_rocm_pci_match")
+
+    def test_dri_prime_automatically_selects_discrete_secondary_gpu(self):
+        report = """
+Agent 2
+  Name: gfx1030
+  Device Type: GPU
+  BDFID: 256
+Agent 3
+  Name: gfx1201
+  Device Type: GPU
+  BDFID: 768
+"""
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            drm = root / "drm"
+            drm.mkdir()
+            pci = root / "pci"
+            self._render_node(drm, pci, "renderD128", "0000:01:00.0", True)
+            self._render_node(drm, pci, "renderD129", "0000:03:00.0", False)
+            with patch.object(arches.subprocess, "run",
+                              return_value=subprocess.CompletedProcess(
+                                  ["rocminfo"], 0, report, "")):
+                result = arches.select_local_gpu(drm_root=drm, env={"DRI_PRIME": "1"})
+        self.assertEqual(result["arch"], "gfx1201")
+        self.assertEqual(result["pci"], "0000:03:00.0")
+
+    def test_unmatched_gpu_is_error_not_silent_device_zero(self):
+        report = """
+Agent 2
+  Name: gfx1030
+  Device Type: GPU
+  BDFID: 256
+"""
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            drm = root / "drm"
+            drm.mkdir()
+            self._render_node(drm, root / "pci", "renderD128", "0000:03:00.0", True)
+            with patch.object(arches.subprocess, "run",
+                              return_value=subprocess.CompletedProcess(
+                                  ["rocminfo"], 0, report, "")):
+                with self.assertRaisesRegex(ValueError, "does not match"):
+                    arches.select_local_gpu(drm_root=drm, env={})
 
     def test_multi_family_exact_target_acceptance(self):
         for gpu in ("gfx906", "gfx908", "gfx90a", "gfx942",
