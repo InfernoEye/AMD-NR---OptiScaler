@@ -143,7 +143,6 @@ def _selected_pci(devices: list[dict], *, env: dict[str, str]) -> str | None:
         return devices[0]["pci"]
     prime = env.get("DRI_PRIME", "").strip()
     if prime.startswith("pci-"):
-        parts = prime[4:].replace("_", ":").rsplit(":", 1)
         # Mesa's DRI_PRIME=pci-0000_03_00_0 has '_' as the function
         # separator; retain this format instead of guessing other strings.
         raw = prime[4:].split("_")
@@ -189,9 +188,10 @@ def select_local_gpu(*, rocminfo: str = "rocminfo",
         raise ValueError("Cannot match multiple ROCm GPUs to graphics PCI devices.")
     physical = _amd_render_nodes(drm_root)
     if len(agents) == 1 and len(physical) <= 1:
+        if physical and physical[0]["bdf_short"] != agents[0]["bdf_short"]:
+            raise ValueError("The ROCm HIP GPU does not match the Linux graphics PCI device.")
         return {"arch": agents[0]["arch"],
-                "pci": physical[0]["pci"] if physical and
-                physical[0]["bdf_short"] == agents[0]["bdf_short"] else None,
+                "pci": physical[0]["pci"] if physical else None,
                 "selection": "sole_rocm_gpu"}
     chosen_pci = _selected_pci(physical, env=environment)
     if chosen_pci is None:
