@@ -49,6 +49,30 @@ static imports. A missing static import does **not** establish that the API is
 unused: delayed or dynamically resolved functions are not enumerated, and
 none of this validates provenance, GPU interop, or runtime compatibility.
 
+## Offline host extraction from publisher-pinned setup
+
+The primary launcher **Prepare NeuralHub 0.9 Sources** action now attempts
+to obtain the actual in-game `neuralhub_host.dll` **without launching the
+publisher's manager**. After verifying the release's original v0.9.0 setup
+SHA-256, it uses system `7z` / `7zz` to stream *only*
+`neuralhub.exe` from the official NSIS archive into a bounded buffer,
+then scans for embedded x64 PE images. Only a PE whose **real export
+table** includes `NeuralHub_HostStart` can be staged using the
+private source receipt/checksum transaction. The tool neither executes
+the setup/manager nor modifies the user's Steam game or Proton prefix.
+Its parser bounds the manager data, number of candidates, PE headers,
+and extracted host image size.
+
+This route is based on the documented Windows **v0.8** manager
+packaging; **the v0.9 packaging is not confirmed identical**.
+If `neuralhub.exe` or the expected embedded host export cannot be
+found, or 7z is unavailable, the launcher continues source preparation
+and explains that the separately approved isolated Proton method remains
+a fallback. No DLL is guessed from names or printable strings, and
+`runtime_version_verified` and `installable` stay false for the
+extracted host. Companion binaries and the real model-data index still
+require proper preparation and validation.
+
 ## Launcher-managed NeuralHub 0.9 source preparation
 
 The native **Install → Daniel 0.9.0** selection first offers
