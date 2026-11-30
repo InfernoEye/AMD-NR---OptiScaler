@@ -1999,6 +1999,17 @@ public sealed class MainWindow : Window
         };
         var state = Text("Checking existing bridge and prepared packages…", 13, ForegroundBrush);
         panel.Children.Add(state);
+        // NeuralHub's official runtime is user-owned and must be prepared from
+        // a real host DLL, never silently replaced by Daniel's 0.6 pass DLLs.
+        // This is preparation only; install remains gated by Linux GPU support.
+        var neuralHubSource = Button("SELECT MY NEURALHUB 0.9 HOST");
+        neuralHubSource.IsVisible = false;
+        panel.Children.Add(neuralHubSource);
+        var neuralHubSourceStatus = Text(
+            "NeuralHub 0.9 needs its original host from an installation you own. " +
+            "Source preparation does not install it into the game.", 12, MutedBrush);
+        neuralHubSourceStatus.IsVisible = false;
+        panel.Children.Add(neuralHubSourceStatus);
         var compilerSource = Text("", 12, MutedBrush);
         var compilerApproval = new CheckBox
         {
@@ -2720,8 +2731,45 @@ public sealed class MainWindow : Window
             finally { syncingInstalledRuntime = false; }
             await Check();
         };
+        neuralHubSource.Click += async (_, _) =>
+        {
+            if (busy || _backend is null) return;
+            var selected = await PickFileAsync(
+                "Select the original NeuralHub 0.9 neuralhub_host.dll from your own installation",
+                new FilePickerFileType("NeuralHub host") { Patterns = new[] { "neuralhub_host.dll" } });
+            if (string.IsNullOrWhiteSpace(selected)) return;
+            busy = true;
+            neuralHubSource.IsEnabled = false;
+            neuralHubSourceStatus.Text = "Checking the host and preparing its original files…";
+            try
+            {
+                var (exit, raw) = await _backend.RunAsync(
+                    new[] { "--neuralhub-host-prepare", selected });
+                if (exit != 0) throw new InvalidOperationException(raw);
+                using var result = JsonDocument.Parse(raw);
+                if (!result.RootElement.GetProperty("prepared").GetBoolean() ||
+                    result.RootElement.GetProperty("installable").GetBoolean())
+                    throw new InvalidOperationException("NeuralHub source preparation did not return a safe receipt.");
+                neuralHubSourceStatus.Text =
+                    "Original NeuralHub 0.9 files are now verified in a private cache. " +
+                    "The game has not been changed. Installation remains unavailable " +
+                    "until the Linux GPU backend passes compatibility validation.";
+            }
+            catch (Exception ex)
+            {
+                neuralHubSourceStatus.Text = "Source preparation stopped: " + ex.Message;
+            }
+            finally
+            {
+                busy = false;
+                neuralHubSource.IsEnabled = true;
+            }
+        };
         runtimePicker.SelectionChanged += async (_, _) =>
         {
+            var isNeuralHub09 = Runtime() == "0.9.0";
+            neuralHubSource.IsVisible = isNeuralHub09;
+            neuralHubSourceStatus.IsVisible = isNeuralHub09;
             if (catalogLoaded && !syncingInstalledRuntime) await Check();
         };
         replaceAddonNow.Click += async (_, _) => await RunInstall(approveReplacement: true);
