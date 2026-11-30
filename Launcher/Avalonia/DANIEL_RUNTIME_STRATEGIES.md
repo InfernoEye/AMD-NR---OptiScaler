@@ -49,6 +49,27 @@ static imports. A missing static import does **not** establish that the API is
 unused: delayed or dynamically resolved functions are not enumerated, and
 none of this validates provenance, GPU interop, or runtime compatibility.
 
+## Launcher-managed NeuralHub 0.9 source preparation
+
+The native **Install → Daniel 0.9.0** selection now exposes **Select my
+NeuralHub 0.9 host** when the user has an original installation. The existing
+file picker lets them select their own `neuralhub_host.dll`. The launcher
+invokes `amdnr_launcher.py --neuralhub-host-prepare`, not a shell command
+the user must run. The backend verifies the 64-bit PE host, bounded `ffx/*.dll`
+companions, and SHA-256 digests, then stages the files atomically in the
+private community cache under a content-addressed folder. No vendor DLL
+is committed, distributed, or installed into the game.
+
+Source preparation is **not** a working NR 0.9 install. It deliberately
+leaves `installable=false`, never modifies Steam, the game, or the user's
+Proton prefix, and never enables the unsupported NeuralHub Linux backend.
+The launcher remains responsible for the future install/repair/rollback
+transaction once the D3D12/HIP host path passes real GPU tests.
+
+The independent AppImage's build now bundles the Python `tools/` modules
+required by the source preparer; source-only unit tests are not sufficient
+to prove packaged AppImage functionality.
+
 ## Engineering follow-up for NeuralHub 0.9
 
 1. Complete hardware validation of the seven existing experimental HIP API forwards in PR #2, including Wine/Unixlib ABI, texture data, pitched allocations and copies. Do not install a competing HIP DLL.
