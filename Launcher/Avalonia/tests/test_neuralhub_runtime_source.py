@@ -287,6 +287,55 @@ class NeuralHubSourceTests(unittest.TestCase):
                 self.assertEqual(launcher.main(), 1)
         self.assertIn("approval", json.loads(output.getvalue())["error"])
 
+    def test_isolated_lab_hip_setting_config_and_rollback(self):
+        from tools import neuralhub09_persistent_proton_lab as lab
+        root = self.root / ".cache/amdnr-linux" / lab.LAB_NAME
+        root.mkdir(parents=True)
+        (root / lab.MARKER_NAME).write_text(json.dumps({
+            "lab": lab.LAB_NAME, "installer_sha256": nh.OFFICIAL_SETUP_SHA256
+        }))
+        vendor = root / "compatdata/pfx/drive_c/users/user/AppData/Local/Danielblnc/NeuralHub"
+        vendor.mkdir(parents=True)
+        (root / "logs").mkdir()
+        settings = vendor / "settings.ini"
+        previous = b"[Compute]\\nBackend=Auto\\n[Other]\\nPreserve=1\\n"
+        settings.write_bytes(previous)
+        with patch.object(lab.Path, "home", return_value=self.root):
+            with self.assertRaisesRegex(ValueError, "approval"):
+                nh.configure_isolated_lab_hip()
+            self.assertEqual(settings.read_bytes(), previous)
+            result = nh.configure_isolated_lab_hip(approved=True)
+            self.assertTrue(result["changed"])
+            self.assertFalse(result["installable"])
+            self.assertFalse(result["game_files_modified"])
+            self.assertIn(b"Backend=HIP", settings.read_bytes())
+            with self.assertRaisesRegex(ValueError, "recovery journal"):
+                nh.configure_isolated_lab_hip(approved=True)
+            back = nh.restore_isolated_lab_hip()
+        self.assertTrue(back["restored"])
+        self.assertEqual(settings.read_bytes(), previous)
+
+    def test_isolated_lab_hip_refuses_unmarked_or_wrong_setup(self):
+        from tools import neuralhub09_persistent_proton_lab as lab
+        root = self.root / ".cache/amdnr-linux" / lab.LAB_NAME
+        root.mkdir(parents=True)
+        (root / lab.MARKER_NAME).write_text(json.dumps({
+            "lab": lab.LAB_NAME, "installer_sha256": "0" * 64
+        }))
+        with patch.object(lab.Path, "home", return_value=self.root):
+            with self.assertRaisesRegex(ValueError, "official pinned"):
+                nh.configure_isolated_lab_hip(approved=True)
+            with self.assertRaisesRegex(ValueError, "official pinned"):
+                nh.restore_isolated_lab_hip()
+
+    def test_launcher_isolated_lab_hip_config_requires_approval_flag(self):
+        with patch.object(sys, "argv",
+                          ["amdnr_launcher", "--neuralhub-lab-hip-config"]):
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                self.assertEqual(launcher.main(), 1)
+        self.assertIn("approval", json.loads(output.getvalue())["error"])
+
     def test_inventory_is_read_only(self):
         result = nh.inventory(self.host)
         self.assertEqual(result["runtime"], "0.9.0")
