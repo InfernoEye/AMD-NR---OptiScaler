@@ -188,7 +188,7 @@ The repository now has
 \`tools/neuralhub09_dcomp_wine_runner.py\`. It never upgrades or replaces
 the user's Proton installation: it creates a complete **independent,
 non-hardlinked prefix clone** named
-\`~/.cache/amdnr-linux/neuralhub09-dcomp-wine-v1/pfx\`, validates the
+\`~/.cache/amdnr-linux/neuralhub09-dcomp-wow64-v2/pfx\`, validates the
 manager executable, uses the selected separately built Wine 11.23 DComp
 implementation, chooses Win11 for the manager while preserving the original
 per-executable Win8 for msedgewebview2.exe, and ensures the fork's
@@ -207,8 +207,15 @@ git clone --depth 1 --branch d2d1-dcomp-11.23 \
   https://github.com/giang17/wine.git \
   "$HOME/neuralhub-wine-dcomp-src"
 cd "$HOME/neuralhub-wine-dcomp-src"
-./configure --prefix="$HOME/.local/opt/wine-neuralhub-dcomp" --enable-win64
-make -j"$(nproc)"
+# The fork REQUIRES both PE architectures; --enable-win64 alone is
+# insufficient and produced syswow64/ntdll.dll c0000135 on the real host.
+# Use a clean, out-of-tree build and a separate installation location.
+mkdir -p "$HOME/neuralhub-wine-dcomp-wow64-build"
+cd "$HOME/neuralhub-wine-dcomp-wow64-build"
+"$HOME/neuralhub-wine-dcomp-src/configure" \\
+  --prefix="$HOME/.local/opt/wine-neuralhub-dcomp-wow64" \\
+  --enable-archs=i386,x86_64
+make -j4
 make install
 \`\`\`
 
@@ -217,14 +224,25 @@ publisher code and host-file access*:
 
 \`\`\`sh
 python3 Launcher/Avalonia/tools/neuralhub09_dcomp_wine_runner.py \
-  --wine "$HOME/.local/opt/wine-neuralhub-dcomp/bin/wine" \
+  --wine "$HOME/.local/opt/wine-neuralhub-dcomp-wow64/bin/wine" \
   --cabinet "$HOME/Pobrane/cabinet.dll" \
   --manager-windows win11 \
   --approve-vendor-execution \
   --acknowledge-host-access
 \`\`\`
 
-Close the NeuralHub GUI to return status JSON. The fork's Wine build may
+Close the NeuralHub GUI to return status JSON. The original single-architecture build was attempted by the
+user. The `windows-version.log` printed two instances of
+`wine: failed to load C:\\windows\\syswow64\\ntdll.dll error c0000135`
+yet `winecfg -v win11` could still leave its subprocess appearing alive.
+The separate clone now uses a **new v2 path** so the previous incompatible
+Wine prefix is never reused. The runner recognizes this exact fatal loader
+signature and returns `dcomp_wine_missing_wow64` instead of proceeding
+to claim it has reached the original NeuralHub manager. Rebuild from
+**clean source/out-of-tree** with `--enable-archs=i386,x86_64` before
+trying the v2 clone.
+
+The fork's Wine build may
 not be compatible with an existing Proton-built prefix clone, and a
 modern WebView2 158 build might still fail. If the clone is modified
 by the vendor, the launcher refuses an unverified reused executable.
