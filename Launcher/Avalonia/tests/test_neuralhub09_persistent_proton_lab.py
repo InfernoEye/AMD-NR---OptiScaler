@@ -53,6 +53,47 @@ class PersistentNeuralHubLabTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Missing or unsafe lab marker"):
             lab._read_marker(root)
 
+    def test_reused_lab_rejects_marker_redirection_and_tampered_setup(self):
+        with patch.object(lab, "KNOWN_LOCAL_SIZE", self.installer.stat().st_size):
+            root, metadata = lab.prepare(self.installer, self.proton)
+            second_root, _ = lab.prepare(self.installer, self.proton)
+            self.assertEqual(root, second_root)
+            # Even with a valid marker hash, never execute a path provided by
+            # the editable JSON marker outside the dedicated lab input dir.
+            marker = root / lab.MARKER_NAME
+            redirected = metadata.copy()
+            redirected["staged_installer"] = str(self.proton)
+            marker.write_text(json.dumps(redirected))
+            with self.assertRaisesRegex(ValueError, "redirected"):
+                lab.prepare(self.installer, self.proton)
+            marker.write_text(json.dumps(metadata))
+            staged = root / "input" / self.installer.name
+            staged.write_bytes(b"MZ" + b"tampered" * 20)
+            with self.assertRaisesRegex(ValueError, "modified"):
+                lab.prepare(self.installer, self.proton)
+            self.assertEqual(self.installer.read_bytes(), b"MZ" + b"x" * 100)
+
+    def test_nonzero_vendor_setup_exit_is_not_marked_completed(self):
+        root = lab.lab_location()
+        responses = [
+            {"status": "exited", "returncode": 0, "output_tail": "ok",
+             "wine_unimplemented_function_errors": []},
+            {"status": "exited", "returncode": 0,
+             "output_tail": "Version REG_SZ win8",
+             "wine_unimplemented_function_errors": []},
+            {"status": "exited", "returncode": 47,
+             "output_tail": "publisher setup failed",
+             "wine_unimplemented_function_errors": []},
+        ]
+        metadata = {"proton": str(self.proton), "staged_installer": str(self.installer)}
+        with (patch.object(lab, "prepare", return_value=(root, metadata)),
+              patch.object(lab, "_run_logged", side_effect=responses) as called,
+              patch.object(lab, "inventory", return_value={"status": "lab_inventory"})):
+            result = lab.execute(self.installer, self.proton, 300)
+        self.assertEqual(result["status"], "setup_exited_nonzero")
+        self.assertEqual(result["installer_result"]["returncode"], 47)
+        self.assertEqual(called.call_count, 3)
+
     def test_lab_inventory_does_not_modify_game(self):
         root = lab.lab_location()
         root.mkdir(parents=True)
