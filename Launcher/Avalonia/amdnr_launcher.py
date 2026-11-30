@@ -2865,6 +2865,8 @@ def main() -> int:
                         help="Acknowledge Wine is not a security sandbox and vendor code can access host files")
     parser.add_argument("--neuralhub-lab-manager", action="store_true",
                         help="Run the real official NeuralHub GUI in the isolated Proton lab to import owned models; requires vendor execution approvals")
+    parser.add_argument("--neuralhub-native-cabinet", type=Path, metavar="DLL",
+                        help="Use a user-owned x64 Windows cabinet.dll only for the isolated NeuralHub manager, to bypass missing Wine CreateDecompressor; removed after exit")
     parser.add_argument("--neuralhub-lab-import", action="store_true",
                         help="Stage the official host already installed in the isolated Proton NeuralHub lab")
     parser.add_argument("--neuralhub-embedded-host-prepare", action="store_true",
@@ -2970,7 +2972,8 @@ def main() -> int:
                 from tools import neuralhub09_persistent_proton_lab as lab
                 result = lab.run_installed_manager(
                     approved=args.neuralhub_approve_vendor_execution,
-                    acknowledge_host_access=args.neuralhub_acknowledge_host_access)
+                    acknowledge_host_access=args.neuralhub_acknowledge_host_access,
+                    native_cabinet=args.neuralhub_native_cabinet)
             elif args.neuralhub_lab_import:
                 import community_bridge
                 result = neuralhub.prepare_host_from_proton_lab(community_bridge.cache_dir())
@@ -2997,7 +3000,7 @@ def main() -> int:
                 result = neuralhub.prepare(args.neuralhub_host_prepare,
                     community_bridge.cache_dir() / "neuralhub-runtime-source")
             print(json.dumps(result, ensure_ascii=False))
-            return 0
+            return 1 if result.get("status") in ("vendor_manager_failed", "vendor_manager_timeout") else 0
         except (ValueError, OSError, subprocess.TimeoutExpired) as error:
             print(json.dumps({"status": "neuralhub_source_error", "error": str(error)}))
             return 1
