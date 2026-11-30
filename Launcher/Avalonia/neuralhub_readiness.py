@@ -15,6 +15,7 @@ import re
 import community_bridge
 import neuralhub_nr_input as nr
 import neuralhub_runtime_source as hub
+from tools import neuralhub_hip_bundle_inventory as bundles
 
 MAX_ITEMS = 128
 MAX_RECEIPT_BYTES = 64 * 1024
@@ -60,6 +61,9 @@ def inspect(cache: Path | None = None) -> dict:
 
     source_dir = root / "neuralhub-runtime-source"
     staged_setup, staged_host = False, False
+    gfx1030_code_objects_present = False
+    gfx1030_code_object_count = 0
+    hip_fat_inventory_error = None
     for folder in _folders(source_dir):
         record = _receipt(folder / hub.RECEIPT)
         if record is None or record.get("runtime") != hub.RUNTIME_VERSION:
@@ -106,6 +110,16 @@ def inspect(cache: Path | None = None) -> dict:
                  and record.get("release_asset_sha256_verified") is True))
         else:
             staged_host = True
+            try:
+                host_code = bundles.inspect_host(folder / "neuralhub_host.dll")
+                if host_code["gfx1030_code_object_present"]:
+                    gfx1030_code_objects_present = True
+                    gfx1030_code_object_count = max(
+                        gfx1030_code_object_count, host_code["gfx1030_code_object_count"])
+            except (bundles.BundleFormatError, OSError, ValueError) as error:
+                # The host may be from an unknown layout. Never treat missing
+                # or malformed code objects as a successful GPU readiness gate.
+                hip_fat_inventory_error = str(error)[:250]
 
     model = None
     for folder in _folders(root / "neuralhub-nr-input"):
@@ -141,6 +155,9 @@ def inspect(cache: Path | None = None) -> dict:
          "description": "Original publisher NeuralHub 0.9 setup, pinned by SHA-256"},
         {"id": "staged_host", "available": staged_host,
          "description": "Existing NeuralHub host and companions, locally hashed; ABI unverified"},
+        {"id": "gfx1030_host_code_objects",
+         "available": gfx1030_code_objects_present,
+         "description": "Host contains gfx1030 HIP code objects, unexecuted and not GPU-validated"},
         {"id": "owned_nr_input", "available": model is not None,
          "description": "User-owned, x64, versioned nvngx_dlssnr.dll, not yet imported"},
         {"id": "experimental_hip7_bridge", "available": bridge_verified,
@@ -156,6 +173,9 @@ def inspect(cache: Path | None = None) -> dict:
         "game_files_modified": False, "vendor_code_executed": False,
         "official_setup_verified": official_verified or staged_setup,
         "staged_host_available": staged_host,
+        "gfx1030_host_code_objects_present": gfx1030_code_objects_present,
+        "gfx1030_host_code_object_count": gfx1030_code_object_count,
+        "hip_fat_inventory_error": hip_fat_inventory_error,
         "owned_nr_model_available": model is not None,
         "owned_nr_model_file_version": model["file_version"] if model else None,
         "cc_model_source_eligible": model["cc_model_eligible"] if model else False,
