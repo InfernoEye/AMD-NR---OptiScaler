@@ -66,12 +66,21 @@ cache is refused rather than overwritten.
 The secondary **Use local setup / host instead** button uses the launcher's
 file picker for an existing copy of that exact original setup or a
 `neuralhub_host.dll` from an installation the user owns. Local setup copies
-must match **the same official size and SHA-256**. Existing x64 host DLLs
-and bounded `ffx/*.dll` companions are locally hashed, but their publisher
+must match **the same official size and SHA-256**. Existing x64 host DLLs, bounded `ffx/*.dll` companions and the exact
+`ffx/LICENSE_AMD_FSR_SDK.txt` notice are locally hashed, but their publisher
 provenance and version are *not* independently verified. Both forms of
 source are staged atomically in the private community cache with receipts,
 never into the game. No proprietary binaries or weights are shipped with
 the launcher.
+
+If the original publisher setup was already run in the **separate, opt-in,
+isolated Proton lab**, the **Import host from isolated Proton install** option
+can now find a single locally installed `neuralhub_host.dll` there and stage
+it without requiring manual Wine filesystem navigation. Only the marker for
+the publisher-pinned setup is accepted; ambiguous/missing hosts fail closed.
+This import **does not execute** the setup, modify a Steam compatdata prefix,
+or authorize in-game installation. The existing lab remains an experiment
+and Wine itself is not a security sandbox.
 
 Source preparation is **not** a working NR 0.9 install. It deliberately
 leaves `installable=false`, never modifies Steam, the game, or the user's
