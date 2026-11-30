@@ -171,6 +171,27 @@ Agent 2
                 with self.assertRaisesRegex(ValueError, "uniquely identify"):
                     arches.select_local_gpu(drm_root=drm, env={})
 
+    def test_partially_missing_bdf_fails_closed_even_with_one_matched_gpu(self):
+        report = """
+Agent 2
+  Name: gfx1030
+  Device Type: GPU
+  BDFID: 256
+Agent 3
+  Name: gfx1100
+  Device Type: GPU
+"""
+        with tempfile.TemporaryDirectory() as temp:
+            drm = Path(temp) / "drm"
+            drm.mkdir()
+            self._render_node(drm, Path(temp) / "pci", "renderD128",
+                              "0000:01:00.0", True)
+            with patch.object(arches.subprocess, "run",
+                              return_value=subprocess.CompletedProcess(
+                                  ["rocminfo"], 0, report, "")):
+                with self.assertRaisesRegex(ValueError, "metadata is incomplete"):
+                    arches.select_local_gpu(drm_root=drm, env={})
+
     def test_one_gpu_without_bdf_uses_sole_device_safely(self):
         report = """
 Agent 1
