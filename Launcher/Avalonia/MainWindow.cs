@@ -2002,12 +2002,15 @@ public sealed class MainWindow : Window
         // NeuralHub's official runtime is user-owned and must be prepared from
         // a real host DLL, never silently replaced by Daniel's 0.6 pass DLLs.
         // This is preparation only; install remains gated by Linux GPU support.
-        var neuralHubSource = Button("SELECT NEURALHUB 0.9 SETUP OR HOST");
+        var neuralHubOfficial = Button("PREPARE OFFICIAL NEURALHUB 0.9");
+        neuralHubOfficial.IsVisible = false;
+        panel.Children.Add(neuralHubOfficial);
+        var neuralHubSource = Button("USE LOCAL SETUP / HOST INSTEAD");
         neuralHubSource.IsVisible = false;
         panel.Children.Add(neuralHubSource);
         var neuralHubSourceStatus = Text(
-            "Select the original NeuralHub 0.9 setup.exe, or a host from an existing installation. " +
-            "The launcher stages your files without installing anything into the game.", 12, MutedBrush);
+            "The launcher downloads and checksum-verifies the official 0.9 setup " +
+            "without executing it. You can also choose a local setup or host.", 12, MutedBrush);
         neuralHubSourceStatus.IsVisible = false;
         panel.Children.Add(neuralHubSourceStatus);
         var compilerSource = Text("", 12, MutedBrush);
@@ -2731,6 +2734,38 @@ public sealed class MainWindow : Window
             finally { syncingInstalledRuntime = false; }
             await Check();
         };
+        neuralHubOfficial.Click += async (_, _) =>
+        {
+            if (busy || _backend is null) return;
+            busy = true;
+            neuralHubOfficial.IsEnabled = false;
+            neuralHubSource.IsEnabled = false;
+            neuralHubSourceStatus.Text = "Downloading and verifying the publisher's NeuralHub v0.9.0 setup…";
+            try
+            {
+                var (exit, raw) = await _backend.RunAsync(new[] { "--neuralhub-official-prepare" });
+                if (exit != 0) throw new InvalidOperationException(raw);
+                using var result = JsonDocument.Parse(raw);
+                if (!result.RootElement.GetProperty("prepared").GetBoolean() ||
+                    result.RootElement.GetProperty("installable").GetBoolean() ||
+                    !result.RootElement.GetProperty("release_asset_sha256_verified").GetBoolean())
+                    throw new InvalidOperationException("NeuralHub source preparation did not pass the publisher's release checksum.");
+                neuralHubSourceStatus.Text =
+                    "The original NeuralHub 0.9 installer is checksum-verified and cached; " +
+                    "it has NOT been executed or installed into the game. " +
+                    "Linux GPU backend validation remains required before enabling Install.";
+            }
+            catch (Exception ex)
+            {
+                neuralHubSourceStatus.Text = "Official preparation failed; local-file option is available. " + ex.Message;
+            }
+            finally
+            {
+                busy = false;
+                neuralHubOfficial.IsEnabled = true;
+                neuralHubSource.IsEnabled = true;
+            }
+        };
         neuralHubSource.Click += async (_, _) =>
         {
             if (busy || _backend is null) return;
@@ -2773,6 +2808,7 @@ public sealed class MainWindow : Window
         runtimePicker.SelectionChanged += async (_, _) =>
         {
             var isNeuralHub09 = Runtime() == "0.9.0";
+            neuralHubOfficial.IsVisible = isNeuralHub09;
             neuralHubSource.IsVisible = isNeuralHub09;
             neuralHubSourceStatus.IsVisible = isNeuralHub09;
             if (catalogLoaded && !syncingInstalledRuntime) await Check();
