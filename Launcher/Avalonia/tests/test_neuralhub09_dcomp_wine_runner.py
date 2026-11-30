@@ -129,6 +129,47 @@ class DCompWineRunnerTests(unittest.TestCase):
                           self.src_manager.relative_to(self.src_prefix).parent /
                           "cabinet.dll").exists())
 
+    def test_winecfg_syswow64_failure_detected_even_when_process_exits_zero(self):
+        import subprocess
+        log = self.home / "windows-version.log"
+        def pretend_success(*args, **kwargs):
+            kwargs["stdout"].write(
+                'wine: failed to load L"\\\\??\\\\C:\\\\windows\\\\syswow64\\\\ntdll.dll" '
+                'error c0000135\\n'
+            )
+            return subprocess.CompletedProcess(args[0], 0)
+        with patch.object(runner.subprocess, "run", side_effect=pretend_success):
+            report = runner._cmd([str(self.wine), "winecfg", "-v", "win11"],
+                                 {}, self.home, log, 30)
+        self.assertEqual(report["status"], "missing_wow64_ntdll")
+        self.assertTrue(report["missing_wow64_ntdll"])
+        self.assertEqual(report["exit_code"], 0)
+
+    def test_missing_wow64_fails_before_launching_vendor_manager(self):
+        report = {"path": str(self.cabinet), "sha256": runner._digest(self.cabinet)}
+        source_env = runner.lab._environment
+        def env(root):
+            value = source_env(root)
+            value["DISPLAY"] = ":4"
+            return value
+        calls = []
+        def execute(cmd, environ, cwd, log, timeout):
+            calls.append(cmd)
+            return {"status": "missing_wow64_ntdll", "exit_code": 0,
+                    "log": str(log), "output_tail": "syswow64 ntdll.dll c0000135"}
+        with (patch.object(runner.lab, "_native_cabinet", return_value=report),
+              patch.object(runner.lab, "_environment", side_effect=env),
+              patch.object(runner, "_cmd", side_effect=execute)):
+            result = runner.run(
+                self.wine, self.cabinet, approved=True,
+                acknowledge_host_access=True)
+        self.assertEqual(result["status"], "dcomp_wine_missing_wow64")
+        self.assertFalse(result["vendor_manager_started"])
+        self.assertEqual(len(calls), 1)
+        self.assertFalse((Path(runner.location() / "pfx") /
+                          self.src_manager.relative_to(self.src_prefix).parent /
+                          "cabinet.dll").exists())
+
     def test_requires_express_consent_before_any_wine_or_copy(self):
         with patch.object(runner, "prepare_clone") as copier, patch.object(runner, "_cmd") as wine:
             with self.assertRaisesRegex(ValueError, "approvals"):
