@@ -18,6 +18,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -303,7 +304,8 @@ def run_installed_manager(*, approved: bool = False,
                           timeout: int = 1800,
                           native_cabinet: Path | None = None,
                           force_x11: bool = False,
-                          software_webview: bool = False) -> dict:
+                          software_webview: bool = False,
+                          webview_debug_port: int | None = None) -> dict:
     """Run the real >0.6 NeuralHub vendor manager in its isolated Proton lab.
 
     Optional *user-owned genuine* Windows cabinet.dll works around Wine's
@@ -332,6 +334,21 @@ def run_installed_manager(*, approved: bool = False,
     # Only errors/warnings: module traces obscure the real Chromium errors
     # and generated megabytes of irrelevant loader output in the user's log.
     env["WINEDEBUG"] = "-all,+err,+warn"
+    if webview_debug_port is not None:
+        if not (1024 <= webview_debug_port <= 65535):
+            raise ValueError("WebView debugging port must be 1024-65535.")
+        # DevTools remote debugging can inspect and control the vendor app,
+        # including its private data. Never listen beyond loopback or enable
+        # without an explicit user-requested CLI flag.
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            try:
+                probe.bind(("127.0.0.1", webview_debug_port))
+            except OSError as error:
+                raise ValueError("WebView debugging port is already in use.") from error
+        env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] += (
+            f" --remote-debugging-address=127.0.0.1"
+            f" --remote-debugging-port={webview_debug_port}"
+        )
     if software_webview:
         env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] += (
             " --disable-gpu --disable-gpu-compositing --disable-gpu-rasterization"
@@ -388,6 +405,12 @@ def run_installed_manager(*, approved: bool = False,
               "the command exits when the GUI closes or the timeout is reached. "
               "Live log: " + str(root / "logs/neuralhub09-manager.log"),
               file=sys.stderr, flush=True)
+        if webview_debug_port is not None:
+            print("Sensitive local Chromium DevTools endpoint requested: "
+                  f"http://127.0.0.1:{webview_debug_port}/json . "
+                  "Use a local Chrome/Chromium chrome://inspect/#devices "
+                  "and close the manager when finished; inspect access "
+                  "can control the vendor process.", file=sys.stderr, flush=True)
         run = _run_logged(
             [str(proton), "run", str(manager)], env, root,
             "neuralhub09-manager.log", timeout)
@@ -403,6 +426,8 @@ def run_installed_manager(*, approved: bool = False,
         "manager": str(manager),
         "forced_x11": force_x11,
         "software_webview": software_webview,
+        "webview_debug_port": webview_debug_port,
+        "webview_debugging_is_local_and_privileged": webview_debug_port is not None,
         "gui_window_verified": False,
         "run": run,
         "likely_missing_dll": (run.get("returncode") in (53, -1073741515)
