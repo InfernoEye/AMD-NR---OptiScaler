@@ -204,6 +204,49 @@ class PersistentNeuralHubLabTests(unittest.TestCase):
         self.assertEqual(lab._environment(root)["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"],
                          original)
 
+    def test_webview_win7_attempt_restores_original_isolated_win8(self):
+        root = lab.lab_location()
+        manager = root / "compatdata/pfx/drive_c/users/steamuser/AppData/Local/Danielblnc/NeuralHub/NeuralHub.exe"
+        manager.parent.mkdir(parents=True)
+        manager.write_bytes(b"MZ" + b"manager")
+        (root / lab.MARKER_NAME).write_text(json.dumps({
+            "lab": lab.LAB_NAME, "installer_sha256": lab.KNOWN_LOCAL_SHA256,
+            "proton": str(self.proton)}))
+        reg = root / "compatdata/pfx/user.reg"
+        reg.write_text('[Software\\\\Wine\\\\AppDefaults\\\\msedgewebview2.exe] 123\n"Version"="win8"\n')
+        calls = []
+        def execute(cmd, env, root, name, timeout):
+            calls.append((list(cmd), name))
+            return {"status": "exited", "returncode": 0,
+                    "wine_unimplemented_function_errors": []}
+        with (patch.object(lab, "_run_logged", side_effect=execute),
+              patch.object(lab, "inventory", return_value={})):
+            result = lab.run_installed_manager(
+                approved=True, acknowledge_host_access=True, webview_win7=True)
+        self.assertTrue(result["webview_win7_attempted"])
+        self.assertEqual(len(calls), 3)
+        self.assertIn("win7", calls[0][0])
+        self.assertIn("neuralhub09-manager.log", calls[1][1])
+        self.assertIn("win8", calls[2][0])
+        self.assertEqual(calls[0][0][2], "reg.exe")
+        self.assertEqual(calls[2][0][2], "reg.exe")
+
+    def test_webview_win7_refuses_unknown_baseline_without_writing(self):
+        root = lab.lab_location()
+        manager = root / "compatdata/pfx/drive_c/users/steamuser/AppData/Local/Danielblnc/NeuralHub/NeuralHub.exe"
+        manager.parent.mkdir(parents=True)
+        manager.write_bytes(b"MZ" + b"manager")
+        (root / lab.MARKER_NAME).write_text(json.dumps({
+            "lab": lab.LAB_NAME, "installer_sha256": lab.KNOWN_LOCAL_SHA256,
+            "proton": str(self.proton)}))
+        reg = root / "compatdata/pfx/user.reg"
+        reg.write_text('[Software\\\\Wine\\\\AppDefaults\\\\msedgewebview2.exe] 123\n"Version"="win10"\n')
+        with patch.object(lab, "_run_logged") as execute:
+            with self.assertRaisesRegex(ValueError, "baseline not verified"):
+                lab.run_installed_manager(
+                    approved=True, acknowledge_host_access=True, webview_win7=True)
+            execute.assert_not_called()
+
     def test_manager_x11_only_changes_isolated_child_environment(self):
         root = lab.lab_location()
         manager = root / "compatdata/pfx/drive_c/users/steamuser/AppData/Local/Danielblnc/NeuralHub/NeuralHub.exe"
