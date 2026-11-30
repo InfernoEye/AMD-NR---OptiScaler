@@ -2008,7 +2008,7 @@ public sealed class MainWindow : Window
         var neuralHubModelLocal = Button("SELECT OWNED DLSS NR DLL");
         neuralHubModelLocal.IsVisible = false;
         panel.Children.Add(neuralHubModelLocal);
-        var neuralHubOfficial = Button("PREPARE OFFICIAL NEURALHUB 0.9");
+        var neuralHubOfficial = Button("PREPARE NEURALHUB 0.9 SOURCES");
         neuralHubOfficial.IsVisible = false;
         panel.Children.Add(neuralHubOfficial);
         var neuralHubLabConsent = new CheckBox
@@ -2859,9 +2859,33 @@ public sealed class MainWindow : Window
                     !result.RootElement.GetProperty("release_asset_sha256_verified").GetBoolean())
                     throw new InvalidOperationException("NeuralHub source preparation did not pass the publisher's release checksum.");
                 neuralHubSourceStatus.Text =
-                    "The original NeuralHub 0.9 installer is checksum-verified and cached; " +
-                    "it has NOT been executed or installed into the game. " +
-                    "Linux GPU backend validation remains required before enabling Install.";
+                    "The original NeuralHub 0.9 setup is checksum-verified. " +
+                    "Searching owned Steam games for a compatible DLSS 5 NR model…";
+                var (modelExit, modelRaw) = await _backend.RunAsync(
+                    new[] { "--neuralhub-nr-auto-prepare" });
+                if (modelExit == 0)
+                {
+                    using var modelResult = JsonDocument.Parse(modelRaw);
+                    if (!modelResult.RootElement.GetProperty("prepared").GetBoolean() ||
+                        modelResult.RootElement.GetProperty("installable").GetBoolean())
+                        throw new InvalidOperationException("NeuralHub NR input staging did not return a safe receipt.");
+                    var version = modelResult.RootElement.GetProperty("file_version").GetString();
+                    var cc = modelResult.RootElement.GetProperty("cc_model_eligible").GetBoolean();
+                    neuralHubSourceStatus.Text =
+                        "Official NeuralHub 0.9 setup and a user-owned NR input " + version +
+                        " are staged in private cache. " +
+                        (cc ? "CC model source version is eligible. "
+                            : "The source version supports HT, not the newer CC model. ") +
+                        "Model import, vendor execution, GPU rendering, and game installation " +
+                        "have NOT occurred.";
+                }
+                else
+                {
+                    neuralHubSourceStatus.Text =
+                        "Official NeuralHub 0.9 setup is staged. No compatible owned DLSS 5 NR " +
+                        "DLL was found in installed Steam games. Use SELECT OWNED DLSS NR DLL " +
+                        "to choose your copy from another location. No game files changed.";
+                }
             }
             catch (Exception ex)
             {
