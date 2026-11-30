@@ -381,7 +381,7 @@ class NeuralHubSourceTests(unittest.TestCase):
             d3d12_readback=True, bidirectional=True,
             texture_from_import=True, compiler="winegcc")
         kernels.assert_called_once_with(
-            self.root / "proton", package, gpu_arch="gfx1030", winegcc="winegcc")
+            self.root / "proton", package, gpu_arch="auto", winegcc="winegcc")
         self.assertTrue(result["gpu_interop_passed"])
         self.assertTrue(result["hip_kernel_execution_verified"])
         self.assertFalse(result["neuralhub_09_rendering_verified"])
@@ -389,6 +389,24 @@ class NeuralHubSourceTests(unittest.TestCase):
         self.assertFalse(result["texture_sampling_verified"])
         self.assertFalse(result["installable"])
         self.assertFalse(result["game_files_modified"])
+
+    def test_launcher_accepts_explicit_non_rdna2_rocm_gpu_target(self):
+        from tools import proton_d3d12_hip_probe as probe
+        from tools import neuralhub09_hip_kernel_smoke as kernel
+        package = self.root / "experimental-bridge"
+        with (patch.object(bridge, "prepared_path", return_value=package),
+              patch.object(bridge, "experimental_hip7_receipt",
+                           return_value={"schema": 1}),
+              patch.object(probe, "probe", return_value={"passed": True}),
+              patch.object(kernel, "probe",
+                           return_value={"passed": True, "gpu_arch": "gfx1100"}) as launch):
+            report = nh.verify_experimental_gpu_interop(
+                self.root / "proton", approved=True, gpu_arch="gfx1100")
+        launch.assert_called_once_with(
+            self.root / "proton", package, gpu_arch="gfx1100", winegcc="winegcc")
+        self.assertEqual(report["gpu_arch"], "gfx1100")
+        self.assertTrue(report["hip_kernel_execution_verified"])
+        self.assertFalse(report["installable"])
 
     def test_gfx1030_kernel_failure_never_marks_neuralhub_installable(self):
         from tools import proton_d3d12_hip_probe as probe
@@ -399,7 +417,7 @@ class NeuralHubSourceTests(unittest.TestCase):
               patch.object(kernel, "probe", return_value={"passed": False})):
             result = nh.verify_experimental_gpu_interop(
                 self.root / "proton", approved=True)
-        self.assertEqual(result["status"], "gfx1030_hip_kernel_failed")
+        self.assertEqual(result["status"], "hip_kernel_failed")
         self.assertTrue(result["gpu_interop_passed"])
         self.assertFalse(result["hip_kernel_execution_verified"])
         self.assertFalse(result["installable"])
