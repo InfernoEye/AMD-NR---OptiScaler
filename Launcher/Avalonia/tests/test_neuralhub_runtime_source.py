@@ -350,6 +350,55 @@ class NeuralHubSourceTests(unittest.TestCase):
                 self.assertEqual(launcher.main(), 1)
         self.assertIn("approval", json.loads(output.getvalue())["error"])
 
+    def test_gpu_interop_requires_approval_and_compiled_bridge(self):
+        from tools import proton_d3d12_hip_probe as probe
+        with (patch.object(bridge, "experimental_hip7_receipt", return_value=None),
+              patch.object(probe, "probe") as gpu):
+            with self.assertRaisesRegex(ValueError, "approval"):
+                nh.verify_experimental_gpu_interop(self.root / "proton")
+            with self.assertRaisesRegex(ValueError, "Prepare the checksum-verified"):
+                nh.verify_experimental_gpu_interop(self.root / "proton", approved=True)
+            gpu.assert_not_called()
+
+    def test_gpu_interop_invokes_bidirectional_verified_private_bridge(self):
+        from tools import proton_d3d12_hip_probe as probe
+        package = self.root / "experimental-bridge"
+        with (patch.object(bridge, "prepared_path", return_value=package) as locate,
+              patch.object(bridge, "experimental_hip7_receipt",
+                           return_value={"schema": 1}),
+              patch.object(probe, "probe",
+                           return_value={"passed": True, "game_files_modified": False}) as gpu):
+            result = nh.verify_experimental_gpu_interop(
+                self.root / "proton", approved=True)
+        locate.assert_called_once_with(
+            "lmxxf", bridge.DEFAULT_HOST_VERSION, experimental_hip7=True)
+        gpu.assert_called_once_with(
+            self.root / "proton", package=package, import_hip=True,
+            d3d12_readback=True, bidirectional=True, compiler="winegcc")
+        self.assertTrue(result["gpu_interop_passed"])
+        self.assertFalse(result["neuralhub_09_rendering_verified"])
+        self.assertFalse(result["installable"])
+        self.assertFalse(result["game_files_modified"])
+
+    def test_gpu_interop_failure_does_not_authorize_neuralhub_install(self):
+        from tools import proton_d3d12_hip_probe as probe
+        with (patch.object(bridge, "experimental_hip7_receipt",
+                           return_value={"schema": 1}),
+              patch.object(probe, "probe", return_value={"passed": False})):
+            result = nh.verify_experimental_gpu_interop(
+                self.root / "proton", approved=True)
+        self.assertEqual(result["status"], "d3d12_hip_interop_failed")
+        self.assertFalse(result["gpu_interop_passed"])
+        self.assertFalse(result["installable"])
+
+    def test_launcher_gpu_interop_requires_approval(self):
+        with patch.object(sys, "argv",
+                          ["amdnr_launcher", "--neuralhub-gpu-interop-proton", str(self.root / "proton")]):
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                self.assertEqual(launcher.main(), 1)
+        self.assertIn("approval", json.loads(output.getvalue())["error"])
+
     def test_inventory_is_read_only(self):
         result = nh.inventory(self.host)
         self.assertEqual(result["runtime"], "0.9.0")
