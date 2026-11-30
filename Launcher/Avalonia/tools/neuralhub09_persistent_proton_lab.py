@@ -441,18 +441,22 @@ def run_installed_manager(*, approved: bool = False,
             [str(proton), "run", str(manager)], env, root,
             "neuralhub09-manager.log", timeout)
     finally:
-        if version_changed:
-            # Restore isolated lab's original per-EXE Win8 value even when
-            # NeuralHub exits unsuccessfully or Ctrl+C interrupts the CLI.
-            restored = _run_logged(
-                [str(proton), "run", "reg.exe", "add", WEBVIEW_REG_KEY,
-                 "/v", "Version", "/t", "REG_SZ", "/d", "win8", "/f"],
-                env, root, "neuralhub-webview-win8-restore.log", 120)
-            if restored["returncode"] != 0:
-                print("WARNING: isolated WebView2 Win8 registry restore failed; "
-                      "inspect logs before further use.", file=sys.stderr, flush=True)
-        if staged:
-            destination.unlink()
+        try:
+            if version_changed:
+                # Restore isolated lab's original per-EXE Win8 value even
+                # on manager failure, timeout or keyboard interruption.
+                restored = _run_logged(
+                    [str(proton), "run", "reg.exe", "add", WEBVIEW_REG_KEY,
+                     "/v", "Version", "/t", "REG_SZ", "/d", "win8", "/f"],
+                    env, root, "neuralhub-webview-win8-restore.log", 120)
+                if restored["returncode"] != 0:
+                    print("WARNING: isolated WebView2 Win8 registry restore failed; "
+                          "inspect logs before further use.", file=sys.stderr, flush=True)
+        finally:
+            # Even a failed registry restoration must not leave the downloaded
+            # Windows DLL staged in the isolated manager directory.
+            if staged:
+                destination.unlink()
     passed = run["status"] == "exited" and run["returncode"] == 0
     return {
         "status": ("vendor_manager_exited" if passed else
