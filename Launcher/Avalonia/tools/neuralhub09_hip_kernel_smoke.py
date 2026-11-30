@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Real gfx1030 HIP code-object dispatch through the reviewed Wine HIP bridge.
+"""Real AMD GPU HIP code-object dispatch through the reviewed Wine HIP bridge.
 
-Compile an ORIGINAL trivial HIP kernel into an RDNA2 code object using hipcc.
+Compile an ORIGINAL trivial HIP kernel for the GPU actually reported by ROCm.
 The PE guest calls the bridge's hipModuleLoadData, hipModuleGetFunction,
 hipModuleLaunchKernel, hipMemcpy and validates computed bytes. This is an
 opt-in, disposable Proton integration test, not NeuralHub model execution.
@@ -20,10 +20,11 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tools.proton_d3d12_hip_probe import verify_package
+from tools import hip_gpu_arch
 
 KERNEL = r"""
 #include <hip/hip_runtime.h>
-extern "C" __global__ void amdnr_gfx1030_compute(unsigned int *data, unsigned int seed) {
+extern "C" __global__ void amdnr_hip_compute(unsigned int *data, unsigned int seed) {
     unsigned int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i < 64) data[i] = seed + i * 7u;
 }
@@ -84,7 +85,7 @@ int main(int argc, char **argv) {
        pathname-based hipModuleLoad API. Read a bounded HSACO from the
        disposable scratch dir and pass its bytes to the real bridge. */
     FILE *object_file = fopen(argv[1], "rb");
-    if (!object_file) { stage("cannot open gfx1030 HSACO", -1); return 1; }
+    if (!object_file) { stage("cannot open selected GPU HSACO", -1); return 1; }
     if (fseek(object_file, 0, SEEK_END) != 0) {
         fclose(object_file); stage("HSACO seek failed", -1); return 1;
     }
@@ -102,35 +103,36 @@ int main(int argc, char **argv) {
     void *module = NULL;
     int loaded = load_data(&module, code_object);
     free(code_object);
-    REQUIRE("hipModuleLoadData(gfx1030 HSACO)", loaded);
+    REQUIRE("hipModuleLoadData(selected GPU HSACO)", loaded);
     if (!module) { stage("hipModuleLoad returned null", -1); return 1; }
     void *function = NULL;
-    REQUIRE("hipModuleGetFunction", get(&function, module, "amdnr_gfx1030_compute"));
+    REQUIRE("hipModuleGetFunction", get(&function, module, "amdnr_hip_compute"));
     if (!function) { stage("hipModuleGetFunction returned null", -1); return 1; }
     const uint32_t seed = 41;
     void *args[] = { &dev, (void *)&seed };
-    REQUIRE("hipModuleLaunchKernel(gfx1030)", launch(
+    REQUIRE("hipModuleLaunchKernel(selected GPU)", launch(
         function, 1, 1, 1, 64, 1, 1, 0, NULL, args, NULL));
     REQUIRE("hipDeviceSynchronize", sync());
     uint32_t host[64] = {0};
     REQUIRE("hipMemcpy(kernel D2H)", copy(host, dev, sizeof(host), 2));
     for (unsigned int i = 0; i < 64; ++i) {
         if (host[i] != seed + i * 7u) {
-            stage("gfx1030 kernel arithmetic mismatch", (int)i); return 1;
+            stage("HIP kernel arithmetic mismatch", (int)i); return 1;
         }
     }
     REQUIRE("hipModuleUnload", unload(module));
     REQUIRE("hipFree", release(dev));
-    stage("gfx1030 PE HIP module launch and readback passed", 0);
+    stage("HIP PE module launch and readback passed", 0);
     return 0;
 }
 """
 
 
-def probe(proton: Path, package: Path, *, gpu_arch: str = "gfx1030",
+def probe(proton: Path, package: Path, *, gpu_arch: str = "auto",
           hipcc: str = "hipcc", winegcc: str = "winegcc", timeout: int = 180) -> dict:
-    if gpu_arch != "gfx1030":
-        raise ValueError("Only the reviewed RX 6900 XT gfx1030 GPU target is supported.")
+    # Explicit targets must also be physically present. Auto resolves the
+    # only unique local ROCm GPU architecture rather than guessing RDNA2.
+    selected_arch = hip_gpu_arch.choose(gpu_arch)
     if not 30 <= timeout <= 600:
         raise ValueError("HIP kernel smoke timeout must be 30–600 seconds.")
     proton = Path(proton).expanduser().resolve(strict=True)
@@ -148,11 +150,11 @@ def probe(proton: Path, package: Path, *, gpu_arch: str = "gfx1030",
         source.write_text(KERNEL, encoding="utf-8")
         guest.write_text(GUEST, encoding="utf-8")
         kernel_build = subprocess.run(
-            [hipcc, "--genco", "--offload-arch=" + gpu_arch, "-O2", "-x", "hip",
+            [hipcc, "--genco", "--offload-arch=" + selected_arch, "-O2", "-x", "hip",
              str(source), "-o", str(object_file)],
             cwd=scratch, capture_output=True, text=True, timeout=timeout, check=False)
         if kernel_build.returncode or not object_file.is_file():
-            raise ValueError("HIP gfx1030 code-object compilation failed: " +
+            raise ValueError("HIP " + selected_arch + " code-object compilation failed: " +
                              (kernel_build.stdout + "\n" + kernel_build.stderr)[-3000:])
         with object_file.open("rb") as stream:
             if stream.read(4) != b"\x7fELF":
@@ -197,11 +199,11 @@ def probe(proton: Path, package: Path, *, gpu_arch: str = "gfx1030",
         stage = (marker.read_text(encoding="utf-8").strip()[:250]
                  if marker.is_file() and not marker.is_symlink() else None)
         passed = finished.returncode == 0 and stage == (
-            "gfx1030 PE HIP module launch and readback passed: 0")
+            "HIP PE module launch and readback passed: 0")
         return {
-            "passed": passed, "status": "gfx1030_hip_kernel_passed" if passed else "gfx1030_hip_kernel_failed",
+            "passed": passed, "status": "hip_kernel_passed" if passed else "hip_kernel_failed",
             "stage": stage, "returncode": finished.returncode,
-            "gpu_arch": gpu_arch, "windows_hip_module_launch": True,
+            "gpu_arch": selected_arch, "windows_hip_module_launch": True,
             "hip_kernel_execution_verified": passed,
             "neuralhub_rendering_verified": False, "game_files_modified": False,
             "temporary_prefix": True, "proton": str(proton),
@@ -213,7 +215,7 @@ def main() -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--proton", type=Path, required=True)
     p.add_argument("--package", type=Path, required=True)
-    p.add_argument("--arch", default="gfx1030")
+    p.add_argument("--arch", default="auto", help="auto selects the only ROCm GPU; explicit gfx target must be present")
     p.add_argument("--hipcc", default="hipcc")
     p.add_argument("--winegcc", default="winegcc")
     args = p.parse_args()
