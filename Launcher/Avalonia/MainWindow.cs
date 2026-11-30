@@ -2007,7 +2007,7 @@ public sealed class MainWindow : Window
         panel.Children.Add(neuralHubOfficial);
         var neuralHubLabConsent = new CheckBox
         {
-            Content = "I approve executing the publisher's original setup in a separate Proton prefix. " +
+            Content = "I approve original setup execution and HIP configuration in an isolated Proton prefix. " +
                       "Wine is NOT a security sandbox; vendor code may access my host files.",
             Foreground = ForegroundBrush, IsChecked = false, IsVisible = false,
         };
@@ -2812,11 +2812,25 @@ public sealed class MainWindow : Window
                 using var result = JsonDocument.Parse(raw);
                 var outcome = result.RootElement.GetProperty("status").GetString() ?? "unknown";
                 var staged = result.RootElement.GetProperty("host_staged").GetBoolean();
-                neuralHubSourceStatus.Text = staged
-                    ? "The original publisher host was found and staged in private cache. " +
-                      "NeuralHub 0.9 still cannot be installed into your game until Linux GPU validation passes."
-                    : "The isolated setup result was " + outcome + ". No verified host was imported. " +
-                      "The launcher did not edit the game's files. A separate GPU backend is still required.";
+                if (staged)
+                {
+                    var (hipExit, hipRaw) = await _backend.RunAsync(new[]
+                    {
+                        "--neuralhub-lab-hip-config", "--neuralhub-approve-vendor-execution",
+                    });
+                    neuralHubSourceStatus.Text = hipExit == 0
+                        ? "Original NeuralHub host staged; the isolated Proton profile's HIP backend " +
+                          "is configured with a recovery journal. The game remains unchanged; " +
+                          "NeuralHub 0.9 rendering is not yet validated."
+                        : "Original NeuralHub host staged, but HIP configuration was blocked: " +
+                          hipRaw + ". The game remains unchanged.";
+                }
+                else
+                {
+                    neuralHubSourceStatus.Text =
+                        "The isolated setup result was " + outcome + ". No host was imported. " +
+                        "The launcher did not edit the game's files. A separate GPU backend is still required.";
+                }
             }
             catch (Exception ex)
             {
