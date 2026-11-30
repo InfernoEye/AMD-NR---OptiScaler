@@ -44,6 +44,30 @@ typedef int (WINAPI *hip_map_t)(void **, void *, const void *);
 typedef int (WINAPI *hip_memset_t)(void *, int, size_t);
 typedef int (WINAPI *hip_memcpy_t)(void *, const void *, size_t, int);
 typedef int (WINAPI *hip_destroy_t)(void *);
+typedef struct { int x, y, z, w, f; } hip_channel_desc;
+typedef struct {
+    int resType;
+    union {
+        void *array;
+        void *mipmap;
+        struct { void *devPtr; hip_channel_desc desc; size_t sizeInBytes; } linear;
+        struct { void *devPtr; hip_channel_desc desc; size_t width, height, pitchInBytes; } pitch2D;
+    } res;
+} hip_resource_desc;
+typedef struct {
+    int addressMode[3], filterMode, readMode, sRGB;
+    float borderColor[4];
+    int normalizedCoords;
+    unsigned int maxAnisotropy;
+    int mipmapFilterMode;
+    float mipmapLevelBias, minMipmapLevelClamp, maxMipmapLevelClamp;
+} hip_texture_desc;
+_Static_assert(sizeof(hip_channel_desc) == 20, "HIP channel description ABI mismatch");
+_Static_assert(sizeof(hip_resource_desc) == 64, "HIP resource description ABI mismatch");
+_Static_assert(sizeof(hip_texture_desc) == 64, "HIP texture description ABI mismatch");
+typedef int (WINAPI *hip_texture_create_t)(unsigned long long *, const hip_resource_desc *,
+                                            const hip_texture_desc *, const void *);
+typedef int (WINAPI *hip_texture_destroy_t)(unsigned long long);
 
 static void status(const char *step, long code);
 
@@ -309,9 +333,10 @@ static void handle_details(const char *label, HRESULT hr, HANDLE handle, DWORD l
     if (rc) { status(step, rc); return 1; } } while (0)
 
 int main(int argc, char **argv) {
-    const int import_hip = argc > 1 && (!strcmp(argv[1], "--import-hip") || !strcmp(argv[1], "--d3d12-readback") || !strcmp(argv[1], "--bidirectional"));
-    const int d3d12_readback = argc > 1 && (!strcmp(argv[1], "--d3d12-readback") || !strcmp(argv[1], "--bidirectional"));
-    const int bidirectional = argc > 1 && !strcmp(argv[1], "--bidirectional");
+    const int texture_from_import = argc > 1 && !strcmp(argv[1], "--texture-from-import");
+    const int import_hip = argc > 1 && (!strcmp(argv[1], "--import-hip") || !strcmp(argv[1], "--d3d12-readback") || !strcmp(argv[1], "--bidirectional") || texture_from_import);
+    const int d3d12_readback = argc > 1 && (!strcmp(argv[1], "--d3d12-readback") || !strcmp(argv[1], "--bidirectional") || texture_from_import);
+    const int bidirectional = argc > 1 && (!strcmp(argv[1], "--bidirectional") || texture_from_import);
     HMODULE d3d12 = LoadLibraryA("d3d12.dll");
     if (!d3d12) {
         status("LoadLibrary(d3d12.dll)", (long)GetLastError()); return 1;
@@ -395,7 +420,12 @@ int main(int argc, char **argv) {
         hip_memset_t fill = (hip_memset_t)GetProcAddress(hip, "hipMemset");
         hip_memcpy_t copy = (hip_memcpy_t)GetProcAddress(hip, "hipMemcpy");
         hip_destroy_t destroy = (hip_destroy_t)GetProcAddress(hip, "hipDestroyExternalMemory");
-        if (!(init && count_fn && set_device && import && map && fill && copy && destroy)) {
+        hip_texture_create_t texture_create = texture_from_import ?
+            (hip_texture_create_t)GetProcAddress(hip, "hipCreateTextureObject") : NULL;
+        hip_texture_destroy_t texture_destroy = texture_from_import ?
+            (hip_texture_destroy_t)GetProcAddress(hip, "hipDestroyTextureObject") : NULL;
+        if (!(init && count_fn && set_device && import && map && fill && copy && destroy) ||
+            (texture_from_import && !(texture_create && texture_destroy))) {
             status("required HIP exports", -1); return 1;
         }
         int count = 0;
@@ -426,6 +456,33 @@ int main(int argc, char **argv) {
         CHECK_HIP("hipExternalMemoryGetMappedBuffer", map(&ptr, memory, &buffer));
         if (!ptr) { status("hipExternalMemoryGetMappedBuffer(null)", -1); return 1; }
         status("hipExternalMemoryGetMappedBuffer", 0);
+        if (texture_from_import) {
+            /* The same D3D12-shared allocation is now used as a HIP pitched
+               2D texture object, not just as a HIP linear pointer. This
+               does NOT validate shader sampling or D3D12 texture layouts. */
+            hip_resource_desc resource_desc = {0};
+            resource_desc.resType = 3; /* hipResourceTypePitch2D */
+            resource_desc.res.pitch2D.devPtr = ptr;
+            resource_desc.res.pitch2D.desc.x = 8;
+            resource_desc.res.pitch2D.desc.f = 1; /* unsigned */
+            resource_desc.res.pitch2D.width = 16;
+            resource_desc.res.pitch2D.height = 2;
+            resource_desc.res.pitch2D.pitchInBytes = 512;
+            hip_texture_desc texture_desc = {0};
+            texture_desc.addressMode[0] = 1; /* clamp */
+            texture_desc.addressMode[1] = 1;
+            texture_desc.addressMode[2] = 1;
+            unsigned long long texture_handle = 0;
+            CHECK_HIP("hipCreateTextureObject(imported D3D12 buffer)",
+                      texture_create(&texture_handle, &resource_desc, &texture_desc, NULL));
+            if (!texture_handle) {
+                status("hipCreateTextureObject(imported D3D12 buffer) null", -1);
+                return 1;
+            }
+            CHECK_HIP("hipDestroyTextureObject(imported D3D12 buffer)",
+                      texture_destroy(texture_handle));
+            status("HIP imported D3D12 buffer texture object", 0);
+        }
         CHECK_HIP("hipMemset(imported buffer)", fill(ptr, 0x5a, 16));
         unsigned char bytes[16] = {0};
         CHECK_HIP("hipMemcpy(imported buffer D2H)", copy(bytes, ptr, sizeof(bytes), 2));
@@ -454,7 +511,8 @@ int main(int argc, char **argv) {
     CloseHandle(handle);
     ID3D12Resource_Release(resource);
     ID3D12Device_Release(device);
-    status(bidirectional ? "Bidirectional D3D12 HIP shared buffer passed" :
+    status(texture_from_import ? "D3D12 imported HIP texture object and bidirectional buffer passed" :
+           bidirectional ? "Bidirectional D3D12 HIP shared buffer passed" :
            d3d12_readback ? "D3D12 readback of HIP imported memory passed" :
            import_hip ? "D3D12 to HIP imported memory passed" :
            "D3D12 shared handle passed", 0);
@@ -481,6 +539,7 @@ def verify_package(package: Path) -> tuple[Path, Path, Path]:
 def probe(proton: Path, *, package: Path | None = None,
           import_hip: bool = False, d3d12_readback: bool = False,
           bidirectional: bool = False,
+          texture_from_import: bool = False,
           compiler: str = "winegcc",
           timeout: int = 120) -> dict:
     if timeout < 10 or timeout > 600:
@@ -488,6 +547,8 @@ def probe(proton: Path, *, package: Path | None = None,
     proton = proton.expanduser().resolve(strict=True)
     if proton.name != "proton" or not proton.is_file() or not os.access(proton, os.X_OK):
         raise ValueError("Select an executable Proton launcher named 'proton'.")
+    if texture_from_import and not (bidirectional and d3d12_readback and import_hip):
+        raise ValueError("--texture-from-import requires --bidirectional --d3d12-readback --import-hip.")
     if bidirectional and not (d3d12_readback and import_hip):
         raise ValueError("--bidirectional requires --d3d12-readback and --import-hip.")
     if d3d12_readback and not import_hip:
@@ -551,7 +612,9 @@ def probe(proton: Path, *, package: Path | None = None,
             env["LD_LIBRARY_PATH"] = str(hip.parent) + (
                 ":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
         command = [str(proton), "run", str(exe)]
-        if bidirectional:
+        if texture_from_import:
+            command.append("--texture-from-import")
+        elif bidirectional:
             command.append("--bidirectional")
         elif d3d12_readback:
             command.append("--d3d12-readback")
@@ -567,7 +630,9 @@ def probe(proton: Path, *, package: Path | None = None,
         handle_details_text = (detail_file.read_text(encoding="utf-8").strip()[:1000]
                                if detail_file.is_file() and not detail_file.is_symlink()
                                else None)
-        expected = ("Bidirectional D3D12 HIP shared buffer passed: 0"
+        expected = ("D3D12 imported HIP texture object and bidirectional buffer passed: 0"
+                    if texture_from_import else
+                    "Bidirectional D3D12 HIP shared buffer passed: 0"
                     if bidirectional else
                     "D3D12 readback of HIP imported memory passed: 0"
                     if d3d12_readback else
@@ -581,6 +646,7 @@ def probe(proton: Path, *, package: Path | None = None,
             "import_hip_requested": import_hip,
             "d3d12_readback_requested": d3d12_readback,
             "bidirectional_requested": bidirectional,
+            "texture_from_import_requested": texture_from_import,
             "private_vkd3d_requested": d3d12_pair is not None,
             "private_vkd3d_load_log": [line[-450:] for line in result.stderr.splitlines()
                                        if ("d3d12.dll" in line.lower() or
@@ -589,7 +655,11 @@ def probe(proton: Path, *, package: Path | None = None,
             "stderr_tail": result.stderr[-2500:],
             "temporary_prefix": True,
             "game_files_modified": False,
-            "scope": ("HIP->D3D12 and D3D12->HIP shared-buffer patterns validated with sequential fence waits; "
+            "scope": ("HIP pitch2D texture object created and destroyed from an imported D3D12 "
+                      "shared buffer; HIP->D3D12 and D3D12->HIP round-trip checked. Does NOT "
+                      "prove texture sampling, D3D12 texture sharing, or NeuralHub rendering"
+                      if texture_from_import else
+                      "HIP->D3D12 and D3D12->HIP shared-buffer patterns validated with sequential fence waits; "
                       "does not prove general cross-API ownership/semaphore synchronization or NeuralHub rendering"
                       if bidirectional else
                       "HIP write of D3D12 shared buffer verified through D3D12 copy queue and readback; "
@@ -610,6 +680,8 @@ def main() -> int:
                         help="Experimental D3D12 shared handle -> HIP import and readback")
     parser.add_argument("--d3d12-readback", action="store_true",
                         help="After --import-hip, copy HIP-written bytes using D3D12 and validate readback")
+    parser.add_argument("--texture-from-import", action="store_true",
+                        help="After --bidirectional, create a HIP pitched texture object using the D3D12 imported buffer")
     parser.add_argument("--bidirectional", action="store_true",
                         help="After --import-hip --d3d12-readback, verify D3D12 writes read back by HIP")
     parser.add_argument("--compiler", default="winegcc")
@@ -619,6 +691,7 @@ def main() -> int:
         report = probe(args.proton, package=args.package, import_hip=args.import_hip,
                        d3d12_readback=args.d3d12_readback,
                        bidirectional=args.bidirectional,
+                       texture_from_import=args.texture_from_import,
                        compiler=args.compiler, timeout=args.timeout)
     except (ValueError, OSError, subprocess.TimeoutExpired) as error:
         print(json.dumps({"passed": False, "error": str(error)}))
