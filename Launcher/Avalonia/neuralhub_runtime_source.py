@@ -64,7 +64,7 @@ def inventory(host_path: Path) -> dict:
         for path in sorted(entries):
             if path.name.startswith(".") or path.is_symlink() or not path.is_file():
                 raise ValueError("Unexpected NeuralHub companion entry (symlink or non-file).")
-            if not re.fullmatch(r"[A-Za-z0-9._-]{1,120}\\.dll", path.name, re.I):
+            if not re.fullmatch(r"[A-Za-z0-9._-]{1,120}\.dll", path.name, re.I):
                 raise ValueError("Unexpected NeuralHub companion filename.")
             if not _regular(path, MAX_COMPANION):
                 raise ValueError("NeuralHub companion exceeds local staging limit.")
