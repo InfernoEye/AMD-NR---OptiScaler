@@ -44,8 +44,9 @@ class MultiGpuKernelSmokeTests(unittest.TestCase):
         self.assertIn("HIP PE module launch and readback passed", smoke.GUEST)
 
     def test_wrong_gpu_arch_refused_without_compiling(self):
-        with (patch.object(smoke.hip_gpu_arch, "discover",
-                           return_value=("gfx1030",)),
+        with (patch.object(smoke.hip_gpu_arch, "select_local_gpu",
+                           return_value={"arch": "gfx1030", "pci": "0000:03:00.0",
+                                         "selection": "linux_drm_rocm_pci_match"}),
               patch.object(smoke.subprocess, "run") as process):
             with self.assertRaisesRegex(ValueError, "does not match"):
                 smoke.probe(self.proton, self.package, gpu_arch="gfx1100")
