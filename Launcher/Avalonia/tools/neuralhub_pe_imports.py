@@ -64,6 +64,8 @@ def inspect_pe(path: Path) -> dict:
         if optional_size < directory_offset + 16:
             raise PeFormatError("Missing PE import directory.")
         num_directories = u32(optional + directory_count)
+        if num_directories > 2 and optional_size < directory_offset + 24:
+            raise PeFormatError("Truncated PE resource data directory.")
         export_rva = u32(optional + directory_offset) if num_directories > 0 else 0
         export_size = u32(optional + directory_offset + 4) if num_directories > 0 else 0
         import_rva = u32(optional + directory_offset + 8) if num_directories > 1 else 0
