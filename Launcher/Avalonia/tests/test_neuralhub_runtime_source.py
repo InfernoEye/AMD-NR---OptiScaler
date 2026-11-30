@@ -56,8 +56,15 @@ class NeuralHubSourceTests(unittest.TestCase):
         self.assertEqual(receipt["host_sha256"], nh._digest(staged / "neuralhub_host.dll"))
         self.assertFalse(receipt["installable"])
         self.assertEqual(self.host.read_bytes(), old)
-        with self.assertRaisesRegex(ValueError, "already staged"):
+        repeated = nh.prepare(self.host, destination)
+        self.assertTrue(repeated["prepared"])
+        self.assertTrue(repeated["reused"])
+        self.assertEqual(repeated["location"], result["location"])
+        # A modified staged file must not be trusted or overwritten.
+        (staged / "neuralhub_host.dll").write_bytes(b"tampered")
+        with self.assertRaisesRegex(ValueError, "modified or incomplete"):
             nh.prepare(self.host, destination)
+        self.assertEqual((staged / "neuralhub_host.dll").read_bytes(), b"tampered")
 
     def test_rejects_symlink_host(self):
         link = self.root / "neuralhub_host.dll"
