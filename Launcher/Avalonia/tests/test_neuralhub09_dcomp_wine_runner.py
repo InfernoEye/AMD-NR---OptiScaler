@@ -52,7 +52,7 @@ class DCompWineRunnerTests(unittest.TestCase):
         self.assertEqual(manager.read_bytes(), self.original)
         manager.write_bytes(b"edited-on-clone")
         self.assertEqual(self.src_manager.read_bytes(), self.original)
-        with self.assertRaisesRegex(ValueError, "changed"):
+        with self.assertRaisesRegex(ValueError, "modified"):
             runner.prepare_clone()
 
     def test_clone_reuse_does_not_repeat_copy(self):
