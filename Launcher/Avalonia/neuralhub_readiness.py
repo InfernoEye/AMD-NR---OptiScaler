@@ -61,6 +61,7 @@ def inspect(cache: Path | None = None) -> dict:
 
     source_dir = root / "neuralhub-runtime-source"
     staged_setup, staged_host = False, False
+    host_gpu_targets = set()
     gfx1030_code_objects_present = False
     gfx1030_code_object_count = 0
     hip_fat_inventory_error = None
@@ -112,6 +113,7 @@ def inspect(cache: Path | None = None) -> dict:
             staged_host = True
             try:
                 host_code = bundles.inspect_host(folder / "neuralhub_host.dll")
+                host_gpu_targets.update(host_code.get("gpu_targets", []))
                 if host_code["gfx1030_code_object_present"]:
                     gfx1030_code_objects_present = True
                     gfx1030_code_object_count = max(
@@ -155,9 +157,9 @@ def inspect(cache: Path | None = None) -> dict:
          "description": "Original publisher NeuralHub 0.9 setup, pinned by SHA-256"},
         {"id": "staged_host", "available": staged_host,
          "description": "Existing NeuralHub host and companions, locally hashed; ABI unverified"},
-        {"id": "gfx1030_host_code_objects",
-         "available": gfx1030_code_objects_present,
-         "description": "Host contains gfx1030 HIP code objects, unexecuted and not GPU-validated"},
+        {"id": "host_gpu_code_objects",
+         "available": bool(host_gpu_targets),
+         "description": "Host contains original AMD HIP code objects for listed targets; not executed"},
         {"id": "owned_nr_input", "available": model is not None,
          "description": "User-owned, x64, versioned nvngx_dlssnr.dll, not yet imported"},
         {"id": "experimental_hip7_bridge", "available": bridge_verified,
@@ -173,6 +175,7 @@ def inspect(cache: Path | None = None) -> dict:
         "game_files_modified": False, "vendor_code_executed": False,
         "official_setup_verified": official_verified or staged_setup,
         "staged_host_available": staged_host,
+        "host_gpu_targets": sorted(host_gpu_targets),
         "gfx1030_host_code_objects_present": gfx1030_code_objects_present,
         "gfx1030_host_code_object_count": gfx1030_code_object_count,
         "hip_fat_inventory_error": hip_fat_inventory_error,
