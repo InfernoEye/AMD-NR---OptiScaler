@@ -96,7 +96,7 @@ def validate_host(host: str) -> str:
 def compatible_runtimes(host: str) -> tuple[str, ...]:
     host = validate_host(host)
     spec = HOST_SPECS[host]
-    return (("lmxxf",) if spec["lmxxf"] is not None else ()) + ("latest",) + tuple(spec["daniel"])
+    return (("lmxxf",) if spec["lmxxf"] is not None else ()) + tuple(spec["daniel"]) + ("latest",)
 
 
 def validate_pair(host: str, runtime: str) -> tuple[str, str]:
