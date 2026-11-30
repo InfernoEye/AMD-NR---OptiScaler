@@ -2867,6 +2867,8 @@ def main() -> int:
                         help="Run the real official NeuralHub GUI in the isolated Proton lab to import owned models; requires vendor execution approvals")
     parser.add_argument("--neuralhub-native-cabinet", type=Path, metavar="DLL",
                         help="Use a user-owned x64 Windows cabinet.dll only for the isolated NeuralHub manager, to bypass missing Wine CreateDecompressor; removed after exit")
+    parser.add_argument("--neuralhub-manager-x11", action="store_true",
+                        help="Run the original NeuralHub manager through Wine's X11 display backend to avoid a blank WebView2 window; requires DISPLAY")
     parser.add_argument("--neuralhub-lab-import", action="store_true",
                         help="Stage the official host already installed in the isolated Proton NeuralHub lab")
     parser.add_argument("--neuralhub-embedded-host-prepare", action="store_true",
@@ -2973,7 +2975,8 @@ def main() -> int:
                 result = lab.run_installed_manager(
                     approved=args.neuralhub_approve_vendor_execution,
                     acknowledge_host_access=args.neuralhub_acknowledge_host_access,
-                    native_cabinet=args.neuralhub_native_cabinet)
+                    native_cabinet=args.neuralhub_native_cabinet,
+                    force_x11=args.neuralhub_manager_x11)
             elif args.neuralhub_lab_import:
                 import community_bridge
                 result = neuralhub.prepare_host_from_proton_lab(community_bridge.cache_dir())
