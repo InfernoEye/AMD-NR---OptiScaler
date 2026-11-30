@@ -2,6 +2,7 @@
 import json
 import contextlib
 import io
+import hashlib
 from pathlib import Path
 import tempfile
 import unittest
@@ -83,6 +84,71 @@ class NeuralHubSourceTests(unittest.TestCase):
         setup.write_bytes(b"MZ" + b"foo" * 40)
         with self.assertRaisesRegex(ValueError, "neuralhub_host.dll"):
             nh.inventory(setup)
+
+    def test_official_setup_auto_download_and_reuse(self):
+        payload = b"MZ" + b"official-neuralhub-09-fixture" * 24
+        digest = hashlib.sha256(payload).hexdigest()
+        cache = self.root / "automatic"
+        calls = []
+        def opener(url, timeout):
+            self.assertEqual(url, nh.OFFICIAL_SETUP_URL)
+            self.assertGreater(timeout, 0)
+            calls.append(url)
+            return io.BytesIO(payload)
+        with (patch.object(nh, "OFFICIAL_SETUP_SHA256", digest),
+              patch.object(nh, "OFFICIAL_SETUP_SIZE", len(payload))):
+            report = nh.prepare_official_setup(cache, opener=opener)
+            self.assertTrue(report["prepared"])
+            self.assertTrue(report["release_asset_sha256_verified"])
+            self.assertEqual(report["source_kind"], "original_setup_executable")
+            self.assertFalse(report["installable"])
+            staged = Path(report["location"]) / nh.SETUP_FILENAME
+            self.assertEqual(staged.read_bytes(), payload)
+            again = nh.prepare_official_setup(
+                cache, opener=lambda *args, **kwargs: self.fail("cache should be reused"))
+            self.assertTrue(again["reused"])
+            self.assertEqual(len(calls), 1)
+            (cache / "official-download" / nh.SETUP_FILENAME).write_bytes(b"tampered")
+            with self.assertRaisesRegex(ValueError, "modified"):
+                nh.prepare_official_setup(cache, opener=opener)
+
+    def test_official_setup_mismatch_cannot_create_verified_cache(self):
+        payload = b"MZ" + b"other-content" * 15
+        cache = self.root / "automatic"
+        with (patch.object(nh, "OFFICIAL_SETUP_SIZE", len(payload)),
+              patch.object(nh, "OFFICIAL_SETUP_SHA256", "0" * 64)):
+            with self.assertRaisesRegex(ValueError, "SHA-256"):
+                nh.prepare_official_setup(cache, opener=lambda *args, **kwargs: io.BytesIO(payload))
+        self.assertEqual(list((cache / "official-download").iterdir()), [])
+        self.assertFalse((cache / "neuralhub-runtime-source").exists())
+
+    def test_official_setup_truncated_or_oversized_is_refused(self):
+        payload = b"MZ" + b"noise" * 15
+        for expected_size in (len(payload) - 1, len(payload) + 1):
+            with self.subTest(expected_size=expected_size):
+                cache = self.root / ("cache-" + str(expected_size))
+                with (patch.object(nh, "OFFICIAL_SETUP_SIZE", expected_size),
+                      patch.object(nh, "OFFICIAL_SETUP_SHA256", hashlib.sha256(payload).hexdigest())):
+                    with self.assertRaises(ValueError):
+                        nh.prepare_official_setup(cache, opener=lambda *args, **kwargs: io.BytesIO(payload))
+                self.assertEqual(list((cache / "official-download").iterdir()), [])
+
+    def test_launcher_official_prepare_requires_no_manual_file_picker(self):
+        payload = b"MZ" + b"official-09" * 25
+        with (patch.object(nh, "OFFICIAL_SETUP_SHA256", hashlib.sha256(payload).hexdigest()),
+              patch.object(nh, "OFFICIAL_SETUP_SIZE", len(payload)),
+              patch.object(nh.urllib.request, "urlopen", side_effect=lambda *args, **kwargs: io.BytesIO(payload)),
+              patch.object(bridge, "cache_dir", return_value=self.root / "launcher-cache"),
+              patch.object(sys, "argv", ["amdnr_launcher", "--neuralhub-official-prepare"])):
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                self.assertEqual(launcher.main(), 0)
+        report = json.loads(output.getvalue())
+        self.assertTrue(report["prepared"])
+        self.assertEqual(report["source_kind"], "original_setup_executable")
+        self.assertTrue(report["release_asset_sha256_verified"])
+        self.assertFalse(report["game_files_modified"])
+        self.assertFalse(report["installable"])
 
     def test_inventory_is_read_only(self):
         result = nh.inventory(self.host)
