@@ -13,6 +13,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import zipfile
@@ -2978,7 +2979,7 @@ def main() -> int:
                     community_bridge.cache_dir() / "neuralhub-runtime-source")
             print(json.dumps(result, ensure_ascii=False))
             return 0
-        except (ValueError, OSError) as error:
+        except (ValueError, OSError, subprocess.TimeoutExpired) as error:
             print(json.dumps({"status": "neuralhub_source_error", "error": str(error)}))
             return 1
     if args.bridge_experimental_hip7 and args.bridge_prepare is None and not (
