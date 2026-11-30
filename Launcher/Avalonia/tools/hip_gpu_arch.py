@@ -253,6 +253,8 @@ def select_local_gpu(*, rocminfo: str = "rocminfo",
         if len(physical) > 1:
             raise ValueError(
                 "Cannot match a PCI-less ROCm GPU to multiple graphics devices.")
+        if physical:
+            _vulkan_default_pci(physical)
         return {"arch": arch, "pci": None, "selection": "sole_rocm_gpu"}
     physical = _amd_render_nodes(drm_root)
     if len(agents) == 1 and len(physical) <= 1:
