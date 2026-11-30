@@ -160,6 +160,9 @@ def prepare_official_embedded_host(cache: Path) -> dict:
     authorized by this source-only operation.
     """
     base = Path(cache).expanduser().absolute()
+    if base.is_symlink():
+        raise ValueError("Refusing symlinked NeuralHub extraction cache.")
+    base.mkdir(parents=True, mode=0o700, exist_ok=True)
     setup = hub.fetch_official_setup(base / "official-download")
     if not hub._regular(setup, hub.MAX_SETUP):
         raise ValueError("The original official NeuralHub setup is missing.")
