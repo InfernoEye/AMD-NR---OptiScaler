@@ -19,7 +19,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from proton_d3d12_hip_probe import verify_package
+from tools.proton_d3d12_hip_probe import verify_package
 
 KERNEL = r"""
 #include <hip/hip_runtime.h>
