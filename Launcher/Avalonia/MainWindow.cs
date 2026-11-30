@@ -2897,8 +2897,16 @@ public sealed class MainWindow : Window
                     !result.RootElement.GetProperty("release_asset_sha256_verified").GetBoolean())
                     throw new InvalidOperationException("NeuralHub source preparation did not pass the publisher's release checksum.");
                 neuralHubSourceStatus.Text =
-                    "The original NeuralHub 0.9 setup is checksum-verified. " +
-                    "Searching owned Steam games for a compatible DLSS 5 NR model…";
+                    "Original NeuralHub 0.9 setup verified. Attempting bounded offline host extraction " +
+                    "(no Wine/vendor execution)…";
+                var (hostExit, hostRaw) = await _backend.RunAsync(
+                    new[] { "--neuralhub-embedded-host-prepare" });
+                var hostMessage = hostExit == 0
+                    ? "The embedded host was identified by its actual PE exports and staged. "
+                    : "Offline host extraction could not verify the v0.9 manager layout. " +
+                      "The isolated Proton preparation remains an optional fallback. ";
+                neuralHubSourceStatus.Text =
+                    hostMessage + "Searching owned Steam games for a compatible DLSS 5 NR model…";
                 var (modelExit, modelRaw) = await _backend.RunAsync(
                     new[] { "--neuralhub-nr-auto-prepare" });
                 if (modelExit == 0)
@@ -2910,7 +2918,7 @@ public sealed class MainWindow : Window
                     var version = modelResult.RootElement.GetProperty("file_version").GetString();
                     var cc = modelResult.RootElement.GetProperty("cc_model_eligible").GetBoolean();
                     neuralHubSourceStatus.Text =
-                        "Official NeuralHub 0.9 setup and a user-owned NR input " + version +
+                        hostMessage + "Official setup and a user-owned NR input " + version +
                         " are staged in private cache. " +
                         (cc ? "CC model source version is eligible. "
                             : "The source version supports HT, not the newer CC model. ") +
@@ -2920,7 +2928,7 @@ public sealed class MainWindow : Window
                 else
                 {
                     neuralHubSourceStatus.Text =
-                        "Official NeuralHub 0.9 setup is staged. No compatible owned DLSS 5 NR " +
+                        hostMessage + "Official NeuralHub 0.9 setup is staged. No compatible owned DLSS 5 NR " +
                         "DLL was found in installed Steam games. Use SELECT OWNED DLSS NR DLL " +
                         "to choose your copy from another location. No game files changed.";
                 }
