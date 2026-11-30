@@ -669,7 +669,7 @@ class BridgeTests(unittest.TestCase):
                 target = output / Path(name).relative_to("linux/build")
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes((b"MZ" if name.endswith(".dll")
-                                    else b"\\x7fELF") + b"compiled")
+                                    else b"\x7fELF") + b"compiled")
             return subprocess.CompletedProcess(_command, 0, stdout="ok", stderr="")
 
         with (patch.object(bridge.subprocess, "run", side_effect=build),
@@ -691,7 +691,7 @@ class BridgeTests(unittest.TestCase):
                 target = output / Path(name).relative_to("linux/build")
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes((b"MZ" if name.endswith(".dll")
-                                    else b"\\x7fELF") + b"compiled")
+                                    else b"\x7fELF") + b"compiled")
             return subprocess.CompletedProcess(_command, 0, stdout="ok", stderr="")
 
         with (patch.object(bridge.subprocess, "run", side_effect=build),
