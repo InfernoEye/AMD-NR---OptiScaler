@@ -1,5 +1,7 @@
 """Offline tests: user-owned NeuralHub host source staging is transactional."""
 import json
+import contextlib
+import io
 from pathlib import Path
 import tempfile
 import unittest
@@ -8,6 +10,8 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import neuralhub_runtime_source as nh
+import amdnr_launcher as launcher
+import community_bridge as bridge
 
 
 class NeuralHubSourceTests(unittest.TestCase):
@@ -66,6 +70,30 @@ class NeuralHubSourceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "symlink"):
             nh.prepare(self.host, self.root / "private_cache")
         self.assertFalse((self.root / "private_cache").exists())
+
+    def test_launcher_cli_prepares_private_source_without_game_install(self):
+        cache = self.root / "private_cache"
+        with (patch.object(bridge, "cache_dir", return_value=cache),
+              patch.object(sys, "argv",
+                           ["amdnr_launcher", "--neuralhub-host-prepare", str(self.host)])):
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                self.assertEqual(launcher.main(), 0)
+        result = json.loads(output.getvalue())
+        self.assertTrue(result["prepared"])
+        self.assertFalse(result["installable"])
+        self.assertTrue(Path(result["receipt"]).is_file())
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()),
+                         ["private_cache", "source"])
+
+    def test_launcher_cli_inventory_is_read_only(self):
+        with patch.object(sys, "argv",
+                          ["amdnr_launcher", "--neuralhub-host-inventory", str(self.host)]):
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                self.assertEqual(launcher.main(), 0)
+        self.assertEqual(json.loads(output.getvalue())["host_architecture"], "x86_64")
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["source"])
 
     def test_bad_pe_architecture_is_rejected(self):
         with patch.object(nh, "inspect_pe", return_value={
