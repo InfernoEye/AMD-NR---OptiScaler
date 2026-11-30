@@ -2871,6 +2871,8 @@ def main() -> int:
                         help="Run the original NeuralHub manager through Wine's X11 display backend to avoid a blank WebView2 window; requires DISPLAY")
     parser.add_argument("--neuralhub-webview-software", action="store_true",
                         help="Disable WebView2 Chromium GPU compositing for a blank white NeuralHub manager window, in isolated lab only")
+    parser.add_argument("--neuralhub-webview-debug-port", type=int, metavar="PORT",
+                        help="Opt-in localhost WebView2 DevTools for the real NeuralHub UI; sensitive, can control manager process")
     parser.add_argument("--neuralhub-lab-import", action="store_true",
                         help="Stage the official host already installed in the isolated Proton NeuralHub lab")
     parser.add_argument("--neuralhub-embedded-host-prepare", action="store_true",
@@ -2979,7 +2981,8 @@ def main() -> int:
                     acknowledge_host_access=args.neuralhub_acknowledge_host_access,
                     native_cabinet=args.neuralhub_native_cabinet,
                     force_x11=args.neuralhub_manager_x11,
-                    software_webview=args.neuralhub_webview_software)
+                    software_webview=args.neuralhub_webview_software,
+                    webview_debug_port=args.neuralhub_webview_debug_port)
             elif args.neuralhub_lab_import:
                 import community_bridge
                 result = neuralhub.prepare_host_from_proton_lab(community_bridge.cache_dir())
