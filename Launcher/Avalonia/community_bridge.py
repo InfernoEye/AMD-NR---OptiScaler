@@ -10,6 +10,8 @@ without a separate --approve-bridge-install / --approve-bridge-remove action.
 """
 from __future__ import annotations
 
+import daniel_strategy
+
 import hashlib
 import json
 import os
@@ -56,7 +58,7 @@ HOST_RELEASE_URL = f"https://github.com/3zwr1/AMD-NR---OptiScaler/releases/downl
 # Published/pinned by AMDNR-Linux v0.3.7. Every selected runtime is
 # verified again by manage.stage against the actual host's pass DLL hashes.
 DANIEL_VERSIONS = ("0.6.0", "0.5.1", "0.5.0", "0.4.3", "0.4.1", "0.4.0")
-RUNTIME_CHOICES = ("lmxxf", *DANIEL_VERSIONS)
+RUNTIME_CHOICES = ("lmxxf", "latest", *DANIEL_VERSIONS)
 
 # Reviewed host archives from AMDNR-Linux v0.3.7's manage.RELEASES.
 # The additional 0.3.5.8.28 pin is supplied by our narrowly reviewed source
@@ -90,14 +92,13 @@ def validate_host(host: str) -> str:
 
 def compatible_runtimes(host: str) -> tuple[str, ...]:
     host = validate_host(host)
-    return ("lmxxf", *HOST_SPECS[host]["daniel"])
+    return ("lmxxf", "latest", *HOST_SPECS[host]["daniel"])
 
 
 def validate_pair(host: str, runtime: str) -> tuple[str, str]:
     host = validate_host(host)
-    if runtime not in compatible_runtimes(host):
-        raise ValueError(f"Unsupported neural runtime {runtime} for AMDNR {host}. "
-                         "Select a runtime compatible with this host.")
+    # Resolve the version to a verified strategy before any download or game edit.
+    runtime, _ = daniel_strategy.resolve(runtime, ("lmxxf", *HOST_SPECS[host]["daniel"]))
     return host, runtime
 
 
