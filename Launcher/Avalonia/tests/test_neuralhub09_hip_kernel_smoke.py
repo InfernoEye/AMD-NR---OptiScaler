@@ -30,9 +30,12 @@ class Gfx1030KernelSmokeTests(unittest.TestCase):
         self.hip.write_bytes(b"\x7fELF" + b"fake HIP library")
 
     def test_guest_calls_real_bridge_module_exports_and_validates_kernel_output(self):
-        for name in ("hipModuleLoad", "hipModuleGetFunction", "hipModuleLaunchKernel",
+        for name in ("hipModuleLoadData", "hipModuleGetFunction", "hipModuleLaunchKernel",
                      "hipDeviceSynchronize", "hipMemcpy", "hipModuleUnload"):
             self.assertIn(name, smoke.GUEST)
+        self.assertIn("hipModuleLoadData(gfx1030 HSACO)", smoke.GUEST)
+        self.assertNotIn('GetProcAddress(h, "hipModuleLoad")', smoke.GUEST)
+        self.assertIn("object_size > 16 * 1024 * 1024", smoke.GUEST)
         self.assertIn("host[i] != seed + i * 7u", smoke.GUEST)
         self.assertIn("amdnr_gfx1030_compute", smoke.KERNEL)
         self.assertIn("blockIdx.x", smoke.KERNEL)
