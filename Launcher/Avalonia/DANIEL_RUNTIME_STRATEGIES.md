@@ -140,6 +140,24 @@ Current ROCm external-memory interop exposes buffer mapping, but
 on Linux; texture interop therefore must not be inferred from successful
 buffer round-trips. See the [HIP 7.2 external resource documentation](https://rocm.docs.amd.com/projects/HIP/en/docs-7.2.3/doxygen/html/group___external.html).
 
+## Experimental D3D12↔HIP buffer gate, via launcher
+
+The native Daniel 0.9.0 page now includes an **experimental GPU bridge**
+acceptance action, distinct from installation. It requires a separate
+checkbox because real GPU commands may hang a driver. The launcher backend
+requires the checksum-verified, locally built `experimental_hip7` package
+receipt before executing the already-reviewed disposable Proton
+`proton_d3d12_hip_probe`: D3D12 creates a shared buffer, HIP imports and
+writes it, D3D12 reads the GPU-written bytes, then HIP reads a D3D12-write.
+No installed game or Steam compatdata is modified; the test uses its own
+temporary prefix. Missing/invalid HIP7 packages fail before launching Proton.
+
+The returned `gpu_interop_passed` flag is **not**
+`neuralhub_09_rendering_verified` and never marks 0.9 installable. Buffer
+interop does not prove texture sharing, shared-fence correctness across
+the real frame pipeline, HIP kernel dispatch, model weights, or NeuralHub's
+real D3D12 integration. Those must be solved and verified separately.
+
 ## Engineering follow-up for NeuralHub 0.9
 
 1. Complete hardware validation of the seven existing experimental HIP API forwards in PR #2, including Wine/Unixlib ABI, texture data, pitched allocations and copies. Do not install a competing HIP DLL.
