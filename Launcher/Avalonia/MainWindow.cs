@@ -2024,6 +2024,9 @@ public sealed class MainWindow : Window
         var neuralHubRunSetup = Button("RUN OFFICIAL SETUP IN ISOLATED PROTON");
         neuralHubRunSetup.IsVisible = false;
         panel.Children.Add(neuralHubRunSetup);
+        var neuralHubRunManager = Button("OPEN OFFICIAL NEURALHUB 0.9 TO IMPORT MODEL");
+        neuralHubRunManager.IsVisible = false;
+        panel.Children.Add(neuralHubRunManager);
         var neuralHubInteropConsent = new CheckBox
         {
             Content = "I approve disposable D3D12/HIP texture and automatically selected AMD GPU kernel tests. " +
@@ -3015,6 +3018,48 @@ public sealed class MainWindow : Window
                 neuralHubSource.IsEnabled = true;
             }
         };
+        neuralHubRunManager.Click += async (_, _) =>
+        {
+            if (busy || _backend is null) return;
+            if (neuralHubLabConsent.IsChecked != true)
+            {
+                neuralHubSourceStatus.Text =
+                    "Approve original publisher execution and Wine host-file access above " +
+                    "before opening NeuralHub in its isolated Proton prefix.";
+                return;
+            }
+            busy = true;
+            neuralHubRunManager.IsEnabled = false;
+            neuralHubSourceStatus.Text =
+                "Opening the original NeuralHub manager in its isolated Proton prefix. " +
+                "Use its own Import action with an owned nvngx_dlssnr.dll; do not install into a game.";
+            try
+            {
+                var (exit, raw) = await _backend.RunAsync(new[]
+                {
+                    "--neuralhub-lab-manager",
+                    "--neuralhub-approve-vendor-execution",
+                    "--neuralhub-acknowledge-host-access",
+                });
+                if (exit != 0) throw new InvalidOperationException(raw);
+                using var result = JsonDocument.Parse(raw);
+                neuralHubSourceStatus.Text =
+                    "The original NeuralHub manager session finished in the separate Proton " +
+                    "lab. The vendor import/model index has NOT been independently verified; " +
+                    "in-game rendering remains unverified. Report: " +
+                    result.RootElement.GetProperty("status").GetString();
+            }
+            catch (Exception ex)
+            {
+                neuralHubSourceStatus.Text =
+                    "NeuralHub manager did not complete successfully in isolated Proton: " + ex.Message;
+            }
+            finally
+            {
+                busy = false;
+                neuralHubRunManager.IsEnabled = true;
+            }
+        };
         neuralHubInterop.Click += async (_, _) =>
         {
             if (busy || _backend is null) return;
@@ -3175,6 +3220,7 @@ public sealed class MainWindow : Window
             neuralHubOfficial.IsVisible = isNeuralHub09;
             neuralHubLabConsent.IsVisible = isNeuralHub09;
             neuralHubRunSetup.IsVisible = isNeuralHub09;
+            neuralHubRunManager.IsVisible = isNeuralHub09;
             neuralHubLabImport.IsVisible = isNeuralHub09;
             neuralHubRestoreHip.IsVisible = isNeuralHub09;
             neuralHubInteropConsent.IsVisible = isNeuralHub09;
