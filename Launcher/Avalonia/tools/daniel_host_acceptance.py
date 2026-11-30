@@ -31,7 +31,9 @@ from tools.hip_gpu_arch import select_local_gpu
 # checksum-pinned extracted source or the staged game installation.
 _OFFLOAD = "--offload-arch=gfx1201"
 _LMXXF_SWITCH = 'args.lmxxf = all((package / name).is_file() for name in LMXXF_FILES)'
-_REQUIRED = ("host-pipeline-baseline.log", "host-pipeline-daniel.log")
+_REQUIRED = ("hip_smoke.log", "hip_registration.log", "d3d12_interop.log",
+             "host_shaders.log", "host-pipeline-baseline.log",
+             "host-pipeline-daniel.log")
 _DANIEL = ("dlssnr_amd_pass1.dll", "dlssnr_amd_pass2.dll",
            "dlssnr_amd_pass3.dll", "dlssnr_on_amd_weights.bin")
 
@@ -120,16 +122,16 @@ def validate_report(work: Path) -> dict:
     for name in _REQUIRED:
         matching = [t for t in tests if isinstance(t, dict) and t.get("log") == name]
         if len(matching) != 1 or matching[0].get("status") != "passed" or matching[0].get("exit_code") != 0:
-            raise ValueError("Real Daniel host pipeline missing, skipped or failed: " + name)
+            raise ValueError("Required GPU/host pipeline test missing, skipped or failed: " + name)
         log = work / name
         if not log.is_file() or log.is_symlink() or "PASS:" not in log.read_text(
                 encoding="utf-8", errors="replace")[-4096:]:
-            raise ValueError("No matching host pipeline PASS evidence for " + name)
+            raise ValueError("No matching GPU/host PASS evidence for " + name)
     change = output_change(work / "host-baseline.bin", work / "host-daniel.bin")
     if not change["material_change"]:
         raise ValueError("Daniel output is not materially different from NR-off.")
     return {"passed": True, "scope": "real_upstream_daniel_host_pipeline",
-            "host_pipeline": list(_REQUIRED), **change,
+            "verified_tests": list(_REQUIRED), **change,
             "neuralhub_09_verified": False, "gameplay_verified": False}
 
 
