@@ -108,6 +108,48 @@ Agent 2
                 with self.assertRaisesRegex(ValueError, "does not match"):
                     arches.select_local_gpu(drm_root=drm, env={})
 
+    def test_vulkan_gpu0_matches_correct_amd_pci_before_boot_gpu(self):
+        devices = [
+            {"pci": "0000:01:00.0", "boot_vga": True, "device_id": "0x73bf"},
+            {"pci": "0000:03:00.0", "boot_vga": False, "device_id": "0x744c"},
+        ]
+        vulkan = """
+GPU0:
+  vendorID   = 0x1002
+  deviceID   = 0x744c
+  deviceName = AMD Radeon RX 7900 XTX
+GPU1:
+  vendorID   = 0x1002
+  deviceID   = 0x73bf
+"""
+        with patch.object(arches.subprocess, "run",
+                          return_value=subprocess.CompletedProcess(
+                              ["vulkaninfo", "--summary"], 0, vulkan, "")):
+            selected = arches._selected_pci(devices, env={})
+        self.assertEqual(selected, "0000:03:00.0")
+
+    def test_explicit_dri_prime_pci_precedes_vulkan_default_order(self):
+        devices = [
+            {"pci": "0000:01:00.0", "boot_vga": True, "device_id": "0x73bf"},
+            {"pci": "0000:03:00.0", "boot_vga": False, "device_id": "0x744c"},
+        ]
+        with patch.object(arches.subprocess, "run") as call:
+            selected = arches._selected_pci(
+                devices, env={"DRI_PRIME": "pci-0000_03_00_0"})
+        self.assertEqual(selected, "0000:03:00.0")
+        call.assert_not_called()
+
+    def test_duplicated_vulkan_device_ids_do_not_guess_pci(self):
+        devices = [
+            {"pci": "0000:01:00.0", "boot_vga": False, "device_id": "0x73bf"},
+            {"pci": "0000:03:00.0", "boot_vga": False, "device_id": "0x73bf"},
+        ]
+        vulkan = "GPU0:\\n vendorID = 0x1002\\n deviceID = 0x73bf\\n"
+        with patch.object(arches.subprocess, "run",
+                          return_value=subprocess.CompletedProcess(
+                              ["vulkaninfo", "--summary"], 0, vulkan, "")):
+            self.assertIsNone(arches._selected_pci(devices, env={}))
+
     def test_multi_family_exact_target_acceptance(self):
         for gpu in ("gfx906", "gfx908", "gfx90a", "gfx942",
                     "gfx1010", "gfx1030", "gfx1035", "gfx1100",
