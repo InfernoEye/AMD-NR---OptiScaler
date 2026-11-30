@@ -8,6 +8,8 @@ gfx1030 when another AMD GPU is installed.
 """
 from __future__ import annotations
 
+import os
+from pathlib import Path
 import re
 import subprocess
 
@@ -68,3 +70,136 @@ def choose(requested: str = "auto", *, available: tuple[str, ...] | None = None)
     if target not in present:
         raise ValueError("Requested HIP GPU target " + target + " was not reported by local ROCm.")
     return target
+
+
+# A physical PCI device is represented canonically; no marketing-name
+# guesses or user-entered GPU family are needed for automatic selection.
+_PCI = re.compile(r"^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\\.[0-7]$", re.I)
+_AGENT = re.compile(r"^\\s*Agent\\s+\\d+\\s*$", re.I | re.M)
+_BDF = re.compile(r"^\\s*BDFID:\\s*(\\d+)\\s*$", re.I | re.M)
+_VENDOR = re.compile(r"^\\s*Device Type:\\s*GPU\\s*$", re.I | re.M)
+
+
+def parse_gpu_agents(report: str) -> list[dict]:
+    """Pair gfx ISA with its exact ROCm PCI BDF (within the GPU agent).
+
+    BDFID encodes the low bus/device/function; the resolved sysfs PCI
+    address supplies the domain. This is intentionally not an assumption
+    about marketing model names or device ordering.
+    """
+    if len(report) > 1024 * 1024:
+        raise ValueError("ROCm hardware report exceeds bounded size.")
+    agents = []
+    for section in _AGENT.split(report):
+        if not _VENDOR.search(section):
+            continue
+        names = AGENT_RE.findall(section)
+        if len(names) != 1:
+            continue
+        try:
+            arch = validate_arch(names[0])
+        except ValueError:
+            continue
+        bdf = _BDF.search(section)
+        if bdf is None:
+            continue
+        encoded = int(bdf.group(1))
+        if encoded < 0 or encoded > 0xffff:
+            continue
+        agents.append({
+            "arch": arch,
+            "bdf_short": "%02x:%02x.%d" % (
+                (encoded >> 8) & 0xff, (encoded >> 3) & 0x1f, encoded & 7),
+        })
+        if len(agents) > 32:
+            raise ValueError("Too many ROCm GPU agents.")
+    return agents
+
+
+def _amd_render_nodes(sysfs: Path) -> list[dict]:
+    devices = []
+    for node in sorted(sysfs.glob("renderD*")):
+        try:
+            pci = (node / "device").resolve(strict=True).name.lower()
+            if not _PCI.fullmatch(pci):
+                continue
+            vendor = (node / "device/vendor").read_text().strip().lower()
+            if vendor != "0x1002":
+                continue
+            boot = (node / "device/boot_vga")
+            is_primary = boot.is_file() and boot.read_text().strip() == "1"
+            devices.append({"pci": pci, "bdf_short": pci[5:],
+                            "boot_vga": is_primary,
+                            "render_node": node.name})
+        except (OSError, UnicodeError):
+            continue
+        if len(devices) > 32:
+            raise ValueError("Too many AMD DRM render nodes.")
+    return devices
+
+
+def _selected_pci(devices: list[dict], *, env: dict[str, str]) -> str | None:
+    if len(devices) == 1:
+        return devices[0]["pci"]
+    prime = env.get("DRI_PRIME", "").strip()
+    if prime.startswith("pci-"):
+        parts = prime[4:].replace("_", ":").rsplit(":", 1)
+        # Mesa's DRI_PRIME=pci-0000_03_00_0 has '_' as the function
+        # separator; retain this format instead of guessing other strings.
+        raw = prime[4:].split("_")
+        if len(raw) == 4:
+            pci = f"{raw[0]}:{raw[1]}:{raw[2]}.{raw[3]}".lower()
+            if _PCI.fullmatch(pci) and any(x["pci"] == pci for x in devices):
+                return pci
+    # In a hybrid system DRI_PRIME=1 requests a non-primary GPU.
+    if prime in ("1", "1!"):
+        secondary = [x for x in devices if not x["boot_vga"]]
+        if len(secondary) == 1:
+            return secondary[0]["pci"]
+    primary = [x for x in devices if x["boot_vga"]]
+    if len(primary) == 1:
+        return primary[0]["pci"]
+    return None
+
+
+def select_local_gpu(*, rocminfo: str = "rocminfo",
+                     drm_root: Path = Path("/sys/class/drm"),
+                     env: dict[str, str] | None = None) -> dict:
+    """Auto match the graphics GPU to its ROCm ISA and physical PCI ID.
+
+    The selected PCI is passed to the guest to select the same HIP device.
+    If the PCI identity cannot be matched unambiguously, refuse unsafe
+    cross-device GPU execution instead of asking the user to know a gfx code.
+    """
+    environment = os.environ if env is None else env
+    try:
+        completed = subprocess.run(
+            [rocminfo], capture_output=True, text=True, timeout=15, check=False)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise ValueError("Cannot automatically detect AMD GPUs: rocminfo unavailable.") from error
+    if completed.returncode:
+        raise ValueError("ROCm GPU detection failed.")
+    agents = parse_gpu_agents(completed.stdout)
+    if not agents:
+        # Some ROCm builds omit BDFID. One GPU is still unambiguous.
+        architectures = parse_rocminfo(completed.stdout)
+        if len(architectures) == 1:
+            return {"arch": architectures[0], "pci": None,
+                    "selection": "sole_rocm_gpu"}
+        raise ValueError("Cannot match multiple ROCm GPUs to graphics PCI devices.")
+    physical = _amd_render_nodes(drm_root)
+    if len(agents) == 1 and len(physical) <= 1:
+        return {"arch": agents[0]["arch"],
+                "pci": physical[0]["pci"] if physical and
+                physical[0]["bdf_short"] == agents[0]["bdf_short"] else None,
+                "selection": "sole_rocm_gpu"}
+    chosen_pci = _selected_pci(physical, env=environment)
+    if chosen_pci is None:
+        raise ValueError(
+            "Cannot determine the graphics GPU automatically from Linux DRM/ROCm. "
+            "No GPU test or game files were changed.")
+    matching = [a for a in agents if a["bdf_short"] == chosen_pci[5:]]
+    if len(matching) != 1:
+        raise ValueError("The graphics GPU is not uniquely mapped to a ROCm HIP GPU.")
+    return {"arch": matching[0]["arch"], "pci": chosen_pci,
+            "selection": "linux_drm_rocm_pci_match"}
