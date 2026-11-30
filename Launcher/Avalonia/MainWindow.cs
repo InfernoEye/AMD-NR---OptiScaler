@@ -2005,6 +2005,16 @@ public sealed class MainWindow : Window
         var neuralHubOfficial = Button("PREPARE OFFICIAL NEURALHUB 0.9");
         neuralHubOfficial.IsVisible = false;
         panel.Children.Add(neuralHubOfficial);
+        var neuralHubLabConsent = new CheckBox
+        {
+            Content = "I approve executing the publisher's original setup in a separate Proton prefix. " +
+                      "Wine is NOT a security sandbox; vendor code may access my host files.",
+            Foreground = ForegroundBrush, IsChecked = false, IsVisible = false,
+        };
+        panel.Children.Add(neuralHubLabConsent);
+        var neuralHubRunSetup = Button("RUN OFFICIAL SETUP IN ISOLATED PROTON");
+        neuralHubRunSetup.IsVisible = false;
+        panel.Children.Add(neuralHubRunSetup);
         var neuralHubLabImport = Button("IMPORT HOST FROM ISOLATED PROTON INSTALL");
         neuralHubLabImport.IsVisible = false;
         panel.Children.Add(neuralHubLabImport);
@@ -2769,6 +2779,58 @@ public sealed class MainWindow : Window
                 neuralHubSource.IsEnabled = true;
             }
         };
+        neuralHubRunSetup.Click += async (_, _) =>
+        {
+            if (busy || _backend is null) return;
+            if (neuralHubLabConsent.IsChecked != true)
+            {
+                neuralHubSourceStatus.Text =
+                    "To run the publisher's original Windows installer in Proton, " +
+                    "first approve execution and acknowledge Wine's host-file access above.";
+                return;
+            }
+            var proton = await PickFileAsync(
+                "Select the installed Proton runner script named proton",
+                new FilePickerFileType("Proton runner") { Patterns = new[] { "proton", "*" } });
+            if (string.IsNullOrWhiteSpace(proton)) return;
+            busy = true;
+            neuralHubRunSetup.IsEnabled = false;
+            neuralHubOfficial.IsEnabled = false;
+            neuralHubLabImport.IsEnabled = false;
+            neuralHubSource.IsEnabled = false;
+            neuralHubSourceStatus.Text =
+                "Preparing official setup and running it in a separate Proton test prefix…";
+            try
+            {
+                var (exit, raw) = await _backend.RunAsync(new[]
+                {
+                    "--neuralhub-lab-setup-proton", proton,
+                    "--neuralhub-approve-vendor-execution",
+                    "--neuralhub-acknowledge-host-access",
+                });
+                if (exit != 0) throw new InvalidOperationException(raw);
+                using var result = JsonDocument.Parse(raw);
+                var outcome = result.RootElement.GetProperty("status").GetString() ?? "unknown";
+                var staged = result.RootElement.GetProperty("host_staged").GetBoolean();
+                neuralHubSourceStatus.Text = staged
+                    ? "The original publisher host was found and staged in private cache. " +
+                      "NeuralHub 0.9 still cannot be installed into your game until Linux GPU validation passes."
+                    : "The isolated setup result was " + outcome + ". No verified host was imported. " +
+                      "The launcher did not edit the game's files. A separate GPU backend is still required.";
+            }
+            catch (Exception ex)
+            {
+                neuralHubSourceStatus.Text = "Original setup preparation stopped: " + ex.Message;
+            }
+            finally
+            {
+                busy = false;
+                neuralHubRunSetup.IsEnabled = true;
+                neuralHubOfficial.IsEnabled = true;
+                neuralHubLabImport.IsEnabled = true;
+                neuralHubSource.IsEnabled = true;
+            }
+        };
         neuralHubLabImport.Click += async (_, _) =>
         {
             if (busy || _backend is null) return;
@@ -2846,6 +2908,8 @@ public sealed class MainWindow : Window
         {
             var isNeuralHub09 = Runtime() == "0.9.0";
             neuralHubOfficial.IsVisible = isNeuralHub09;
+            neuralHubLabConsent.IsVisible = isNeuralHub09;
+            neuralHubRunSetup.IsVisible = isNeuralHub09;
             neuralHubLabImport.IsVisible = isNeuralHub09;
             neuralHubSource.IsVisible = isNeuralHub09;
             neuralHubSourceStatus.IsVisible = isNeuralHub09;
