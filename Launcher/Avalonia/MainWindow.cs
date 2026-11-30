@@ -2751,8 +2751,8 @@ public sealed class MainWindow : Window
                     result.RootElement.GetProperty("installable").GetBoolean())
                     throw new InvalidOperationException("NeuralHub source preparation did not return a safe receipt.");
                 neuralHubSourceStatus.Text =
-                    "Original NeuralHub 0.9 files are now verified in a private cache. " +
-                    "The game has not been changed. Installation remains unavailable " +
+                    "Selected NeuralHub files were checksum-checked in a private cache. " +
+                    "Their official version/signature remains unverified. No game files changed; " +
                     "until the Linux GPU backend passes compatibility validation.";
             }
             catch (Exception ex)
