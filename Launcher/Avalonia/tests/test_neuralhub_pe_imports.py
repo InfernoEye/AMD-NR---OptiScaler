@@ -11,7 +11,7 @@ pe_imports = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pe_imports)
 
 
-def fixture(*, corrupt=False, exports=False):
+def fixture(*, corrupt=False, exports=False, version=False):
     data = bytearray(2048)
     data[:2] = b"MZ"
     struct.pack_into("<I", data, 0x3c, 0x80)
@@ -42,6 +42,18 @@ def fixture(*, corrupt=False, exports=False):
         struct.pack_into("<I", data, 0x440, 0x1270)
         data[0x470:0x470 + 15] = b"NeuralHubCreate"
         data[0x47f] = 0
+    if version:
+        # VERSION resource (RT_VERSION=16) -> name -> language -> data.
+        struct.pack_into("<II", data, opt + 128, 0x1300, 0x100)
+        struct.pack_into("<H", data, 0x500 + 14, 1)
+        struct.pack_into("<II", data, 0x500 + 16, 16, 0x80000020)
+        struct.pack_into("<H", data, 0x520 + 14, 1)
+        struct.pack_into("<II", data, 0x520 + 16, 1, 0x80000040)
+        struct.pack_into("<H", data, 0x540 + 14, 1)
+        struct.pack_into("<II", data, 0x540 + 16, 1033, 0x60)
+        struct.pack_into("<IIII", data, 0x560, 0x1380, 64, 1200, 0)
+        struct.pack_into("<IIII", data, 0x590, 0xFEEF04BD, 0x00010000,
+                         (310 << 16) | 9, (16 << 16) | 0)
     return bytes(data)
 
 
@@ -60,6 +72,23 @@ class NeuralhubPeTests(unittest.TestCase):
         self.assertEqual(result["import_count"], 1)
         self.assertFalse(result["executed"])
         self.assertFalse(result["game_files_modified"])
+
+    def test_reads_nvidia_compatible_fixed_file_version_from_pe_resource(self):
+        self.file.write_bytes(fixture(version=True))
+        result = pe_imports.inspect_pe(self.file)
+        self.assertEqual(result["file_version"], "310.9.16.0")
+        self.assertFalse(result["executed"])
+
+    def test_pe_without_version_resource_reports_unknown(self):
+        self.file.write_bytes(fixture())
+        self.assertIsNone(pe_imports.inspect_pe(self.file)["file_version"])
+
+    def test_rejects_resource_directory_outside_image(self):
+        payload = bytearray(fixture(version=True))
+        struct.pack_into("<II", payload, 0x98 + 128, 0xFFFF0000, 0x100)
+        self.file.write_bytes(payload)
+        with self.assertRaises(pe_imports.PeFormatError):
+            pe_imports.inspect_pe(self.file)
 
     def test_reads_bounded_named_exports(self):
         self.file.write_bytes(fixture(exports=True))
