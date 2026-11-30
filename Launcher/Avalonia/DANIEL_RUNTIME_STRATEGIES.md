@@ -73,6 +73,15 @@ source are staged atomically in the private community cache with receipts,
 never into the game. No proprietary binaries or weights are shipped with
 the launcher.
 
+A reused isolated lab is untrusted local state: the current implementation
+rechecks that the marker's setup path is exactly the pinned
+`input/NeuralHub_v0.9.0_setup.exe` inside that lab, not a redirected
+executable, and re-hashes the staged original asset before re-execution.
+A nonzero publisher installer exit is reported as
+`setup_exited_nonzero`, never `setup_test_completed`. These checks prevent
+false successful-host reports based on corrupt/replaced lab inputs while
+preserving the game and existing Steam compatdata.
+
 For the separately approved vendor-install step, the launcher now offers
 **Run official setup in isolated Proton**. It first requires the user's
 explicit opt-in acknowledgement that **Wine/Proton is not a security sandbox**
