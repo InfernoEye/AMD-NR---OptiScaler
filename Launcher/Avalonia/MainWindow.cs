@@ -1999,6 +1999,9 @@ public sealed class MainWindow : Window
         };
         var state = Text("Checking existing bridge and prepared packages…", 13, ForegroundBrush);
         panel.Children.Add(state);
+        var neuralHubReadiness = Text("", 12, MutedBrush);
+        neuralHubReadiness.IsVisible = false;
+        panel.Children.Add(neuralHubReadiness);
         // NeuralHub's official runtime is user-owned and must be prepared from
         // a real host DLL, never silently replaced by Daniel's 0.6 pass DLLs.
         // This is preparation only; install remains gated by Linux GPU support.
@@ -2441,15 +2444,50 @@ public sealed class MainWindow : Window
             if (catalogLoaded && !RuntimeAvailable())
             {
                 ready = false;
-                state.Text = "Daniel " + Runtime() + " is not available on Linux yet. " +
-                    "Choose a compatible runtime to install and play.";
+                state.Text = "Daniel " + Runtime() +
+                    " cannot yet be installed on Linux. Working legacy runtimes remain available.";
                 installedVersion.Text = "Selected newer Daniel " + Runtime() +
-                    ": Linux support is still in development.";
+                    ": Linux GPU host/model integration is still in development.";
+                neuralHubReadiness.IsVisible = Runtime() == "0.9.0";
+                if (Runtime() == "0.9.0" && _backend is not null)
+                {
+                    try
+                    {
+                        var (statusExit, statusRaw) = await _backend.RunAsync(
+                            new[] { "--neuralhub-readiness-json" });
+                        if (statusExit != 0) throw new InvalidOperationException(statusRaw);
+                        using var readiness = JsonDocument.Parse(statusRaw);
+                        var report = readiness.RootElement;
+                        if (report.GetProperty("installable").GetBoolean() ||
+                            !report.GetProperty("read_only").GetBoolean())
+                            throw new InvalidOperationException("NeuralHub readiness report is unsafe.");
+                        bool Has(string name) =>
+                            report.GetProperty(name).GetBoolean();
+                        var modelVersion = report.GetProperty("owned_nr_model_file_version");
+                        var versionText = modelVersion.ValueKind == JsonValueKind.String
+                            ? " (" + modelVersion.GetString() + ")" : "";
+                        neuralHubReadiness.Text =
+                            "Original setup: " + (Has("official_setup_verified") ? "verified" : "missing") +
+                            " · host: " + (Has("staged_host_available") ? "staged" : "missing") +
+                            "\nOwned DLSS NR input: " +
+                            (Has("owned_nr_model_available") ? "staged" + versionText : "missing") +
+                            " · HIP7 bridge: " +
+                            (Has("experimental_hip7_package_verified") ? "verified files" : "missing") +
+                            "\nStill blocked: proprietary model import and actual NeuralHub 0.9 " +
+                            "GPU rendering under Proton. None of these cached files enables Install.";
+                    }
+                    catch (Exception ex)
+                    {
+                        neuralHubReadiness.Text =
+                            "NeuralHub source readiness could not be verified: " + ex.Message;
+                    }
+                }
                 compilerApproval.IsVisible = false;
                 compilerSource.IsVisible = false;
                 Buttons();
                 return;
             }
+            neuralHubReadiness.IsVisible = false;
             try
             {
                 var (exit, raw) = await _backend.RunAsync(
