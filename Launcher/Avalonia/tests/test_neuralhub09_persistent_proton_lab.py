@@ -127,6 +127,80 @@ class PersistentNeuralHubLabTests(unittest.TestCase):
         self.assertEqual(executed.call_args.args[1]["WINEPREFIX"],
                          str(root / "compatdata/pfx"))
 
+    def test_manager_nonzero_exit_is_failure_not_success(self):
+        root = lab.lab_location()
+        manager = root / "compatdata/pfx/drive_c/users/steamuser/AppData/Local/Danielblnc/NeuralHub/NeuralHub.exe"
+        manager.parent.mkdir(parents=True)
+        manager.write_bytes(b"MZ" + b"manager")
+        (root / lab.MARKER_NAME).write_text(json.dumps({
+            "lab": lab.LAB_NAME, "installer_sha256": lab.KNOWN_LOCAL_SHA256,
+            "proton": str(self.proton)}))
+        with (patch.object(lab, "_run_logged", return_value={
+                "status": "exited", "returncode": 1, "log": "fixture",
+                "wine_unimplemented_function_errors": [
+                    "cabinet.dll.CreateDecompressor"]}),
+              patch.object(lab, "inventory", return_value={})):
+            result = lab.run_installed_manager(
+                approved=True, acknowledge_host_access=True)
+        self.assertEqual(result["status"], "vendor_manager_failed")
+        self.assertEqual(result["vendor_manager_exit_code"], 1)
+
+    def test_owned_native_cabinet_is_scoped_and_removed_even_on_failure(self):
+        root = lab.lab_location()
+        manager = root / "compatdata/pfx/drive_c/users/steamuser/AppData/Local/Danielblnc/NeuralHub/NeuralHub.exe"
+        manager.parent.mkdir(parents=True)
+        manager.write_bytes(b"MZ" + b"manager")
+        (root / lab.MARKER_NAME).write_text(json.dumps({
+            "lab": lab.LAB_NAME, "installer_sha256": lab.KNOWN_LOCAL_SHA256,
+            "proton": str(self.proton)}))
+        owned = self.home / "cabinet.dll"
+        owned.write_bytes(b"MZ" + b"owned-Windows-cabinet")
+        sha = lab.checksum(owned)
+        report = {"path": str(owned), "sha256": sha,
+                  "architecture": "x86_64",
+                  "exports": ["CreateDecompressor", "Decompress", "CloseDecompressor"]}
+        def execute(cmd, env, root, name, timeout):
+            self.assertEqual(env["WINEDLLOVERRIDES"].split(";")[-1], "cabinet=n")
+            self.assertEqual((manager.parent / "cabinet.dll").read_bytes(),
+                             owned.read_bytes())
+            self.assertEqual(cmd, [str(self.proton), "run", str(manager)])
+            return {"status": "exited", "returncode": 1,
+                    "wine_unimplemented_function_errors": []}
+        with (patch.object(lab, "_native_cabinet", return_value=report),
+              patch.object(lab, "_run_logged", side_effect=execute),
+              patch.object(lab, "inventory", return_value={})):
+            result = lab.run_installed_manager(
+                approved=True, acknowledge_host_access=True,
+                native_cabinet=owned)
+        self.assertEqual(result["status"], "vendor_manager_failed")
+        self.assertTrue(result["native_cabinet_removed_after_run"])
+        self.assertFalse((manager.parent / "cabinet.dll").exists())
+        self.assertEqual(lab.checksum(owned), sha)
+
+    def test_native_cabinet_does_not_overwrite_existing_vendor_dll(self):
+        root = lab.lab_location()
+        manager = root / "compatdata/pfx/drive_c/users/steamuser/AppData/Local/Danielblnc/NeuralHub/NeuralHub.exe"
+        manager.parent.mkdir(parents=True)
+        manager.write_bytes(b"MZ" + b"manager")
+        existing = manager.parent / "cabinet.dll"
+        existing.write_bytes(b"vendor-original")
+        (root / lab.MARKER_NAME).write_text(json.dumps({
+            "lab": lab.LAB_NAME, "installer_sha256": lab.KNOWN_LOCAL_SHA256,
+            "proton": str(self.proton)}))
+        owned = self.home / "cabinet.dll"
+        owned.write_bytes(b"MZ" + b"owned")
+        report = {"path": str(owned), "sha256": lab.checksum(owned),
+                  "architecture": "x86_64",
+                  "exports": ["CreateDecompressor", "Decompress", "CloseDecompressor"]}
+        with (patch.object(lab, "_native_cabinet", return_value=report),
+              patch.object(lab, "_run_logged") as execute):
+            with self.assertRaisesRegex(ValueError, "refusing overwrite"):
+                lab.run_installed_manager(
+                    approved=True, acknowledge_host_access=True,
+                    native_cabinet=owned)
+            execute.assert_not_called()
+        self.assertEqual(existing.read_bytes(), b"vendor-original")
+
     def test_original_manager_rejects_missing_marker_and_ambiguity(self):
         root = lab.lab_location()
         drive = root / "compatdata/pfx/drive_c"
