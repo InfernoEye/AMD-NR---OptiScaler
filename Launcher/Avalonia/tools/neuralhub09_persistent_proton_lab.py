@@ -264,7 +264,7 @@ def installed_manager(root: Path) -> Path:
 
 def _native_cabinet(candidate: Path) -> dict:
     """Validate a user-owned Windows cabinet DLL without executing it."""
-    from neuralhub_pe_imports import inspect_pe
+    from tools.neuralhub_pe_imports import inspect_pe
     candidate = Path(candidate).expanduser().absolute()
     if (candidate.is_symlink() or not candidate.is_file()
             or candidate.name.casefold() != "cabinet.dll"):
