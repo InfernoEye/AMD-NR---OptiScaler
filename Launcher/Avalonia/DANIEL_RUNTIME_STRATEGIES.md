@@ -152,11 +152,26 @@ writes it, D3D12 reads the GPU-written bytes, then HIP reads a D3D12-write.
 No installed game or Steam compatdata is modified; the test uses its own
 temporary prefix. Missing/invalid HIP7 packages fail before launching Proton.
 
-The returned `gpu_interop_passed` flag is **not**
-`neuralhub_09_rendering_verified` and never marks 0.9 installable. Buffer
-interop does not prove texture sharing, shared-fence correctness across
-the real frame pipeline, HIP kernel dispatch, model weights, or NeuralHub's
-real D3D12 integration. Those must be solved and verified separately.
+The acceptance path now also creates/destroys a HIP pitch-2D texture
+object backed by **the same D3D12-imported buffer**, using actual Windows
+`hipCreateTextureObject` and `hipDestroyTextureObject` exports. It then
+compiles an original 64-element `gfx1030` kernel via system `hipcc --genco`,
+loads that HSACO through the Windows bridge's `hipModuleLoad`, obtains its
+function and launches it through `hipModuleLaunchKernel` in disposable
+Proton. It synchronizes and compares all 64 computed words through a
+Windows HIP `hipMemcpy` readback. A passing buffer-only result is NOT
+enough: the separate module/launch/readback step must succeed too.
+The implementation is in
+`tools/neuralhub09_hip_kernel_smoke.py`. A missing `hipcc` or unsupported
+`gfx1030` code-object compilation fails this gate explicitly.
+
+These checks are a genuine exercise of HIP7 Windows→Unix ABI forwarding,
+GPU code-object execution, and simple imported-buffer texture object
+creation, **not** shader sampling, D3D12 texture sharing, real frame
+synchronization, proprietary NeuralHub kernels/model weights or validated
+in-game rendering. The `neuralhub_09_rendering_verified` flag remains
+false and the install action remains disabled even on full acceptance
+success.
 
 ## Engineering follow-up for NeuralHub 0.9
 
