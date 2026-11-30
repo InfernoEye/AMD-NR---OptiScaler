@@ -180,7 +180,9 @@ class PersistentNeuralHubLabTests(unittest.TestCase):
                   "architecture": "x86_64",
                   "exports": ["CreateDecompressor", "Decompress", "CloseDecompressor"]}
         def execute(cmd, env, root, name, timeout):
-            self.assertEqual(env["WINEDLLOVERRIDES"].split(";")[-1], "cabinet=n")
+            # Proton first initializes steam.exe, which needs Wine builtin
+            # cabinet.dll via msi.dll; native-only blocks the bootstrap.
+            self.assertEqual(env["WINEDLLOVERRIDES"].split(";")[-1], "cabinet=n,b")
             self.assertEqual((manager.parent / "cabinet.dll").read_bytes(),
                              owned.read_bytes())
             self.assertEqual(cmd, [str(self.proton), "run", str(manager)])
