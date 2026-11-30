@@ -34,6 +34,8 @@ class MultiGpuKernelSmokeTests(unittest.TestCase):
                      "hipDeviceSynchronize", "hipMemcpy", "hipModuleUnload"):
             self.assertIn(name, smoke.GUEST)
         self.assertIn("hipModuleLoadData(selected GPU HSACO)", smoke.GUEST)
+        self.assertIn("hipDeviceGetPCIBusId", smoke.GUEST)
+        self.assertIn("hipSetDevice(selected PCI GPU)", smoke.GUEST)
         self.assertNotIn('GetProcAddress(h, "hipModuleLoad")', smoke.GUEST)
         self.assertIn("object_size > 16 * 1024 * 1024", smoke.GUEST)
         self.assertIn("host[i] != seed + i * 7u", smoke.GUEST)
@@ -50,7 +52,7 @@ class MultiGpuKernelSmokeTests(unittest.TestCase):
             process.assert_not_called()
 
     def test_bridge_verification_occurs_before_any_compiler(self):
-        with (patch.object(smoke.hip_gpu_arch, "discover", return_value=("gfx1030",)),
+        with (patch.object(smoke.hip_gpu_arch, "select_local_gpu", return_value={"arch": "gfx1030", "pci": "0000:03:00.0", "selection": "linux_drm_rocm_pci_match"}),
               patch.object(smoke, "verify_package", side_effect=ValueError("not verified")),
               patch.object(smoke.subprocess, "run") as process):
             with self.assertRaisesRegex(ValueError, "not verified"):
@@ -58,7 +60,7 @@ class MultiGpuKernelSmokeTests(unittest.TestCase):
             process.assert_not_called()
 
     def test_missing_toolchain_fails_before_subprocess(self):
-        with (patch.object(smoke.hip_gpu_arch, "discover", return_value=("gfx1030",)),
+        with (patch.object(smoke.hip_gpu_arch, "select_local_gpu", return_value={"arch": "gfx1030", "pci": "0000:03:00.0", "selection": "linux_drm_rocm_pci_match"}),
               patch.object(smoke, "verify_package",
                            return_value=(self.dll, self.unix, self.hip)),
               patch.object(smoke.shutil, "which", return_value=None),
@@ -80,6 +82,7 @@ class MultiGpuKernelSmokeTests(unittest.TestCase):
             self.assertEqual(command[1], "run")
             self.assertIn("kernel.hsaco", command[3])
             self.assertIn("Z:", command[3])
+            self.assertEqual(command[4], "0000:03:00.0")
             env = kwargs["env"]
             self.assertEqual(env["WINEDLLOVERRIDES"], "amdhip64_7=b,n")
             self.assertEqual(env["SteamAppId"], "0")
@@ -90,7 +93,7 @@ class MultiGpuKernelSmokeTests(unittest.TestCase):
         return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
     def test_successful_guest_stage_is_hardware_gate_not_neuralhub_success(self):
-        with (patch.object(smoke.hip_gpu_arch, "discover", return_value=("gfx1030",)),
+        with (patch.object(smoke.hip_gpu_arch, "select_local_gpu", return_value={"arch": "gfx1030", "pci": "0000:03:00.0", "selection": "linux_drm_rocm_pci_match"}),
               patch.object(smoke, "verify_package",
                            return_value=(self.dll, self.unix, self.hip)),
               patch.object(smoke.shutil, "which", return_value="/usr/bin/hipcc"),
@@ -101,6 +104,7 @@ class MultiGpuKernelSmokeTests(unittest.TestCase):
         self.assertTrue(report["hip_kernel_execution_verified"])
         self.assertFalse(report["neuralhub_rendering_verified"])
         self.assertFalse(report["game_files_modified"])
+        self.assertEqual(report["gpu_pci"], "0000:03:00.0")
         self.assertTrue(report["temporary_prefix"])
 
     def test_zero_return_code_without_matching_guest_stage_is_not_pass(self):
@@ -110,7 +114,7 @@ class MultiGpuKernelSmokeTests(unittest.TestCase):
             if command[0] == "winegcc":
                 Path(command[command.index("-o") + 1]).write_bytes(b"MZfake")
             return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
-        with (patch.object(smoke.hip_gpu_arch, "discover", return_value=("gfx1030",)),
+        with (patch.object(smoke.hip_gpu_arch, "select_local_gpu", return_value={"arch": "gfx1030", "pci": "0000:03:00.0", "selection": "linux_drm_rocm_pci_match"}),
               patch.object(smoke, "verify_package",
                            return_value=(self.dll, self.unix, self.hip)),
               patch.object(smoke.shutil, "which", return_value="/usr/bin/hipcc"),
