@@ -126,8 +126,7 @@ class PersistentNeuralHubLabTests(unittest.TestCase):
                          [str(self.proton), "run", str(manager)])
         self.assertEqual(executed.call_args.args[1]["WINEPREFIX"],
                          str(root / "compatdata/pfx"))
-        self.assertIn("+module", executed.call_args.args[1]["WINEDEBUG"])
-        self.assertIn("+loaddll", executed.call_args.args[1]["WINEDEBUG"])
+        self.assertEqual(executed.call_args.args[1]["WINEDEBUG"], "-all,+err,+warn")
 
     def test_real_log_scan_finds_missing_dll_beyond_output_tail(self):
         import subprocess
@@ -146,6 +145,35 @@ class PersistentNeuralHubLabTests(unittest.TestCase):
         self.assertTrue(any("MSVCP140.dll" in line for line in
                             report["wine_loader_errors"]))
         self.assertNotIn("MSVCP140.dll", report["output_tail"])
+
+    def test_manager_software_webview_uses_child_only_flags(self):
+        root = lab.lab_location()
+        manager = root / "compatdata/pfx/drive_c/users/steamuser/AppData/Local/Danielblnc/NeuralHub/NeuralHub.exe"
+        manager.parent.mkdir(parents=True)
+        manager.write_bytes(b"MZ" + b"manager")
+        (root / lab.MARKER_NAME).write_text(json.dumps({
+            "lab": lab.LAB_NAME, "installer_sha256": lab.KNOWN_LOCAL_SHA256,
+            "proton": str(self.proton)}))
+        original = lab._environment(root)["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"]
+        def run(cmd, env, root, name, timeout):
+            flags = env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"]
+            self.assertTrue(flags.startswith(original))
+            self.assertIn("--disable-gpu", flags.split())
+            self.assertIn("--disable-gpu-compositing", flags.split())
+            self.assertIn("--disable-gpu-rasterization", flags.split())
+            self.assertIn("--disable-accelerated-2d-canvas", flags.split())
+            self.assertEqual(env["WINEDEBUG"], "-all,+err,+warn")
+            return {"status": "exited", "returncode": 0,
+                    "wine_unimplemented_function_errors": []}
+        with (patch.object(lab, "_run_logged", side_effect=run),
+              patch.object(lab, "inventory", return_value={})):
+            result = lab.run_installed_manager(
+                approved=True, acknowledge_host_access=True,
+                software_webview=True)
+        self.assertTrue(result["software_webview"])
+        self.assertFalse(result["gui_window_verified"])
+        self.assertEqual(lab._environment(root)["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"],
+                         original)
 
     def test_manager_x11_only_changes_isolated_child_environment(self):
         root = lab.lab_location()
