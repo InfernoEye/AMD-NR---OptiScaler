@@ -2015,6 +2015,9 @@ public sealed class MainWindow : Window
         var neuralHubRunSetup = Button("RUN OFFICIAL SETUP IN ISOLATED PROTON");
         neuralHubRunSetup.IsVisible = false;
         panel.Children.Add(neuralHubRunSetup);
+        var neuralHubRestoreHip = Button("RESTORE ISOLATED HIP SETTINGS");
+        neuralHubRestoreHip.IsVisible = false;
+        panel.Children.Add(neuralHubRestoreHip);
         var neuralHubLabImport = Button("IMPORT HOST FROM ISOLATED PROTON INSTALL");
         neuralHubLabImport.IsVisible = false;
         panel.Children.Add(neuralHubLabImport);
@@ -2845,6 +2848,35 @@ public sealed class MainWindow : Window
                 neuralHubSource.IsEnabled = true;
             }
         };
+        neuralHubRestoreHip.Click += async (_, _) =>
+        {
+            if (busy || _backend is null) return;
+            busy = true;
+            neuralHubRestoreHip.IsEnabled = false;
+            neuralHubSourceStatus.Text = "Restoring the isolated Proton NeuralHub configuration…";
+            try
+            {
+                var (exit, raw) = await _backend.RunAsync(new[] { "--neuralhub-lab-hip-restore" });
+                if (exit != 0) throw new InvalidOperationException(raw);
+                using var result = JsonDocument.Parse(raw);
+                if (!result.RootElement.GetProperty("restored").GetBoolean())
+                    throw new InvalidOperationException("NeuralHub HIP recovery did not confirm restoration.");
+                neuralHubSourceStatus.Text =
+                    "The original global NeuralHub settings have been restored in the isolated " +
+                    "Proton test prefix. Game files and your Steam prefix remain unchanged.";
+            }
+            catch (Exception ex)
+            {
+                neuralHubSourceStatus.Text =
+                    "Isolated HIP recovery was not performed. The recovery journal is preserved: " +
+                    ex.Message;
+            }
+            finally
+            {
+                busy = false;
+                neuralHubRestoreHip.IsEnabled = true;
+            }
+        };
         neuralHubLabImport.Click += async (_, _) =>
         {
             if (busy || _backend is null) return;
@@ -2925,6 +2957,7 @@ public sealed class MainWindow : Window
             neuralHubLabConsent.IsVisible = isNeuralHub09;
             neuralHubRunSetup.IsVisible = isNeuralHub09;
             neuralHubLabImport.IsVisible = isNeuralHub09;
+            neuralHubRestoreHip.IsVisible = isNeuralHub09;
             neuralHubSource.IsVisible = isNeuralHub09;
             neuralHubSourceStatus.IsVisible = isNeuralHub09;
             if (catalogLoaded && !syncingInstalledRuntime) await Check();
