@@ -362,12 +362,15 @@ class NeuralHubSourceTests(unittest.TestCase):
 
     def test_gpu_interop_invokes_bidirectional_verified_private_bridge(self):
         from tools import proton_d3d12_hip_probe as probe
+        from tools import neuralhub09_hip_kernel_smoke as kernel
         package = self.root / "experimental-bridge"
         with (patch.object(bridge, "prepared_path", return_value=package) as locate,
               patch.object(bridge, "experimental_hip7_receipt",
                            return_value={"schema": 1}),
               patch.object(probe, "probe",
-                           return_value={"passed": True, "game_files_modified": False}) as gpu):
+                           return_value={"passed": True, "game_files_modified": False}) as gpu,
+              patch.object(kernel, "probe",
+                           return_value={"passed": True, "hip_kernel_execution_verified": True}) as kernels):
             result = nh.verify_experimental_gpu_interop(
                 self.root / "proton", approved=True)
         locate.assert_called_once_with(
@@ -376,12 +379,30 @@ class NeuralHubSourceTests(unittest.TestCase):
             self.root / "proton", package=package, import_hip=True,
             d3d12_readback=True, bidirectional=True,
             texture_from_import=True, compiler="winegcc")
+        kernels.assert_called_once_with(
+            self.root / "proton", package, gpu_arch="gfx1030", winegcc="winegcc")
         self.assertTrue(result["gpu_interop_passed"])
+        self.assertTrue(result["hip_kernel_execution_verified"])
         self.assertFalse(result["neuralhub_09_rendering_verified"])
         self.assertTrue(result["imported_buffer_texture_object_requested"])
         self.assertFalse(result["texture_sampling_verified"])
         self.assertFalse(result["installable"])
         self.assertFalse(result["game_files_modified"])
+
+    def test_gfx1030_kernel_failure_never_marks_neuralhub_installable(self):
+        from tools import proton_d3d12_hip_probe as probe
+        from tools import neuralhub09_hip_kernel_smoke as kernel
+        with (patch.object(bridge, "experimental_hip7_receipt",
+                           return_value={"schema": 1}),
+              patch.object(probe, "probe", return_value={"passed": True}),
+              patch.object(kernel, "probe", return_value={"passed": False})):
+            result = nh.verify_experimental_gpu_interop(
+                self.root / "proton", approved=True)
+        self.assertEqual(result["status"], "gfx1030_hip_kernel_failed")
+        self.assertTrue(result["gpu_interop_passed"])
+        self.assertFalse(result["hip_kernel_execution_verified"])
+        self.assertFalse(result["installable"])
+        self.assertFalse(result["neuralhub_09_rendering_verified"])
 
     def test_gpu_interop_failure_does_not_authorize_neuralhub_install(self):
         from tools import proton_d3d12_hip_probe as probe
