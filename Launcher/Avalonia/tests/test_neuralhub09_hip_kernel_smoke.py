@@ -1,10 +1,12 @@
 """The original gfx1030 kernel acceptance test never claims proprietary NR."""
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 import subprocess
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools import neuralhub09_hip_kernel_smoke as smoke
 
 
