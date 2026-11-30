@@ -177,11 +177,14 @@ def verify_experimental_gpu_interop(
             "launcher before running D3D12/HIP interop.")
     result = proton_d3d12_hip_probe.probe(
         Path(proton), package=package, import_hip=True,
-        d3d12_readback=True, bidirectional=True, compiler=compiler,
+        d3d12_readback=True, bidirectional=True,
+        texture_from_import=True, compiler=compiler,
     )
     return {
         "status": "d3d12_hip_interop_passed" if result["passed"] else "d3d12_hip_interop_failed",
         "gpu_interop_passed": bool(result["passed"]),
+        "imported_buffer_texture_object_requested": True,
+        "texture_sampling_verified": False,
         "neuralhub_09_rendering_verified": False,
         "installable": False,
         "runtime": RUNTIME_VERSION,
