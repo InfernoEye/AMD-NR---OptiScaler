@@ -126,6 +126,27 @@ class PersistentNeuralHubLabTests(unittest.TestCase):
                          [str(self.proton), "run", str(manager)])
         self.assertEqual(executed.call_args.args[1]["WINEPREFIX"],
                          str(root / "compatdata/pfx"))
+        self.assertIn("+module", executed.call_args.args[1]["WINEDEBUG"])
+        self.assertIn("+loaddll", executed.call_args.args[1]["WINEDEBUG"])
+
+    def test_real_log_scan_finds_missing_dll_beyond_output_tail(self):
+        import subprocess
+        root = lab.lab_location()
+        (root / "logs").mkdir(parents=True)
+        def fake_run(command, **kwargs):
+            kwargs["stdout"].write(
+                "0024:err:module:import_dll Library MSVCP140.dll "
+                "(which is needed by L\\"C:\\\\NeuralHub.exe\\") not found\\n")
+            kwargs["stdout"].write("nothing happened\\n" * 1000)
+            return subprocess.CompletedProcess(command, 53)
+        with patch.object(lab.subprocess, "run", side_effect=fake_run):
+            report = lab._run_logged(
+                ["fake-proton", "run", "manager.exe"], {}, root,
+                "neuralhub09-manager.log", 30)
+        self.assertEqual(report["returncode"], 53)
+        self.assertTrue(any("MSVCP140.dll" in line for line in
+                            report["wine_loader_errors"]))
+        self.assertNotIn("MSVCP140.dll", report["output_tail"])
 
     def test_manager_nonzero_exit_is_failure_not_success(self):
         root = lab.lab_location()
