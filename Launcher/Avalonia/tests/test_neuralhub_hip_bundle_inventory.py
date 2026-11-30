@@ -57,6 +57,14 @@ class NeuralHubHipInventoryTests(unittest.TestCase):
         result = inv.inspect_host(self.host)
         self.assertFalse(result["gfx1030_code_object_present"])
 
+    def test_near_match_target_cannot_impersonate_rx6900_xt(self):
+        for target in ("hip-amdgcn-amd-amdhsa--gfx10300",
+                       "hip-amdgcn-amd-amdhsa--gfx1030spoof",
+                       "hip-amdgcn-amd-amdhsa--gfx1100"):
+            with self.subTest(target=target):
+                report = inv.inspect_offload_bundles(bundle(target))
+                self.assertFalse(report["gfx1030_code_object_present"])
+
     def test_no_hip_fat_is_not_equivalent_to_supported_gpu(self):
         self.host.write_bytes(host_with_section(b"other bytes", section_name=b".rdata"))
         result = inv.inspect_host(self.host)
