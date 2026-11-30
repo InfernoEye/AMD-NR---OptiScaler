@@ -155,6 +155,43 @@ def prepare_host_from_proton_lab(cache: Path) -> dict:
     return result
 
 
+def verify_experimental_gpu_interop(
+    proton: Path, *, approved: bool = False, compiler: str = "winegcc",
+) -> dict:
+    """Test the existing HIP7/D3D12 bridge in disposable Proton, never a game.
+
+    Bidirectional buffer sharing and readback are a necessary prerequisite
+    for NeuralHub, but do not validate textures, model kernels or in-game NR.
+    """
+    if not approved:
+        raise ValueError("Experimental GPU interop requires explicit approval.")
+    import community_bridge
+    from tools import proton_d3d12_hip_probe
+    package = community_bridge.prepared_path(
+        "lmxxf", community_bridge.DEFAULT_HOST_VERSION,
+        experimental_hip7=True,
+    )
+    if community_bridge.experimental_hip7_receipt(package) is None:
+        raise ValueError(
+            "Prepare the checksum-verified experimental HIP7 bridge in the "
+            "launcher before running D3D12/HIP interop.")
+    result = proton_d3d12_hip_probe.probe(
+        Path(proton), package=package, import_hip=True,
+        d3d12_readback=True, bidirectional=True, compiler=compiler,
+    )
+    return {
+        "status": "d3d12_hip_interop_passed" if result["passed"] else "d3d12_hip_interop_failed",
+        "gpu_interop_passed": bool(result["passed"]),
+        "neuralhub_09_rendering_verified": False,
+        "installable": False,
+        "runtime": RUNTIME_VERSION,
+        "experimental_hip7": True,
+        "game_files_modified": False,
+        "steam_prefix_modified": False,
+        "details": result,
+    }
+
+
 def configure_isolated_lab_hip(*, approved: bool = False) -> dict:
     """Set NeuralHub HIP in the *marked isolated lab*, never in a game prefix.
 
