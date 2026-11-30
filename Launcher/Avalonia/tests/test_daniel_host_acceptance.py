@@ -73,6 +73,32 @@ class DanielHostAcceptanceTests(unittest.TestCase):
                 target.acceptance(self.root / "proton")
             process.assert_not_called()
 
+    def test_missing_header_fails_before_build_or_game_write(self):
+        src = self.root / "source"
+        (src / "linux/tests").mkdir(parents=True)
+        for name in target._TARGETED_TESTS:
+            (src / "linux/tests" / name).write_text('"gfx1201"')
+        with self.assertRaisesRegex(ValueError, "test header is missing"):
+            target.stage_test_sources(
+                src, self.root / "staging",
+                "--offload-arch=gfx1201 registered.hip\\n" * 2,
+                target._LMXXF_SWITCH, "gfx1030")
+
+    def test_unreviewed_target_selector_refuses_patch(self):
+        src = self.root / "source"
+        (src / "linux/tests").mkdir(parents=True)
+        for name in target._UPSTREAM_HEADERS:
+            header = src / name
+            header.parent.mkdir(parents=True, exist_ok=True)
+            header.write_text("fixture")
+        for name in target._TARGETED_TESTS:
+            (src / "linux/tests" / name).write_text('"gfx1100"')
+        with self.assertRaisesRegex(ValueError, "Unexpected GPU selector"):
+            target.stage_test_sources(
+                src, self.root / "staging",
+                "--offload-arch=gfx1201 registered.hip\\n" * 2,
+                target._LMXXF_SWITCH, "gfx1030")
+
     def test_real_upstream_command_uses_selected_gpu_and_private_workspace(self):
         pkg = self.root / "package"
         pkg.mkdir()
@@ -81,6 +107,14 @@ class DanielHostAcceptanceTests(unittest.TestCase):
         src = self.root / "source"
         (src / "linux/tests").mkdir(parents=True)
         (src / "linux/tests/compute.hip").write_text("test")
+        for name in target._UPSTREAM_HEADERS:
+            header = src / name
+            header.parent.mkdir(parents=True, exist_ok=True)
+            header.write_text("// reviewed header fixture")
+        for name in target._TARGETED_TESTS:
+            (src / "linux/tests" / name).write_text(
+                'const char *arch = "gfx1201";\\n'
+                'fprintf(stderr, "requires gfx1201");\\n')
         (src / "RELEASE-MANIFEST.json").write_text('{"release":"linux-v0.3.7"}')
         (src / "linux/test.py").write_text(
             "# original suite\\n" + target._LMXXF_SWITCH + "\\n")
@@ -114,10 +148,24 @@ class DanielHostAcceptanceTests(unittest.TestCase):
                 work.joinpath("host-baseline.bin").write_bytes(array("f", [0.1] * 100).tobytes())
                 work.joinpath("host-daniel.bin").write_bytes(array("f", [0.2] * 100).tobytes())
             else:
-                script = Path(cmd[1]).read_text()
+                script_file = Path(cmd[1])
+                script = script_file.read_text()
                 self.assertNotIn("--offload-arch=gfx1201", script)
                 self.assertEqual(script.count("--offload-arch=gfx1030"), 2)
                 self.assertIn("AMDNR_BUILD_DIR", kwargs["env"])
+                # C++ quoted ../../main/... includes must resolve in the copy.
+                stage_root = script_file.parent.parent
+                for name in target._UPSTREAM_HEADERS:
+                    self.assertTrue((stage_root / name).is_file())
+                for name in target._TARGETED_TESTS:
+                    guest = (script_file.parent / "tests" / name).read_text()
+                    self.assertIn('"gfx1030"', guest)
+                    self.assertNotIn("gfx1201", guest)
+                # Source is never modified: only the disposable copies change.
+                self.assertIn("gfx1201",
+                              (src / "linux/tests/hip_smoke.c").read_text())
+                self.assertNotIn("args.lmxxf = False",
+                                 (src / "linux/test.py").read_text())
             return subprocess.CompletedProcess(cmd, 0, "", "")
 
         with (patch.object(target.bridge, "validate_pair", return_value=("0.3.5.8.29", "0.6.0")),
