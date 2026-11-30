@@ -319,6 +319,15 @@ def main() -> int:
                      approved=args.approve_vendor_execution,
                      acknowledge_host_access=args.acknowledge_host_access,
                      timeout=args.timeout,manager_windows=args.manager_windows)
+    except KeyboardInterrupt:
+        # A GUI run normally blocks until the window closes. Ctrl+C is
+        # intentional user cancellation, not evidence that the manager
+        # successfully rendered or imported anything. The run() finally
+        # still removes the temporary Windows cabinet DLL.
+        report={"status":"dcomp_manager_interrupted",
+                "gui_window_verified":False,
+                "vendor_model_import_verified":False,
+                "message":"Interrupted by user; no UI or model success inferred."}
     except (ValueError, OSError, json.JSONDecodeError) as error:
         report={"status":"dcomp_wine_error","error":str(error)}
     print(json.dumps(report,ensure_ascii=False))
