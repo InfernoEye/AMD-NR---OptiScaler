@@ -82,7 +82,8 @@ class DanielHostAcceptanceTests(unittest.TestCase):
         (src / "linux/tests").mkdir(parents=True)
         (src / "linux/tests/compute.hip").write_text("test")
         (src / "RELEASE-MANIFEST.json").write_text('{"release":"linux-v0.3.7"}')
-        (src / "linux/test.py").write_text("# original suite")
+        (src / "linux/test.py").write_text(
+            "# original suite\\n" + target._LMXXF_SWITCH + "\\n")
         (src / "linux/build-tests.sh").write_text(
             "#!/bin/bash\nhipcc --offload-arch=gfx1201 registered.hip\n"
             "hipcc --offload-arch=gfx1201 registered.hip\n")
@@ -96,6 +97,9 @@ class DanielHostAcceptanceTests(unittest.TestCase):
         def run(cmd, **kwargs):
             commands.append((cmd, kwargs))
             if cmd[0] == sys.executable:
+                self.assertEqual(
+                    Path(cmd[1]).read_text().count("args.lmxxf = False"), 1)
+                self.assertIn(str(src / "linux"), kwargs["env"]["PYTHONPATH"])
                 work = Path(cmd[cmd.index("--output") + 1])
                 self.assertEqual(cmd[cmd.index("--frames") + 1], "720")
                 self.assertIn("--host-pipeline", cmd)
