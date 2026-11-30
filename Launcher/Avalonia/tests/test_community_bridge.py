@@ -599,7 +599,10 @@ class BridgeTests(unittest.TestCase):
                                     else b"\x7fELF") + b"compiled")
             return subprocess.CompletedProcess(_command, 0, stdout="built", stderr="")
         with (patch.object(bridge, "apply_neuralhub_hip_exports", return_value=True),
-              patch.object(bridge.subprocess, "run", side_effect=successful_build)):
+              patch.object(bridge.subprocess, "run", side_effect=successful_build),
+              patch("tools.neuralhub_pe_imports.inspect_pe",
+                    return_value={"architecture": "x86_64", "exports": [
+                        name for name, _, _ in bridge.NEURALHUB_HIP_EXPORTS]})):
             result = bridge.rebuild_private_hip7_bridge(src)
         self.assertEqual(result["source"], "locally_compiled_experimental")
         self.assertEqual(len(result["exports"]), 7)
