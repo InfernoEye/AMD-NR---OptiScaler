@@ -100,6 +100,35 @@ class DCompWineRunnerTests(unittest.TestCase):
         self.assertEqual(self.src_manager.read_bytes(), self.original)
         self.assertEqual(self.registry.read_text(encoding="utf-8").splitlines()[-1], '"Version"="win8"')
 
+    def test_missing_webview_win8_override_refuses_vendor_launch(self):
+        # If Wine refreshes the cloned Proton prefix and drops its WebView2
+        # Win8 exception, do not misrepresent the intended Win11/Win8 split.
+        self.registry.write_text(
+            '[Software\\Wine\\AppDefaults\\msedgewebview2.exe]\\n'
+            '"Version"="win11"\\n')
+        report = {"path": str(self.cabinet), "sha256": runner._digest(self.cabinet)}
+        source_env = runner.lab._environment
+        def env(root):
+            value = source_env(root)
+            value["DISPLAY"] = ":4"
+            return value
+        calls = []
+        def execute(cmd, environ, cwd, log, timeout):
+            calls.append(cmd)
+            return {"status": "exited", "exit_code": 0, "output_tail": ""}
+        with (patch.object(runner.lab, "_native_cabinet", return_value=report),
+              patch.object(runner.lab, "_environment", side_effect=env),
+              patch.object(runner, "_cmd", side_effect=execute)):
+            result = runner.run(
+                self.wine, self.cabinet, approved=True,
+                acknowledge_host_access=True)
+        self.assertEqual(result["status"], "dcomp_webview_override_missing")
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][1], "winecfg")
+        self.assertFalse((Path(runner.location() / "pfx") /
+                          self.src_manager.relative_to(self.src_prefix).parent /
+                          "cabinet.dll").exists())
+
     def test_requires_express_consent_before_any_wine_or_copy(self):
         with patch.object(runner, "prepare_clone") as copier, patch.object(runner, "_cmd") as wine:
             with self.assertRaisesRegex(ValueError, "approvals"):
