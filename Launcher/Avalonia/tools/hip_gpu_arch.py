@@ -258,6 +258,12 @@ def select_local_gpu(*, rocminfo: str = "rocminfo",
     if len(agents) == 1 and len(physical) <= 1:
         if physical and physical[0]["bdf_short"] != agents[0]["bdf_short"]:
             raise ValueError("The ROCm HIP GPU does not match the Linux graphics PCI device.")
+        if physical:
+            # Even one ROCm-visible AMD card may not be the Vulkan GPU
+            # (for example an NVIDIA+AMD machine). Verify when Vulkan
+            # reports a usable default device, otherwise retain the
+            # unambiguous single-GPU ROCm fallback.
+            _vulkan_default_pci(physical)
         return {"arch": agents[0]["arch"],
                 "pci": physical[0]["pci"] if physical else None,
                 "selection": "sole_rocm_gpu"}
