@@ -301,7 +301,8 @@ def _native_cabinet(candidate: Path) -> dict:
 def run_installed_manager(*, approved: bool = False,
                           acknowledge_host_access: bool = False,
                           timeout: int = 1800,
-                          native_cabinet: Path | None = None) -> dict:
+                          native_cabinet: Path | None = None,
+                          force_x11: bool = False) -> dict:
     """Run the real >0.6 NeuralHub vendor manager in its isolated Proton lab.
 
     Optional *user-owned genuine* Windows cabinet.dll works around Wine's
@@ -328,6 +329,14 @@ def run_installed_manager(*, approved: bool = False,
     # Trace the actual Wine loader for this original manager run only; the
     # installer and all real Steam prefixes keep their existing diagnostics.
     env["WINEDEBUG"] = "-all,+err,+warn,+module,+loaddll"
+    # WebView2 can remain blank when Wine uses native Wayland surfaces.
+    # This is opt-in and affects only the isolated manager's child process.
+    if force_x11:
+        if not env.get("DISPLAY"):
+            raise ValueError("X11 mode requires DISPLAY (Xorg or XWayland); none was available.")
+        env.pop("WAYLAND_DISPLAY", None)
+        env.pop("WAYLAND_SOCKET", None)
+        env["XDG_SESSION_TYPE"] = "x11"
     destination = manager.parent / "cabinet.dll"
     staged = False
     source_report = None
@@ -365,6 +374,12 @@ def run_installed_manager(*, approved: bool = False,
         existing = env.get("WINEDLLOVERRIDES", "")
         env["WINEDLLOVERRIDES"] = existing + (";" if existing else "") + "cabinet=n,b"
     try:
+        # The manager is a GUI application; the child process normally stays
+        # running while the window is open. Do not silently block JSON pipes.
+        print("NeuralHub 0.9 manager running in isolated Proton lab; "
+              "the command exits when the GUI closes or the timeout is reached. "
+              "Live log: " + str(root / "logs/neuralhub09-manager.log"),
+              file=sys.stderr, flush=True)
         run = _run_logged(
             [str(proton), "run", str(manager)], env, root,
             "neuralhub09-manager.log", timeout)
@@ -378,6 +393,8 @@ def run_installed_manager(*, approved: bool = False,
                    "vendor_manager_timeout"),
         "vendor_manager_exit_code": run["returncode"],
         "manager": str(manager),
+        "forced_x11": force_x11,
+        "gui_window_verified": False,
         "run": run,
         "likely_missing_dll": (run.get("returncode") in (53, -1073741515)
                                and not run.get("wine_unimplemented_function_errors", [])),
