@@ -2848,6 +2848,10 @@ def main() -> int:
     parser.add_argument("--recover-transaction", action="store_true", help="Restore crash-recovery snapshot with strict hash checks")
     parser.add_argument("--try-next-proxy", action="store_true", help="Switch clean managed proxy to next unoccupied DLL alias")
     parser.add_argument("--uninstall", action="store_true", help="Uninstall and restore backups")
+    parser.add_argument("--neuralhub-host-inventory", type=Path, metavar="DLL",
+                        help="Read-only inspection of a user-owned NeuralHub host and local FFX companions")
+    parser.add_argument("--neuralhub-host-prepare", type=Path, metavar="DLL",
+                        help="Stage a verified user-owned NeuralHub 0.9 runtime source in private cache; does not install in game")
     parser.add_argument("--bridge-discover-json", action="store_true",
                         help="Read-only bounded discovery of GPU/Proton and local x64 compiler candidates")
     parser.add_argument("--bridge-status-json", action="store_true",
@@ -2889,6 +2893,23 @@ def main() -> int:
     parser.add_argument("--exe", type=Path, help="Full path to Windows game executable")
     parser.add_argument("--alias", default="dxgi.dll", choices=ALIASES)
     args = parser.parse_args()
+    if args.neuralhub_host_inventory is not None or args.neuralhub_host_prepare is not None:
+        if args.neuralhub_host_inventory is not None and args.neuralhub_host_prepare is not None:
+            parser.error("Choose either NeuralHub inventory or source preparation, not both")
+        try:
+            import neuralhub_runtime_source as neuralhub
+            requested = args.neuralhub_host_inventory or args.neuralhub_host_prepare
+            if args.neuralhub_host_prepare is None:
+                result = neuralhub.inventory(requested)
+            else:
+                import community_bridge
+                result = neuralhub.prepare(requested,
+                    community_bridge.cache_dir() / "neuralhub-runtime-source")
+            print(json.dumps(result, ensure_ascii=False))
+            return 0
+        except (ValueError, OSError) as error:
+            print(json.dumps({"status": "neuralhub_source_error", "error": str(error)}))
+            return 1
     if args.bridge_experimental_hip7 and args.bridge_prepare is None and not (
             args.bridge_status_json or args.bridge_install):
         parser.error("--bridge-experimental-hip7 requires --bridge-prepare, --bridge-status-json or --bridge-install")
