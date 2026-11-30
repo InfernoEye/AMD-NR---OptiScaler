@@ -67,6 +67,10 @@ def inspect(cache: Path | None = None) -> dict:
         kind = record.get("source_kind")
         if kind not in ("original_setup_executable", "existing_host_directory"):
             continue
+        expected_filename = (hub.SETUP_FILENAME if kind == "original_setup_executable"
+                             else "neuralhub_host.dll")
+        if record.get("staged_filename") != expected_filename:
+            continue
         if not isinstance(record.get("host_sha256"), str) or not re.fullmatch(
                 r"[0-9a-f]{64}", record["host_sha256"]):
             continue
