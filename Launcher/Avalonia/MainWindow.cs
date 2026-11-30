@@ -3542,11 +3542,11 @@ public sealed class MainWindow : Window
         var preparation = new StackPanel { Spacing = 10 };
         preparation.Children.Add(Text("2   PREPARE DEPENDENCIES", 13, AccentBrush, FontWeight.Bold));
         preparation.Children.Add(Text("AMDNR 0.3.5.8.29 · select native lmxxf or Daniel up to 0.6.0. " +
-            "NeuralHub / Daniel 0.8 is excluded. Each runtime has a separate prepared package.",
+            "Choose latest for the newest verified compatible Daniel release (currently 0.6.0). NeuralHub 0.8/0.9 requires a different, not-yet-supported host strategy.",
             13, ForegroundBrush));
         var runtimeChoices = new ComboBox
         {
-            ItemsSource = new[] { "lmxxf", "0.6.0", "0.5.1", "0.5.0", "0.4.3", "0.4.1", "0.4.0" },
+            ItemsSource = new[] { "lmxxf", "latest", "0.6.0", "0.5.1", "0.5.0", "0.4.3", "0.4.1", "0.4.0" },
             SelectedIndex = 0,
             MinWidth = 250,
             HorizontalAlignment = HorizontalAlignment.Stretch,
