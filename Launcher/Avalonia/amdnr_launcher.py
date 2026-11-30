@@ -2864,8 +2864,8 @@ def main() -> int:
                         help="Optional explicitly provided current Steam launch options for a manual preview")
     parser.add_argument("--bridge-check-updates-json", action="store_true",
                         help="Check upstream bridge releases; unknown versions require manual review")
-    parser.add_argument("--bridge-runtime", choices=("lmxxf", "0.9.0", "0.8.0", "0.6.0", "0.5.1", "0.5.0", "0.4.3", "0.4.1", "0.4.0"),
-                        default="lmxxf", help="Select neural runtime; 0.8/0.9 are listed for discovery but blocked until compatible on Linux")
+    parser.add_argument("--bridge-runtime", choices=("lmxxf", "latest", "0.9.0", "0.8.0", "0.6.0", "0.5.1", "0.5.0", "0.4.3", "0.4.1", "0.4.0"),
+                        default="lmxxf", help="Select neural runtime; latest resolves to the newest verified Daniel runtime for this host; 0.8/0.9 remain blocked")
     parser.add_argument("--bridge-prepare", type=Path, metavar="COMPILER",
                         help="Download pinned GPL community source and prepare bridge using your own shader compiler")
     parser.add_argument("--bridge-experimental-hip7", action="store_true",
