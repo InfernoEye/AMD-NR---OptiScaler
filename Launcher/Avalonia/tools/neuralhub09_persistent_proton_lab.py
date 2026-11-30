@@ -305,7 +305,8 @@ def run_installed_manager(*, approved: bool = False,
                           native_cabinet: Path | None = None,
                           force_x11: bool = False,
                           software_webview: bool = False,
-                          webview_debug_port: int | None = None) -> dict:
+                          webview_debug_port: int | None = None,
+                          webview_win7: bool = False) -> dict:
     """Run the real >0.6 NeuralHub vendor manager in its isolated Proton lab.
 
     Optional *user-owned genuine* Windows cabinet.dll works around Wine's
@@ -398,7 +399,32 @@ def run_installed_manager(*, approved: bool = False,
         # The override is process-environment-only; no registry changes.
         existing = env.get("WINEDLLOVERRIDES", "")
         env["WINEDLLOVERRIDES"] = existing + (";" if existing else "") + "cabinet=n,b"
+    version_changed = False
     try:
+        if webview_win7:
+            # The setup established Win8 for msedgewebview2.exe only.
+            # Require that exact baseline before an opt-in Win7 experiment.
+            regfile = root / "compatdata/pfx/user.reg"
+            if regfile.is_symlink() or not regfile.is_file():
+                raise ValueError("Isolated WebView2 registry baseline is missing.")
+            text = regfile.read_text(encoding="utf-8", errors="replace")
+            in_webview = False
+            baseline = False
+            for line in text.splitlines():
+                if line.startswith("["):
+                    in_webview = "AppDefaults\\\\msedgewebview2.exe" in line
+                elif in_webview and line.strip() == '"Version"="win8"':
+                    baseline = True
+                    break
+            if not baseline:
+                raise ValueError("Isolated WebView2 Win8 baseline not verified; refusing registry change.")
+            reg = _run_logged(
+                [str(proton), "run", "reg.exe", "add", WEBVIEW_REG_KEY,
+                 "/v", "Version", "/t", "REG_SZ", "/d", "win7", "/f"],
+                env, root, "neuralhub-webview-win7-add.log", 120)
+            if reg["returncode"] != 0:
+                raise ValueError("Failed to set WebView2 app-only Win7 compatibility.")
+            version_changed = True
         # The manager is a GUI application; the child process normally stays
         # running while the window is open. Do not silently block JSON pipes.
         print("NeuralHub 0.9 manager running in isolated Proton lab; "
@@ -415,6 +441,16 @@ def run_installed_manager(*, approved: bool = False,
             [str(proton), "run", str(manager)], env, root,
             "neuralhub09-manager.log", timeout)
     finally:
+        if version_changed:
+            # Restore isolated lab's original per-EXE Win8 value even when
+            # NeuralHub exits unsuccessfully or Ctrl+C interrupts the CLI.
+            restored = _run_logged(
+                [str(proton), "run", "reg.exe", "add", WEBVIEW_REG_KEY,
+                 "/v", "Version", "/t", "REG_SZ", "/d", "win8", "/f"],
+                env, root, "neuralhub-webview-win8-restore.log", 120)
+            if restored["returncode"] != 0:
+                print("WARNING: isolated WebView2 Win8 registry restore failed; "
+                      "inspect logs before further use.", file=sys.stderr, flush=True)
         if staged:
             destination.unlink()
     passed = run["status"] == "exited" and run["returncode"] == 0
@@ -426,6 +462,7 @@ def run_installed_manager(*, approved: bool = False,
         "manager": str(manager),
         "forced_x11": force_x11,
         "software_webview": software_webview,
+        "webview_win7_attempted": webview_win7,
         "webview_debug_port": webview_debug_port,
         "webview_debugging_is_local_and_privileged": webview_debug_port is not None,
         "gui_window_verified": False,
