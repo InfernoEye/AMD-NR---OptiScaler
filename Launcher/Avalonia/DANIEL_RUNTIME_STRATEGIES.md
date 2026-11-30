@@ -161,6 +161,76 @@ loopback. This is a practical path around the broken Wine compositor
 missing CDP target, and model import are still unverified on this AMD
 system. A real rendering frame from Daniel 0.9 is not yet demonstrated.
 
+## NeuralHub 0.9 rendering: independent DirectComposition-implemented Wine
+
+**Cause rather than flags:** Under normal Proton the original 0.9 manager
+registers ABI 1, installs 80.6 MB, discovers games and creates an actual
+WebView2 window; that window remains solid white even with X11, software
+rendering and app-specific win7/win8. WebView2 158's Chromium CDP port
+19327 refused connection. These failures have nothing to do with the
+user-owned NR 310.9.16.0 source, now staged successfully.
+
+Wine 11.0+ still has incomplete DirectComposition (DComp)/D2D1/SharedImage
+paths for embedded WebView2:
+- https://list.winehq.org/hyperkitty/list/wine-bugs@list.winehq.org/thread/UDZKZTMP5WYISOAUDGEOMFOSU7X73JND/
+- https://list.winehq.org/hyperkitty/list/wine-bugs@list.winehq.org/message/K73TRNKRYUKVM2ZZCCN7AL3ECBSJVHAG/
+
+The actively maintained D2D1/DComp Wine fork
+https://github.com/giang17/wine/tree/d2d1-dcomp-11.23
+has implemented actual DirectComposition desktop devices, D2D1 surfaces,
+composition swapchains and winex11 foreign-process child-window clipping.
+Its own PATCHES.md reports working Ableton Live 12 WebView2, and a Wine
+bug reporter using this patch family reports working WebView2 in
+NinjaTrader with Windows 10/DComp. Those are evidence of an actual
+compositor implementation, **not verification** for this NeuralHub build.
+
+The repository now has
+\`tools/neuralhub09_dcomp_wine_runner.py\`. It never upgrades or replaces
+the user's Proton installation: it creates a complete **independent,
+non-hardlinked prefix clone** named
+\`~/.cache/amdnr-linux/neuralhub09-dcomp-wine-v1/pfx\`, validates the
+manager executable, uses the selected separately built Wine 11.23 DComp
+implementation, chooses Win11 for the manager while preserving the original
+per-executable Win8 for msedgewebview2.exe, and ensures the fork's
+**builtin d3d11,dxgi,d3d10core** is used (DXVK/native dxgi would bypass
+its DComp composition swapchain). It stages the original owned x64
+cabinet.dll next to the *cloned* manager and removes it after exit. The
+original pinned installer lab, working Daniel 0.6, games and Steam
+compatdata are not touched by the launcher. Wine itself is **not a
+security sandbox**; vendor code can access Linux host files.
+
+Example **user opt-in build without root/system install** (requires Wine
+development dependencies already available on the host):
+
+\`\`\`sh
+git clone --depth 1 --branch d2d1-dcomp-11.23 \
+  https://github.com/giang17/wine.git \
+  "$HOME/neuralhub-wine-dcomp-src"
+cd "$HOME/neuralhub-wine-dcomp-src"
+./configure --prefix="$HOME/.local/opt/wine-neuralhub-dcomp" --enable-win64
+make -j"$(nproc)"
+make install
+\`\`\`
+
+From the AMD-NR repository, run *only when explicitly approving the
+publisher code and host-file access*:
+
+\`\`\`sh
+python3 Launcher/Avalonia/tools/neuralhub09_dcomp_wine_runner.py \
+  --wine "$HOME/.local/opt/wine-neuralhub-dcomp/bin/wine" \
+  --cabinet "$HOME/Pobrane/cabinet.dll" \
+  --manager-windows win11 \
+  --approve-vendor-execution \
+  --acknowledge-host-access
+\`\`\`
+
+Close the NeuralHub GUI to return status JSON. The fork's Wine build may
+not be compatible with an existing Proton-built prefix clone, and a
+modern WebView2 158 build might still fail. If the clone is modified
+by the vendor, the launcher refuses an unverified reused executable.
+**A tested visible manager UI, proprietary model import and actual
+gfx1030 NR frames are still required before describing 0.9 as working.**
+
 ### Alternative WebView2 compatibility mode (actual UI white; CDP port refused)
 
 The user's WebView2 runtime version 158.0.4370.45 creates the real
