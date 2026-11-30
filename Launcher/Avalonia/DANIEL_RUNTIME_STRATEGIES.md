@@ -24,7 +24,11 @@ This command uses the **verified package**, original publisher tests in the
 checksum-pinned AMDNR-Linux 0.3.7 source, and a new private workspace. It
 copies the upstream test sources and fixes **only the private test compiler
 script's two hardcoded gfx1201 targets** to the GPU architecture that local
-ROCm/DRM/Vulkan actually reports. It does **not** rebuild Daniel's proprietary
+ROCm/DRM/Vulkan actually reports. A second private test-script copy disables
+only the unrelated lmxxf inference case (not supported on RX 6000) while
+retaining HIP, D3D12 interop, host-shader, baseline and Daniel neural tests.
+Neither copied test file modifies the original reviewed source.
+It does **not** rebuild Daniel's proprietary
 runtime or patch the installed game. The full upstream suite runs in a
 disposable Proton prefix (and may take significant time). It requires ROCm's
 `hipcc`, mingw-w64, Vulkan/Wine/D3D12 development headers and an existing
