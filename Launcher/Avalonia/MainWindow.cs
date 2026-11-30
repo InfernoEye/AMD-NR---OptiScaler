@@ -2015,6 +2015,16 @@ public sealed class MainWindow : Window
         var neuralHubRunSetup = Button("RUN OFFICIAL SETUP IN ISOLATED PROTON");
         neuralHubRunSetup.IsVisible = false;
         panel.Children.Add(neuralHubRunSetup);
+        var neuralHubInteropConsent = new CheckBox
+        {
+            Content = "I approve a disposable experimental D3D12/HIP GPU bridge test. " +
+                      "It can exercise and potentially hang the GPU; the game is not touched.",
+            Foreground = ForegroundBrush, IsChecked = false, IsVisible = false,
+        };
+        panel.Children.Add(neuralHubInteropConsent);
+        var neuralHubInterop = Button("CHECK EXPERIMENTAL GPU BRIDGE");
+        neuralHubInterop.IsVisible = false;
+        panel.Children.Add(neuralHubInterop);
         var neuralHubRestoreHip = Button("RESTORE ISOLATED HIP SETTINGS");
         neuralHubRestoreHip.IsVisible = false;
         panel.Children.Add(neuralHubRestoreHip);
@@ -2848,6 +2858,51 @@ public sealed class MainWindow : Window
                 neuralHubSource.IsEnabled = true;
             }
         };
+        neuralHubInterop.Click += async (_, _) =>
+        {
+            if (busy || _backend is null) return;
+            if (neuralHubInteropConsent.IsChecked != true)
+            {
+                neuralHubSourceStatus.Text =
+                    "The GPU bridge test uses experimental HIP7 compute and may hang the GPU. " +
+                    "Approve its separate consent checkbox first.";
+                return;
+            }
+            var proton = await PickFileAsync(
+                "Select the Proton runner script for the disposable D3D12/HIP check",
+                new FilePickerFileType("Proton runner") { Patterns = new[] { "proton", "*" } });
+            if (string.IsNullOrWhiteSpace(proton)) return;
+            busy = true;
+            neuralHubInterop.IsEnabled = false;
+            neuralHubSourceStatus.Text =
+                "Testing verified experimental HIP7 shared-buffer interop in a disposable prefix…";
+            try
+            {
+                var (exit, raw) = await _backend.RunAsync(new[]
+                {
+                    "--neuralhub-gpu-interop-proton", proton,
+                    "--neuralhub-approve-gpu-interop",
+                });
+                if (exit != 0) throw new InvalidOperationException(raw);
+                using var result = JsonDocument.Parse(raw);
+                var passed = result.RootElement.GetProperty("gpu_interop_passed").GetBoolean();
+                neuralHubSourceStatus.Text = passed
+                    ? "The experimental bridge passed bidirectional D3D12/HIP buffer sharing. " +
+                      "This does not validate NeuralHub's textures, kernels, or rendering; " +
+                      "the game's NeuralHub 0.9 install is still disabled."
+                    : "The experimental D3D12/HIP buffer check failed; NeuralHub 0.9 remains disabled.";
+            }
+            catch (Exception ex)
+            {
+                neuralHubSourceStatus.Text =
+                    "Experimental GPU bridge check did not pass: " + ex.Message;
+            }
+            finally
+            {
+                busy = false;
+                neuralHubInterop.IsEnabled = true;
+            }
+        };
         neuralHubRestoreHip.Click += async (_, _) =>
         {
             if (busy || _backend is null) return;
@@ -2958,6 +3013,8 @@ public sealed class MainWindow : Window
             neuralHubRunSetup.IsVisible = isNeuralHub09;
             neuralHubLabImport.IsVisible = isNeuralHub09;
             neuralHubRestoreHip.IsVisible = isNeuralHub09;
+            neuralHubInteropConsent.IsVisible = isNeuralHub09;
+            neuralHubInterop.IsVisible = isNeuralHub09;
             neuralHubSource.IsVisible = isNeuralHub09;
             neuralHubSourceStatus.IsVisible = isNeuralHub09;
             if (catalogLoaded && !syncingInstalledRuntime) await Check();
