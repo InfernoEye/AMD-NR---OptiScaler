@@ -82,6 +82,8 @@ def inventory(host_path: Path) -> dict:
         "host_imports": host_pe["import_dlls"], "host_exports": host_pe["exports"],
         "companions": companions, "total_bytes": total,
         "runtime_source": "user_owned_local", "installable": False,
+        "publisher_signature_verified": False, "runtime_version_verified": False,
+        "source_verification": "local_SHA256_only",
         "install_blocker": "NeuralHub 0.9 Linux host/interop path has not passed validation.",
         "game_files_modified": False, "vendor_code_executed": False,
     }
@@ -102,6 +104,24 @@ def _verify_prepared_cache(folder: Path, source: dict) -> bool:
             or record.get("host_sha256") != source["host_sha256"]
             or record.get("companions") != source["companions"]
             or record.get("host_size") != source["host_size"]):
+        return False
+    # A cached directory may be reused only when every file is receipt-owned.
+    expected = {"neuralhub_host.dll", RECEIPT}
+    expected.update(item["name"] for item in source["companions"])
+    if source["companions"]:
+        expected.add("ffx")
+    try:
+        actual = {item.name for item in folder.iterdir()}
+        if "ffx" in actual:
+            ffx = folder / "ffx"
+            if ffx.is_symlink() or not ffx.is_dir():
+                return False
+            actual.update("ffx/" + item.name for item in ffx.iterdir())
+        if actual != expected:
+            return False
+    except OSError:
+        return False
+    if record.get("installable") is not False or record.get("runtime_version_verified") is not False:
         return False
     host = folder / "neuralhub_host.dll"
     if not _regular(host, MAX_HOST) or _digest(host) != source["host_sha256"]:
