@@ -44,7 +44,7 @@ python3 Launcher/Avalonia/tools/neuralhub09_game_preflight.py \\
 ```
 
 The `neuralhub_host_imports` field includes DLL names, imported symbols,
-static HIP functions, SHA-256, and whether `amdxc64.dll` appears among
+static HIP functions, named PE exports, SHA-256, and whether `amdxc64.dll` appears among
 static imports. A missing static import does **not** establish that the API is
 unused: delayed or dynamically resolved functions are not enumerated, and
 none of this validates provenance, GPU interop, or runtime compatibility.
