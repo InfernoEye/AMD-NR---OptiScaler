@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+"""Read-only, bounded PE import-table inspection for user-owned NeuralHub DLLs.
+
+No Windows code is executed. Imports are evidence of *static* linkage only:
+LoadLibrary/GetProcAddress users and delay imports may not appear here.
+"""
+from __future__ import annotations
+
+import hashlib
+from pathlib import Path
+import struct
+
+MAX_PE_BYTES = 256 * 1024 * 1024
+MAX_SECTIONS = 96
+MAX_IMPORT_DLLS = 256
+MAX_IMPORT_SYMBOLS = 4096
+MAX_NAME = 256
+
+
+class PeFormatError(ValueError):
+    pass
+
+
+def inspect_pe(path: Path) -> dict:
+    path = Path(path).expanduser()
+    if path.is_symlink() or not path.is_file():
+        raise PeFormatError("Expected an existing regular PE file, not a symlink.")
+    size = path.stat().st_size
+    if not 256 <= size <= MAX_PE_BYTES:
+        raise PeFormatError("PE file is outside the bounded inspection size.")
+    with path.open("rb") as stream:
+        def read(off: int, count: int) -> bytes:
+            if off < 0 or count < 0 or off + count > size:
+                raise PeFormatError("PE offset outside file.")
+            stream.seek(off)
+            data = stream.read(count)
+            if len(data) != count:
+                raise PeFormatError("Truncated PE file.")
+            return data
+
+        def u16(off: int) -> int:
+            return struct.unpack("<H", read(off, 2))[0]
+
+        def u32(off: int) -> int:
+            return struct.unpack("<I", read(off, 4))[0]
+
+        if read(0, 2) != b"MZ":
+            raise PeFormatError("Missing DOS header.")
+        pe = u32(0x3c)
+        if pe < 64 or pe + 24 > min(size, 1024 * 1024) or read(pe, 4) != b"PE\\0\\0":
+            raise PeFormatError("Missing or invalid PE header.")
+        sections = u16(pe + 6)
+        optional_size = u16(pe + 20)
+        if sections > MAX_SECTIONS or optional_size < 112 or pe + 24 + optional_size > size:
+            raise PeFormatError("Invalid PE section count or optional header.")
+        optional = pe + 24
+        magic = u16(optional)
+        if magic == 0x20b:
+            thunk_size, ordinal_flag, directory_offset, directory_count = 8, 1 << 63, 112, 108
+        elif magic == 0x10b:
+            thunk_size, ordinal_flag, directory_offset, directory_count = 4, 1 << 31, 96, 92
+        else:
+            raise PeFormatError("Unsupported PE optional header.")
+        if optional_size < directory_offset + 16:
+            raise PeFormatError("Missing PE import directory.")
+        num_directories = u32(optional + directory_count)
+        import_rva = u32(optional + directory_offset + 8) if num_directories > 1 else 0
+        import_size = u32(optional + directory_offset + 12) if num_directories > 1 else 0
+        section_table = optional + optional_size
+        table = []
+        for i in range(sections):
+            entry = read(section_table + i * 40, 40)
+            virtual_size, rva, raw_size, raw_offset = struct.unpack_from("<IIII", entry, 8)
+            table.append((rva, max(virtual_size, raw_size), raw_offset, raw_size))
+        headers_size = u32(optional + 60)
+
+        def at_rva(rva: int, length: int) -> int:
+            if rva < headers_size and rva + length <= headers_size:
+                if rva + length > size:
+                    raise PeFormatError("PE headers exceed file.")
+                return rva
+            for start, virtual_size, offset, raw_size in table:
+                delta = rva - start
+                if delta >= 0 and delta + length <= raw_size and delta + length <= virtual_size:
+                    actual = offset + delta
+                    if actual + length <= size:
+                        return actual
+            raise PeFormatError("PE import RVA is not backed by file bytes.")
+
+        def name(rva: int) -> str:
+            offset = at_rva(rva, 1)
+            raw = bytearray()
+            for i in range(MAX_NAME):
+                value = read(offset + i, 1)[0]
+                if not value:
+                    try:
+                        return raw.decode("ascii")
+                    except UnicodeError as error:
+                        raise PeFormatError("Non-ASCII PE import name.") from error
+                if value < 32 or value > 126:
+                    raise PeFormatError("Invalid PE import name.")
+                raw.append(value)
+            raise PeFormatError("Unterminated PE import name.")
+
+        imports = []
+        symbol_total = 0
+        if import_rva and import_size:
+            if import_size < 20:
+                raise PeFormatError("Truncated import directory.")
+            terminated = False
+            for i in range(min(MAX_IMPORT_DLLS, import_size // 20)):
+                desc = read(at_rva(import_rva + i * 20, 20), 20)
+                original, timestamp, forward, dll_name, first = struct.unpack("<IIIII", desc)
+                if not any((original, timestamp, forward, dll_name, first)):
+                    terminated = True
+                    break
+                if not dll_name or not (original or first):
+                    raise PeFormatError("Malformed PE import descriptor.")
+                dll = name(dll_name)
+                thunk_rva = original or first
+                symbols = []
+                found_end = False
+                for index in range(MAX_IMPORT_SYMBOLS - symbol_total):
+                    thunk = read(at_rva(thunk_rva + index * thunk_size, thunk_size), thunk_size)
+                    value = int.from_bytes(thunk, "little")
+                    if not value:
+                        found_end = True
+                        break
+                    if value & ordinal_flag:
+                        symbols.append("#" + str(value & 0xffff))
+                    else:
+                        symbols.append(name(value + 2))
+                    symbol_total += 1
+                if not found_end:
+                    raise PeFormatError("PE import thunk table exceeds bounded limit.")
+                imports.append({"dll": dll, "symbols": symbols})
+            if not terminated:
+                raise PeFormatError("PE import descriptors have no terminator.")
+
+        sha = hashlib.sha256()
+        stream.seek(0)
+        while chunk := stream.read(1024 * 1024):
+            sha.update(chunk)
+    return {
+        "path": str(path.resolve()), "sha256": sha.hexdigest(), "size_bytes": size,
+        "architecture": "x86_64" if magic == 0x20b else "x86",
+        "imports": imports, "import_dlls": [item["dll"] for item in imports],
+        "import_count": symbol_total,
+        "limitation": "Static PE imports only; dynamically resolved or delay-loaded APIs are not enumerated.",
+        "executed": False, "game_files_modified": False,
+    }
