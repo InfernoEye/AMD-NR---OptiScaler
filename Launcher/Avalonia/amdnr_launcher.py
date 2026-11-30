@@ -2848,6 +2848,12 @@ def main() -> int:
     parser.add_argument("--recover-transaction", action="store_true", help="Restore crash-recovery snapshot with strict hash checks")
     parser.add_argument("--try-next-proxy", action="store_true", help="Switch clean managed proxy to next unoccupied DLL alias")
     parser.add_argument("--uninstall", action="store_true", help="Uninstall and restore backups")
+    parser.add_argument("--neuralhub-lab-setup-proton", type=Path, metavar="PROTON",
+                        help="Run pinned original NeuralHub 0.9 setup in a separate Proton prefix, never in the game")
+    parser.add_argument("--neuralhub-approve-vendor-execution", action="store_true",
+                        help="Approve executing original publisher setup in the isolated Proton environment")
+    parser.add_argument("--neuralhub-acknowledge-host-access", action="store_true",
+                        help="Acknowledge Wine is not a security sandbox and vendor code can access host files")
     parser.add_argument("--neuralhub-lab-import", action="store_true",
                         help="Stage the official host already installed in the isolated Proton NeuralHub lab")
     parser.add_argument("--neuralhub-official-prepare", action="store_true",
@@ -2898,10 +2904,12 @@ def main() -> int:
     parser.add_argument("--alias", default="dxgi.dll", choices=ALIASES)
     args = parser.parse_args()
     if (args.neuralhub_official_prepare or args.neuralhub_lab_import
+            or args.neuralhub_lab_setup_proton is not None
             or args.neuralhub_host_inventory is not None
             or args.neuralhub_host_prepare is not None):
         if sum((bool(args.neuralhub_official_prepare),
                 bool(args.neuralhub_lab_import),
+                args.neuralhub_lab_setup_proton is not None,
                 args.neuralhub_host_inventory is not None,
                 args.neuralhub_host_prepare is not None)) != 1:
             parser.error("Choose one NeuralHub source preparation or inventory action")
@@ -2913,6 +2921,12 @@ def main() -> int:
             elif args.neuralhub_lab_import:
                 import community_bridge
                 result = neuralhub.prepare_host_from_proton_lab(community_bridge.cache_dir())
+            elif args.neuralhub_lab_setup_proton is not None:
+                import community_bridge
+                result = neuralhub.execute_official_setup_in_lab(
+                    community_bridge.cache_dir(), args.neuralhub_lab_setup_proton,
+                    approved=args.neuralhub_approve_vendor_execution,
+                    acknowledge_host_access=args.neuralhub_acknowledge_host_access)
             elif args.neuralhub_host_inventory is not None:
                 result = neuralhub.inventory(args.neuralhub_host_inventory)
             else:
