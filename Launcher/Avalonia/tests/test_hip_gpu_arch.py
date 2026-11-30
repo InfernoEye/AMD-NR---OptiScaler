@@ -153,6 +153,62 @@ GPU1:
                               ["vulkaninfo", "--summary"], 0, vulkan, "")):
             self.assertIsNone(arches._selected_pci(devices, env={}))
 
+    def test_identical_gpus_without_bdf_are_not_treated_as_one(self):
+        report = """
+Agent 1
+  Name: gfx1030
+  Device Type: GPU
+Agent 2
+  Name: gfx1030
+  Device Type: GPU
+"""
+        with tempfile.TemporaryDirectory() as temp:
+            drm = Path(temp) / "drm"
+            drm.mkdir()
+            with patch.object(arches.subprocess, "run",
+                              return_value=subprocess.CompletedProcess(
+                                  ["rocminfo"], 0, report, "")):
+                with self.assertRaisesRegex(ValueError, "uniquely identify"):
+                    arches.select_local_gpu(drm_root=drm, env={})
+
+    def test_one_gpu_without_bdf_uses_sole_device_safely(self):
+        report = """
+Agent 1
+  Name: x86-64
+  Device Type: CPU
+Agent 2
+  Name: gfx1100
+  Device Type: GPU
+"""
+        with tempfile.TemporaryDirectory() as temp:
+            drm = Path(temp) / "drm"
+            drm.mkdir()
+            with patch.object(arches.subprocess, "run",
+                              return_value=subprocess.CompletedProcess(
+                                  ["rocminfo"], 0, report, "")):
+                self.assertEqual(
+                    arches.select_local_gpu(drm_root=drm, env={}),
+                    {"arch": "gfx1100", "pci": None,
+                     "selection": "sole_rocm_gpu"})
+
+    def test_pci_less_gpu_cannot_be_mapped_to_multiple_render_nodes(self):
+        report = """
+Agent 2
+  Name: gfx1030
+  Device Type: GPU
+"""
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            drm = root / "drm"
+            drm.mkdir()
+            self._render_node(drm, root / "pci", "renderD128", "0000:01:00.0", True)
+            self._render_node(drm, root / "pci", "renderD129", "0000:03:00.0", False)
+            with patch.object(arches.subprocess, "run",
+                              return_value=subprocess.CompletedProcess(
+                                  ["rocminfo"], 0, report, "")):
+                with self.assertRaisesRegex(ValueError, "multiple graphics devices"):
+                    arches.select_local_gpu(drm_root=drm, env={})
+
     def test_multi_family_exact_target_acceptance(self):
         for gpu in ("gfx906", "gfx908", "gfx90a", "gfx942",
                     "gfx1010", "gfx1030", "gfx1035", "gfx1100",
