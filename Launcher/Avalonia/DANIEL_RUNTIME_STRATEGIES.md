@@ -70,6 +70,33 @@ The independent AppImage's build now bundles the Python `tools/` modules
 required by the source preparer; source-only unit tests are not sufficient
 to prove packaged AppImage functionality.
 
+## RDNA2 HIP configuration and rollback
+
+On RX 6000 / gfx1030, the NeuralHub Windows D3D12 code-object probe must
+not be assumed usable under Proton. The publisher's community reports identify
+the correct compute setting as `[Compute] Backend=HIP` in the vendor's
+**global LocalAppData** `Danielblnc/NeuralHub/settings.ini`, **not** the
+game-local `neuralhub.ini` (see
+[issue #279](https://github.com/danielblnc/DLSS-NR-on-AMD/issues/279)).
+Another RDNA2 report documents an unresolved HIP job hang even after
+selecting this backend
+([issue #257](https://github.com/danielblnc/DLSS-NR-on-AMD/issues/257)).
+The setting is necessary for the intended HIP route but is *not proof of
+working GPU execution*.
+
+The source-only `neuralhub_hip_config.py` implements a minimal reversible
+INI edit. It preserves unrelated settings, section order, BOM, line endings,
+and inline comments, journals the exact prior bytes **before** modifying the
+prefix, and restores them only if the new file is unchanged. The transaction
+requires explicit installer approval. It is not yet invoked by the launcher
+because NeuralHub 0.9's HIP/D3D12 path is still unvalidated; eventual Apply,
+Repair and Uninstall must reuse this same managed transaction.
+
+Current ROCm external-memory interop exposes buffer mapping, but
+`hipExternalMemoryGetMappedMipmappedArray` is documented as unsupported
+on Linux; texture interop therefore must not be inferred from successful
+buffer round-trips. See the [HIP 7.2 external resource documentation](https://rocm.docs.amd.com/projects/HIP/en/docs-7.2.3/doxygen/html/group___external.html).
+
 ## Engineering follow-up for NeuralHub 0.9
 
 1. Complete hardware validation of the seven existing experimental HIP API forwards in PR #2, including Wine/Unixlib ABI, texture data, pitched allocations and copies. Do not install a competing HIP DLL.
