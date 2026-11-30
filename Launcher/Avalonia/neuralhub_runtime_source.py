@@ -157,8 +157,9 @@ def prepare_host_from_proton_lab(cache: Path) -> dict:
 
 def verify_experimental_gpu_interop(
     proton: Path, *, approved: bool = False, compiler: str = "winegcc",
+    gpu_arch: str = "auto",
 ) -> dict:
-    """Exercise imported-buffer texture creation and gfx1030 HIP kernels.
+    """Exercise imported-buffer texture creation and detected AMD HIP kernels.
 
     These are real compute/interop prerequisites, not proof of NeuralHub's
     proprietary model code, texture sampling, or finished in-game rendering.
@@ -191,12 +192,13 @@ def verify_experimental_gpu_interop(
             "steam_prefix_modified": False, "details": {"buffer": buffer_result},
         }
     kernel_result = neuralhub09_hip_kernel_smoke.probe(
-        Path(proton), package, gpu_arch="gfx1030", winegcc=compiler)
+        Path(proton), package, gpu_arch=gpu_arch, winegcc=compiler)
     passed = bool(kernel_result["passed"])
     return {
-        "status": "gpu_prerequisites_passed" if passed else "gfx1030_hip_kernel_failed",
+        "status": "gpu_prerequisites_passed" if passed else "hip_kernel_failed",
         "gpu_interop_passed": bool(buffer_result["passed"]),
         "hip_kernel_execution_verified": passed,
+        "gpu_arch": kernel_result.get("gpu_arch"),
         "imported_buffer_texture_object_requested": True,
         "texture_sampling_verified": False,
         "neuralhub_09_rendering_verified": False,
