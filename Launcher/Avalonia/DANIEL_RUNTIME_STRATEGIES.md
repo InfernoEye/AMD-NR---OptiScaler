@@ -3,57 +3,45 @@
 This is the source-of-truth contract for the reviewed bridge version selector in
 `Launcher/Avalonia/community_bridge.py`.
 
-## Real Daniel 0.6 acceptance — not another HIP-only smoke
+## Daniel >0.6: real original NeuralHub manager and model import
 
-For the existing RX 6900 XT (gfx1030), start with **Daniel 0.6.0**, not
-NeuralHub 0.9. The pinned upstream AMDNR-Linux source already includes a
-720-frame NGX/FSR2 **released-host** validation with baseline NR off and
-Daniel 0.6 on. It requires completed pass jobs and actual output changes;
-this is the shortest credible GPU test before touching Subnautica 2.
+**Scope is strictly newer-than-0.6 Daniel/NeuralHub.** The existing
+working Daniel 0.6 install, the 0.6 pass DLLs, the game's Steam prefix
+and game files must never be touched by this work.
 
-Run from the root of this PR branch, after preparing the normal (not HIP7
-experimental) Daniel 0.6.0 community package with the launcher:
+The original 0.9 manager, not a fabricated weights importer, is the
+authoritative mechanism for importing a legitimately owned
+`nvngx_dlssnr.dll`. The launcher can now execute the **installed**
+`NeuralHub.exe` inside the separately approved official Proton lab.
+Unlike merely staging the DLL in a cache, this runs the publisher's
+actual model import GUI and leaves the vendor's imported data/index
+in its own lab prefix.
+
+Workflow: choose **Daniel 0.9.0** in the native Install page; run
+**Run official setup in isolated Proton** with consent, then choose
+**Open official NeuralHub 0.9 to import model** and use its own Import
+action to select an owned DLSS5 NR DLL. The lab executable must be the
+single normal x64 Windows manager inside its marked vendor prefix;
+missing/ambiguous/symlinked executables are rejected. This action runs
+no game and writes nothing to the working Daniel 0.6 installation.
+
+A CLI equivalent after the publisher setup has finished is:
 
 ```sh
-python3 Launcher/Avalonia/tools/daniel_host_acceptance.py \
-  --runtime 0.6.0 \
-  --proton "$HOME/.steam/root/compatibilitytools.d/Proton-Wineland Latest/proton"
+python3 Launcher/Avalonia/amdnr_launcher.py --neuralhub-lab-manager \\
+  --neuralhub-approve-vendor-execution \\
+  --neuralhub-acknowledge-host-access
 ```
 
-This command uses the **verified package**, original publisher tests in the
-checksum-pinned AMDNR-Linux 0.3.7 source, and a new private workspace. It
-copies the upstream test sources and fixes **only the private test compiler
-script's two hardcoded gfx1201 targets** to the GPU architecture that local
-ROCm/DRM/Vulkan actually reports. A second private test-script copy disables
-only the unrelated lmxxf inference case (not supported on RX 6000) while
-retaining HIP, D3D12 interop, host-shader, baseline and Daniel neural tests.
-Neither copied test file modifies the original reviewed source.
-It does **not** rebuild Daniel's proprietary
-runtime or patch the installed game. The full upstream suite runs in a
-disposable Proton prefix (and may take significant time). It requires ROCm's
-`hipcc`, mingw-w64, Vulkan/Wine/D3D12 development headers and an existing
-Proton 11 installation as upstream specifies. The command keeps the
-`results.json`, `host-pipeline-baseline.log`, `host-pipeline-daniel.log`,
-`amd_presr-host-daniel.log`, and frame outputs under
-`~/.cache/amdnr-linux/community-bridge/0.3.7/acceptance-runs/daniel-*/`.
+The manager process can access user files through Wine; explicit
+approvals are required. The actual vendor GUI should be used for
+the model import, never an invented model-index format.
 
-**Success requires** upstream PASS plus fresh baseline and Daniel host-pipeline
-test entries, each with a genuine PASS log and zero process exit, and finite
-materially different Daniel frame output. A missing, skipped, crashed or
-unchanged Daniel result fails. The output JSON includes the exact evidence
-folder, GPU target and pixel-difference metrics. This is stronger than the
-standalone HIP7 launch probes, but still does not prove a specific game works.
-
-**After that passes**, launch Subnautica 2 *through Steam using its existing
-compatdata and verified community wrapper* and verify active neural passes,
-composed outputs and visual quality in a real gameplay scene. Do not edit the
-working Daniel 0.6 game installation or its Proton prefix while this isolated
-acceptance test runs. A synthetic host pass must never be renamed "game
-working" until the player confirms the live result.
-
-If validation fails, use the saved `results.json` and the failing per-stage
-logs to fix the specific HIP/D3D12/host step. Do not switch to 0.9 or add
-new diagnostic gates merely because this test fails.
+**Crucial limit:** A completed GUI session is not an independently
+verified successful model import, nor evidence that NeuralHub can
+execute its proprietary kernels / D3D12 texture path under Proton.
+The managed in-game install remains blocked until that is proven
+on AMD hardware. Do not treat this as a working 0.9 release.
 
 ## User workflow
 
