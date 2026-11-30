@@ -51,14 +51,27 @@ none of this validates provenance, GPU interop, or runtime compatibility.
 
 ## Launcher-managed NeuralHub 0.9 source preparation
 
-The native **Install → Daniel 0.9.0** selection now exposes **Select my
-NeuralHub 0.9 host** when the user has an original installation. The existing
-file picker lets them select their own `neuralhub_host.dll`. The launcher
-invokes `amdnr_launcher.py --neuralhub-host-prepare`, not a shell command
-the user must run. The backend verifies the 64-bit PE host, bounded `ffx/*.dll`
-companions, and SHA-256 digests, then stages the files atomically in the
-private community cache under a content-addressed folder. No vendor DLL
-is committed, distributed, or installed into the game.
+The native **Install → Daniel 0.9.0** selection first offers
+**Prepare official NeuralHub 0.9**, which asks the Python launcher backend
+to download the publisher's *unmodified* original
+`NeuralHub_v0.9.0_setup.exe` from its v0.9.0 GitHub release. The asset
+is pinned to **30,925,039 bytes** and SHA-256
+`a8923446226db558c1c4662e0308b37ec9bf17f0c89a6fd70703e0b67f4d8df4`,
+as published in GitHub's release asset metadata. Downloading is an explicit
+launcher action; the setup is neither executed nor silently treated as a
+`neuralhub_host.dll`. Incomplete/mismatched downloads are discarded.
+Verified cached downloads are reused without network access, and a tampered
+cache is refused rather than overwritten.
+
+The secondary **Use local setup / host instead** button uses the launcher's
+file picker for an existing copy of that exact original setup or a
+`neuralhub_host.dll` from an installation the user owns. Local setup copies
+must match **the same official size and SHA-256**. Existing x64 host DLLs
+and bounded `ffx/*.dll` companions are locally hashed, but their publisher
+provenance and version are *not* independently verified. Both forms of
+source are staged atomically in the private community cache with receipts,
+never into the game. No proprietary binaries or weights are shipped with
+the launcher.
 
 Source preparation is **not** a working NR 0.9 install. It deliberately
 leaves `installable=false`, never modifies Steam, the game, or the user's
