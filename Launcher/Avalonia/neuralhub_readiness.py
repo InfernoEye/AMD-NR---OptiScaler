@@ -49,7 +49,8 @@ def inspect(cache: Path | None = None) -> dict:
     root = Path(cache if cache is not None else community_bridge.cache_dir()).expanduser()
     official = root / "official-download" / hub.SETUP_FILENAME
     official_verified = False
-    if hub._regular(official, hub.MAX_SETUP):
+    if (not root.is_symlink() and not official.parent.is_symlink()
+            and hub._regular(official, hub.MAX_SETUP)):
         try:
             official_verified = (
                 official.stat().st_size == hub.OFFICIAL_SETUP_SIZE
@@ -71,6 +72,25 @@ def inspect(cache: Path | None = None) -> dict:
             continue
         if not isinstance(record.get("companions"), list) or not isinstance(
                 record.get("host_size"), int):
+            continue
+        # A receipt is user-modifiable JSON; never allow its relative names to
+        # escape the private source folder or request hashing arbitrary files.
+        safe_companions = True
+        for item in record["companions"]:
+            if not isinstance(item, dict):
+                safe_companions = False
+                break
+            name = item.get("name")
+            if not isinstance(name, str) or not re.fullmatch(
+                    r"ffx/(?:[A-Za-z0-9._-]{1,120}\\.dll|LICENSE_AMD_FSR_SDK\\.txt)",
+                    name, re.I):
+                safe_companions = False
+                break
+            if (not isinstance(item.get("sha256"), str) or
+                    not re.fullmatch(r"[0-9a-f]{64}", item["sha256"])):
+                safe_companions = False
+                break
+        if not safe_companions or len(record["companions"]) > hub.MAX_COMPANIONS:
             continue
         if not hub._verify_prepared_cache(folder, record):
             continue
