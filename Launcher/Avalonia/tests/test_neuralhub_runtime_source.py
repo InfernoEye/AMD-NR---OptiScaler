@@ -37,12 +37,20 @@ class NeuralHubSourceTests(unittest.TestCase):
         setup = self.source / "NeuralHub_v0.9.0_setup.exe"
         original = b"MZ" + b"official-setup-fixture" * 24
         setup.write_bytes(original)
+        pinned_size = patch.object(nh, "OFFICIAL_SETUP_SIZE", len(original))
+        pinned_sha = patch.object(nh, "OFFICIAL_SETUP_SHA256",
+                                  hashlib.sha256(original).hexdigest())
+        pinned_size.start()
+        pinned_sha.start()
+        self.addCleanup(pinned_size.stop)
+        self.addCleanup(pinned_sha.stop)
         with patch.object(nh, "inspect_pe") as inspect:
             info = nh.inventory(setup)
             self.assertEqual(info["source_kind"], "original_setup_executable")
             self.assertEqual(info["staged_filename"], "NeuralHub_v0.9.0_setup.exe")
             self.assertFalse(info["installable"])
-            self.assertFalse(info["runtime_version_verified"])
+            self.assertTrue(info["runtime_version_verified"])
+            self.assertTrue(info["release_asset_sha256_verified"])
             self.assertFalse(info["vendor_code_executed"])
             inspect.assert_not_called()
         cache = self.root / "private_cache"
@@ -61,6 +69,7 @@ class NeuralHubSourceTests(unittest.TestCase):
         self.assertEqual(setup.read_bytes(), original)
         receipt = json.loads((staged / nh.RECEIPT).read_text())
         self.assertEqual(receipt["source_kind"], "original_setup_executable")
+        self.assertTrue(receipt["release_asset_sha256_verified"])
         self.assertEqual(receipt["host_sha256"], nh._digest(setup))
         self.assertEqual(sorted(x.name for x in staged.iterdir()), [nh.RECEIPT, setup.name])
         again = nh.prepare(setup, cache / "neuralhub-runtime-source")
