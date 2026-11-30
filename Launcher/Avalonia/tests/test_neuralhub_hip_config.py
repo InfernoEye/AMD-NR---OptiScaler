@@ -1,0 +1,99 @@
+"""Regression tests for managed NeuralHub global HIP backend setting."""
+import json
+from pathlib import Path
+import tempfile
+import unittest
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import neuralhub_hip_config as config
+
+
+class NeuralHubHipSettingsTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.vendor = self.root / "pfx/drive_c/users/user/AppData/Local/Danielblnc/NeuralHub"
+        self.vendor.mkdir(parents=True)
+        self.target = self.vendor / "settings.ini"
+        self.journal = self.root / "private-cache" / "neuralhub-hip-config"
+
+    def test_inserts_into_correct_section_preserving_other_settings_and_crlf(self):
+        original = b"[Display]\r\nScale=80\r\n[Compute]\r\nBackend=Auto ; user note\r\n[Logging]\r\nLevel=1\r\n"
+        result = config.render_hip_setting(original)
+        self.assertIn(b"Backend=HIP ; user note\r\n", result)
+        self.assertIn(b"Scale=80\r\n", result)
+        self.assertIn(b"Level=1\r\n", result)
+        self.assertEqual(config.render_hip_setting(result), result)
+
+    def test_appends_section_if_missing(self):
+        original = b"[Display]\nScale=80"
+        result = config.render_hip_setting(original)
+        self.assertTrue(result.endswith(b"[Compute]\nBackend=HIP\n"))
+        self.assertEqual(config.render_hip_setting(result), result)
+
+    def test_rejects_duplicate_compute_sections_and_backend_keys(self):
+        for original in (b"[Compute]\nBackend=Auto\n[Compute]\nBackend=HIP\n",
+                         b"[Compute]\nBackend=Auto\nBackend=HIP\n"):
+            with self.subTest(original=original):
+                with self.assertRaisesRegex(ValueError, "Duplicate"):
+                    config.render_hip_setting(original)
+
+    def test_transactional_apply_and_restore(self):
+        original = b"[Compute]\nBackend=Auto\n[Other]\nKeep=1\n"
+        self.target.write_bytes(original)
+        with self.assertRaisesRegex(ValueError, "approval"):
+            config.apply(self.target, self.journal)
+        self.assertEqual(self.target.read_bytes(), original)
+        result = config.apply(self.target, self.journal, approved=True)
+        self.assertTrue(result["changed"])
+        self.assertEqual(self.journal.joinpath(config.ORIGINAL).read_bytes(), original)
+        record = json.loads(self.journal.joinpath(config.RECEIPT).read_text())
+        self.assertEqual(record["old_sha256"], config._sha(original))
+        self.assertEqual(record["new_sha256"], config._sha(self.target.read_bytes()))
+        self.assertIn(b"Backend=HIP", self.target.read_bytes())
+        back = config.restore(self.target, self.journal)
+        self.assertTrue(back["restored"])
+        self.assertEqual(self.target.read_bytes(), original)
+        self.assertTrue(self.journal.is_dir())
+
+    def test_restore_refuses_postinstall_user_modification(self):
+        self.target.write_bytes(b"[Compute]\nBackend=Auto\n")
+        config.apply(self.target, self.journal, approved=True)
+        changed = b"[Compute]\nBackend=HIP\n[Manual]\nCustom=Yes\n"
+        self.target.write_bytes(changed)
+        with self.assertRaisesRegex(ValueError, "modified"):
+            config.restore(self.target, self.journal)
+        self.assertEqual(self.target.read_bytes(), changed)
+
+    def test_missing_original_is_removed_on_rollback(self):
+        config.apply(self.target, self.journal, approved=True)
+        self.assertTrue(self.target.exists())
+        config.restore(self.target, self.journal)
+        self.assertFalse(self.target.exists())
+
+    def test_existing_journal_not_overwritten(self):
+        self.target.write_bytes(b"[Compute]\nBackend=Auto\n")
+        config.apply(self.target, self.journal, approved=True)
+        with self.assertRaisesRegex(ValueError, "recovery journal"):
+            config.apply(self.target, self.journal, approved=True)
+
+    def test_wrong_game_local_ini_path_rejected(self):
+        unrelated = self.root / "Game/NeuralHub/settings.ini"
+        unrelated.parent.mkdir(parents=True)
+        with self.assertRaisesRegex(ValueError, "vendor"):
+            config.apply(unrelated, self.journal, approved=True)
+        self.assertFalse(unrelated.exists())
+
+    def test_symlink_config_is_refused(self):
+        original = self.root / "original.ini"
+        original.write_bytes(b"[Compute]\nBackend=Auto\n")
+        self.target.symlink_to(original)
+        with self.assertRaisesRegex(ValueError, "symlink"):
+            config.apply(self.target, self.journal, approved=True)
+        self.assertFalse(self.journal.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
