@@ -68,6 +68,8 @@ def inspect_pe(path: Path) -> dict:
         export_size = u32(optional + directory_offset + 4) if num_directories > 0 else 0
         import_rva = u32(optional + directory_offset + 8) if num_directories > 1 else 0
         import_size = u32(optional + directory_offset + 12) if num_directories > 1 else 0
+        resource_rva = u32(optional + directory_offset + 16) if num_directories > 2 else 0
+        resource_size = u32(optional + directory_offset + 20) if num_directories > 2 else 0
         section_table = optional + optional_size
         table = []
         for i in range(sections):
@@ -152,6 +154,60 @@ def inspect_pe(path: Path) -> dict:
                 pointer = u32(at_rva(names_rva + i * 4, 4))
                 exports.append(name(pointer))
 
+        file_version = None
+        if resource_rva and resource_size:
+            # Traverse only RT_VERSION (16), an IMAGE_RESOURCE_DIRECTORY
+            # tree of type/name/language, never load or execute vendor code.
+            # A resource offset is relative to the root resource RVA.
+            def resource_at(relative: int, length: int) -> int:
+                if relative < 0 or length < 0 or relative + length > resource_size:
+                    raise PeFormatError("PE resource entry exceeds its directory.")
+                return at_rva(resource_rva + relative, length)
+
+            def resource_entries(relative: int) -> list[tuple[int, int]]:
+                info = read(resource_at(relative, 16), 16)
+                named, indexed = struct.unpack_from("<HH", info, 12)
+                if named + indexed > 128:
+                    raise PeFormatError("PE resource entry count exceeds bounded limit.")
+                return [
+                    struct.unpack("<II", read(resource_at(relative + 16 + i * 8, 8), 8))
+                    for i in range(named + indexed)
+                ]
+
+            roots = resource_entries(0)
+            for identity, child in roots:
+                if identity != 16 or not (child & 0x80000000):
+                    continue
+                names = resource_entries(child & 0x7fffffff)
+                for _id, language_directory in names:
+                    if not (language_directory & 0x80000000):
+                        raise PeFormatError("Malformed PE VERSION name directory.")
+                    languages = resource_entries(language_directory & 0x7fffffff)
+                    for _lang, leaf in languages:
+                        if leaf & 0x80000000:
+                            raise PeFormatError("Malformed PE VERSION language entry.")
+                        data_rva, data_size, _codepage, _reserved = struct.unpack(
+                            "<IIII", read(resource_at(leaf, 16), 16))
+                        if data_size < 24 or data_size > 64 * 1024:
+                            raise PeFormatError("PE VERSION resource exceeds bounded size.")
+                        version_data = read(at_rva(data_rva, data_size), data_size)
+                        marker = bytes((0xbd, 0x04, 0xef, 0xfe))
+                        offset = version_data.find(marker)
+                        if offset < 0 or offset + 16 > len(version_data):
+                            continue
+                        signature, revision, major_minor, build_revision = struct.unpack_from(
+                            "<IIII", version_data, offset)
+                        if signature == 0xfeef04bd and revision == 0x00010000:
+                            version_parts = (
+                                major_minor >> 16, major_minor & 0xffff,
+                                build_revision >> 16, build_revision & 0xffff)
+                            file_version = ".".join(str(item) for item in version_parts)
+                            break
+                    if file_version is not None:
+                        break
+                if file_version is not None:
+                    break
+
         sha = hashlib.sha256()
         stream.seek(0)
         while chunk := stream.read(1024 * 1024):
@@ -161,6 +217,7 @@ def inspect_pe(path: Path) -> dict:
         "architecture": "x86_64" if magic == 0x20b else "x86",
         "imports": imports, "import_dlls": [item["dll"] for item in imports],
         "exports": exports,
+        "file_version": file_version,
         "import_count": symbol_total,
         "limitation": "Static PE imports only; dynamically resolved or delay-loaded APIs are not enumerated.",
         "executed": False, "game_files_modified": False,
