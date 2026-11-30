@@ -65,6 +65,54 @@ Agent 3
         self.assertEqual(result["pci"], "0000:03:00.0")
         self.assertEqual(result["selection"], "linux_drm_rocm_pci_match")
 
+    def test_single_rocm_amd_gpu_rejects_non_amd_vulkan_graphics(self):
+        rocminfo = """
+Agent 2
+  Name: gfx1030
+  Device Type: GPU
+  BDFID: 256
+"""
+        vulkan = """GPU0:
+  vendorID = 0x10de
+  deviceID = 0x2204
+"""
+        def run(command, **_kwargs):
+            output = rocminfo if command[0] == "rocminfo" else vulkan
+            return subprocess.CompletedProcess(command, 0, output, "")
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            drm = root / "drm"
+            drm.mkdir()
+            self._render_node(drm, root / "pci", "renderD128",
+                              "0000:01:00.0", True)
+            with patch.object(arches.subprocess, "run", side_effect=run):
+                with self.assertRaisesRegex(ValueError, "not AMD"):
+                    arches.select_local_gpu(drm_root=drm, env={})
+
+    def test_single_rocm_amd_gpu_without_vulkan_still_auto_selects(self):
+        report = """
+Agent 2
+  Name: gfx1030
+  Device Type: GPU
+  BDFID: 256
+"""
+        def run(command, **_kwargs):
+            if command[0] == "vulkaninfo":
+                raise FileNotFoundError("vulkaninfo")
+            return subprocess.CompletedProcess(command, 0, report, "")
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            drm = root / "drm"
+            drm.mkdir()
+            self._render_node(drm, root / "pci", "renderD128",
+                              "0000:01:00.0", True)
+            with patch.object(arches.subprocess, "run", side_effect=run):
+                selected = arches.select_local_gpu(drm_root=drm, env={})
+        self.assertEqual(selected["pci"], "0000:01:00.0")
+        self.assertEqual(selected["arch"], "gfx1030")
+
     def test_dri_prime_automatically_selects_discrete_secondary_gpu(self):
         report = """
 Agent 2
