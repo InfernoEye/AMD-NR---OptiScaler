@@ -222,15 +222,20 @@ def select_local_gpu(*, rocminfo: str = "rocminfo",
     if completed.returncode:
         raise ValueError("ROCm GPU detection failed.")
     agents = parse_gpu_agents(completed.stdout)
+    # Account for every gfx GPU agent, including agents missing BDFID.
+    # Otherwise one PCI-addressed GPU can mask an additional unaddressed
+    # device, and a guest test could silently use the wrong HIP device.
+    gpu_sections = [
+        section for section in _AGENT.split(completed.stdout)
+        if _VENDOR.search(section)
+        and len(AGENT_RE.findall(section)) == 1
+    ]
+    if agents and len(agents) != len(gpu_sections):
+        raise ValueError("ROCm GPU PCI metadata is incomplete or ambiguous.")
     if not agents:
         # BDFID is missing on some ROCm builds. Counting *unique gfx names*
         # is unsafe: two identical cards report the same architecture.
         # Only a single actual GPU agent can use the PCI-less guest path.
-        gpu_sections = [
-            section for section in _AGENT.split(completed.stdout)
-            if _VENDOR.search(section)
-            and len(AGENT_RE.findall(section)) == 1
-        ]
         if len(gpu_sections) != 1:
             raise ValueError(
                 "Cannot uniquely identify a ROCm GPU without PCI identifiers.")
