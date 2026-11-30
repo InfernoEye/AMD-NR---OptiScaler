@@ -24,8 +24,14 @@ MIN_VERSION = (310, 8, 0, 0)
 CC_VERSION = (310, 9, 16, 0)
 RECEIPT = "NEURALHUB-090-NR-INPUT.json"
 MAX_GAME_DIRECTORIES = 256
-MAX_SCAN_ENTRIES = 100000
-MAX_SCAN_DEPTH = 10
+MAX_SCAN_ENTRIES = 1000000
+MAX_SCAN_DEPTH = 12
+# Game assets, shader caches and Git metadata are enormous on real libraries
+# and are not install locations for a Windows NR runtime DLL.
+UNLIKELY_MODEL_DIRS = frozenset({
+    '.git', 'shadercache', 'shader cache', 'paks', 'pak', 'movies',
+    'cutscenes', 'screenshots', 'logs', 'saved', 'cache', 'caches',
+})
 MAX_INPUT_SIZE = 256 * 1024 * 1024
 
 
@@ -134,38 +140,47 @@ def prepare(path: Path, cache: Path) -> dict:
 
 
 def find_in_installed_steam_games() -> list[dict]:
-    """Bounded, read-only scan of the launcher's existing Steam game index.
+    """Find a user-owned NR DLL without reading every large game asset tree.
 
-    No network requests or automatic copying. Symlinks and paths outside
-    already installed Steam game directories are never followed.
+    Bounded real-game search; never follow links or read arbitrary game file
+    contents. The global budget is shared, but known asset/cache directories
+    and obvious non-DLL files need no PE parsing. If exhausted, distinguish
+    an incomplete search from evidence that the file is absent.
     """
     import amdnr_launcher
     games = amdnr_launcher.steam_games()
     candidates = []
     visited = 0
+    truncated = False
     for _game_name, folder in games[:MAX_GAME_DIRECTORIES]:
         game = Path(folder)
         if game.is_symlink() or not game.is_dir():
             continue
+        game_root = game.resolve()
         for current, dirs, filenames in os.walk(game, followlinks=False):
-            visited += len(dirs) + len(filenames)
-            if visited > MAX_SCAN_ENTRIES:
-                raise ValueError("NVIDIA NR model search reached its bounded scan limit.")
             node = Path(current)
             depth = len(node.relative_to(game).parts)
+            # Avoid pathological asset trees, but continue on to other games
+            # while there is still a global scan budget.
             if depth >= MAX_SCAN_DEPTH:
                 dirs[:] = []
             else:
                 dirs[:] = [
                     name for name in dirs
-                    if not (node / name).is_symlink()
-                    and (node / name).resolve().is_relative_to(game.resolve())
+                    if name.casefold() not in UNLIKELY_MODEL_DIRS
+                    and not (node / name).is_symlink()
+                    and (node / name).resolve().is_relative_to(game_root)
                 ]
+            visited += len(dirs) + len(filenames)
+            if visited > MAX_SCAN_ENTRIES:
+                truncated = True
+                dirs[:] = []
+                break
             for name in filenames:
                 if name.casefold() != MODEL_NAME:
                     continue
                 path = node / name
-                if path.is_symlink() or not path.resolve().is_relative_to(game.resolve()):
+                if path.is_symlink() or not path.resolve().is_relative_to(game_root):
                     continue
                 try:
                     candidate = inventory(path)
@@ -174,6 +189,13 @@ def find_in_installed_steam_games() -> list[dict]:
                 candidates.append(candidate)
                 if len(candidates) >= 24:
                     return sorted(candidates, key=lambda x: x["version_components"], reverse=True)
+        if truncated:
+            break
+    if truncated and not candidates:
+        raise ValueError(
+            "No compatible nvngx_dlssnr.dll found before the "
+            "1,000,000-entry scan limit. Search was incomplete; "
+            "select a specific owned DLSS 5 game's nvngx_dlssnr.dll.")
     return sorted(candidates, key=lambda x: x["version_components"], reverse=True)
 
 
