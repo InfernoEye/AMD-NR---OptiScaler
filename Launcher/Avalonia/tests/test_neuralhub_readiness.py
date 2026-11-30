@@ -51,6 +51,38 @@ class NeuralHubReadinessTests(unittest.TestCase):
         self.assertFalse(report["installable"])
         self.assertIn("vendor_model_import", report["missing"])
 
+    def test_real_host_code_object_inventory_is_separate_from_gpu_execution(self):
+        host = self.root / "neuralhub_host.dll"
+        host.write_bytes(b"MZ" + b"installed-host" * 22)
+        with patch.object(hub, "inspect_pe", return_value={
+                "architecture": "x86_64", "import_dlls": [],
+                "exports": ["NeuralHub_HostStart"]}):
+            hub.prepare(host, self.cache / "neuralhub-runtime-source")
+        with patch.object(readiness.bundles, "inspect_host", return_value={
+                "gfx1030_code_object_present": True,
+                "gfx1030_code_object_count": 4}) as inspected:
+            report = readiness.inspect(self.cache)
+        self.assertEqual(inspected.call_count, 1)
+        self.assertTrue(report["gfx1030_host_code_objects_present"])
+        self.assertEqual(report["gfx1030_host_code_object_count"], 4)
+        self.assertFalse(report["real_gpu_execution_verified"])
+        self.assertFalse(report["installable"])
+        self.assertIn("gpu_rendering", report["missing"])
+
+    def test_invalid_fat_bundle_does_not_imply_gfx1030_compatibility(self):
+        host = self.root / "neuralhub_host.dll"
+        host.write_bytes(b"MZ" + b"installed-host" * 22)
+        with patch.object(hub, "inspect_pe", return_value={
+                "architecture": "x86_64", "import_dlls": [],
+                "exports": ["NeuralHub_HostStart"]}):
+            hub.prepare(host, self.cache / "neuralhub-runtime-source")
+        with patch.object(readiness.bundles, "inspect_host",
+                          side_effect=readiness.bundles.BundleFormatError("corrupt bundle")):
+            report = readiness.inspect(self.cache)
+        self.assertFalse(report["gfx1030_host_code_objects_present"])
+        self.assertEqual(report["hip_fat_inventory_error"], "corrupt bundle")
+        self.assertFalse(report["installable"])
+
     def test_tampered_model_is_not_reported_ready(self):
         staged = nr.prepare(self.model, self.cache / "neuralhub-nr-input")
         (Path(staged["location"]) / nr.MODEL_NAME).write_bytes(b"tampered")
