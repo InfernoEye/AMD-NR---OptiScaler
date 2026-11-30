@@ -2865,6 +2865,8 @@ def main() -> int:
                         help="Acknowledge Wine is not a security sandbox and vendor code can access host files")
     parser.add_argument("--neuralhub-lab-import", action="store_true",
                         help="Stage the official host already installed in the isolated Proton NeuralHub lab")
+    parser.add_argument("--neuralhub-embedded-host-prepare", action="store_true",
+                        help="Extract host PE from checksum-pinned official NeuralHub 0.9 manager, without running vendor code")
     parser.add_argument("--neuralhub-official-prepare", action="store_true",
                         help="Download and SHA256-verify the publisher's NeuralHub v0.9 setup into private source cache; does not execute or install")
     parser.add_argument("--neuralhub-readiness-json", action="store_true",
@@ -2923,6 +2925,7 @@ def main() -> int:
         print(json.dumps(neuralhub_readiness.inspect(), ensure_ascii=False))
         return 0
     if (args.neuralhub_nr_auto_prepare or args.neuralhub_nr_local_prepare is not None
+            or args.neuralhub_embedded_host_prepare
             or args.neuralhub_official_prepare or args.neuralhub_lab_import
             or args.neuralhub_lab_hip_config or args.neuralhub_lab_hip_restore
             or args.neuralhub_gpu_interop_proton is not None
@@ -2931,6 +2934,7 @@ def main() -> int:
             or args.neuralhub_host_prepare is not None):
         if sum((bool(args.neuralhub_nr_auto_prepare),
                 args.neuralhub_nr_local_prepare is not None,
+                bool(args.neuralhub_embedded_host_prepare),
                 bool(args.neuralhub_official_prepare),
                 bool(args.neuralhub_lab_import),
                 bool(args.neuralhub_lab_hip_config),
@@ -2950,6 +2954,11 @@ def main() -> int:
                     result = nr_input.prepare_best_installed(model_cache)
                 else:
                     result = nr_input.prepare(args.neuralhub_nr_local_prepare, model_cache)
+            elif args.neuralhub_embedded_host_prepare:
+                import community_bridge
+                import neuralhub_host_extract
+                result = neuralhub_host_extract.prepare_official_embedded_host(
+                    community_bridge.cache_dir())
             elif args.neuralhub_official_prepare:
                 import community_bridge
                 result = neuralhub.prepare_official_setup(community_bridge.cache_dir())
