@@ -87,6 +87,32 @@ def inventory(host_path: Path) -> dict:
     }
 
 
+def _verify_prepared_cache(folder: Path, source: dict) -> bool:
+    """Only reuse a complete, unmodified private source receipt."""
+    if folder.is_symlink() or not folder.is_dir():
+        return False
+    marker = folder / RECEIPT
+    if not _regular(marker, 64 * 1024):
+        return False
+    try:
+        record = json.loads(marker.read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeError):
+        return False
+    if (record.get("runtime") != RUNTIME_VERSION
+            or record.get("host_sha256") != source["host_sha256"]
+            or record.get("companions") != source["companions"]
+            or record.get("host_size") != source["host_size"]):
+        return False
+    host = folder / "neuralhub_host.dll"
+    if not _regular(host, MAX_HOST) or _digest(host) != source["host_sha256"]:
+        return False
+    for companion in source["companions"]:
+        path = folder / companion["name"]
+        if not _regular(path, MAX_COMPANION) or _digest(path) != companion["sha256"]:
+            return False
+    return True
+
+
 def prepare(host_path: Path, cache: Path) -> dict:
     """Stage local, checksum-verified assets atomically for a future launcher install.
 
@@ -101,7 +127,12 @@ def prepare(host_path: Path, cache: Path) -> dict:
     name = "neuralhub-0.9.0-source-" + source["host_sha256"][:16]
     dest = root / name
     if dest.exists() or dest.is_symlink():
-        raise ValueError("NeuralHub source already staged; do not overwrite existing receipts.")
+        if not _verify_prepared_cache(dest, source):
+            raise ValueError("Existing NeuralHub cache entry is modified or incomplete; refusing replacement.")
+        return {"prepared": True, "reused": True, "location": str(dest),
+                "receipt": str(dest / RECEIPT), "runtime": RUNTIME_VERSION,
+                "installable": False, "game_files_modified": False,
+                "vendor_code_executed": False}
     folder = Path(tempfile.mkdtemp(prefix=".neuralhub-source-", dir=root))
     try:
         host = Path(source["host"])
@@ -124,7 +155,7 @@ def prepare(host_path: Path, cache: Path) -> dict:
         (folder / RECEIPT).write_text(json.dumps(manifest, indent=2) + "\n",
                                        encoding="utf-8")
         folder.rename(dest)
-        return {"prepared": True, "location": str(dest), "receipt": str(dest / RECEIPT),
+        return {"prepared": True, "reused": False, "location": str(dest), "receipt": str(dest / RECEIPT),
                 "runtime": RUNTIME_VERSION, "installable": False,
                 "game_files_modified": False, "vendor_code_executed": False}
     finally:
