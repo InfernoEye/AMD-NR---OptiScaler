@@ -19,6 +19,25 @@ class NeuralHubHipSettingsTests(unittest.TestCase):
         self.target = self.vendor / "settings.ini"
         self.journal = self.root / "private-cache" / "neuralhub-hip-config"
 
+    def test_locates_global_settings_in_one_proton_user_profile(self):
+        # Steam prefixes also contain Public/Default profiles; only the real
+        # user's existing NeuralHub LocalAppData is eligible.
+        public = self.root / "pfx/drive_c/users/Public"
+        public.mkdir()
+        discovered = config.settings_for_prefix(self.root / "pfx")
+        self.assertEqual(discovered, self.target)
+
+    def test_refuses_ambiguous_neuralhub_profiles(self):
+        second = self.root / "pfx/drive_c/users/other/AppData/Local/Danielblnc/NeuralHub"
+        second.mkdir(parents=True)
+        with self.assertRaisesRegex(ValueError, "unambiguously"):
+            config.settings_for_prefix(self.root / "pfx")
+
+    def test_refuses_symlinked_neuralhub_profile(self):
+        other = self.root / "pfx/drive_c/users/other"
+        other.symlink_to(self.vendor.parents[3], target_is_directory=True)
+        self.assertEqual(config.settings_for_prefix(self.root / "pfx"), self.target)
+
     def test_inserts_into_correct_section_preserving_other_settings_and_crlf(self):
         original = b"[Display]\r\nScale=80\r\n[Compute]\r\nBackend=Auto ; user note\r\n[Logging]\r\nLevel=1\r\n"
         result = config.render_hip_setting(original)
