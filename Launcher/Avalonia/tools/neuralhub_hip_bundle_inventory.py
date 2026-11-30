@@ -66,7 +66,7 @@ def inspect_offload_bundles(section: bytes) -> dict:
                     raise BundleFormatError("HIP code-object payload is not ELF.")
                 entries.append({"target": target, "size_bytes": length,
                                 "sha256": hashlib.sha256(data).hexdigest(),
-                                "gfx1030": ("gfx1030" in target.split("--")[-1].split(":")[0])})
+                                "gfx1030": (target.split("--")[-1].split(":")[0] == "gfx1030")})
         items.extend(entries)
     return {
         "fat_bundles": bundles,
