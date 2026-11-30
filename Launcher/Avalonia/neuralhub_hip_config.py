@@ -108,8 +108,10 @@ def settings_for_prefix(prefix: Path) -> Path:
     fake NeuralHub runtime in a game's prefix.
     """
     prefix = Path(prefix).expanduser().absolute()
-    users = prefix / "drive_c/users"
-    if prefix.is_symlink() or users.is_symlink() or not users.is_dir():
+    drive = prefix / "drive_c"
+    users = drive / "users"
+    if (prefix.is_symlink() or drive.is_symlink() or users.is_symlink()
+            or not users.is_dir()):
         raise ValueError("Selected Proton prefix has no safe drive_c/users directory.")
     profiles = list(users.iterdir())
     if len(profiles) > 64:
@@ -120,10 +122,14 @@ def settings_for_prefix(prefix: Path) -> Path:
             continue
         if user.is_symlink() or not user.is_dir():
             continue
-        local = user / "AppData/Local"
-        vendor = local / "Danielblnc/NeuralHub"
-        if (not local.is_symlink() and not vendor.is_symlink()
-                and vendor.is_dir() and not vendor.parent.is_symlink()):
+        appdata = user / "AppData"
+        local = appdata / "Local"
+        vendor_dir = local / "Danielblnc"
+        vendor = vendor_dir / "NeuralHub"
+        if (not appdata.is_symlink() and not local.is_symlink()
+                and not vendor_dir.is_symlink() and not vendor.is_symlink()
+                and vendor.is_dir()
+                and vendor.resolve().is_relative_to(prefix.resolve())):
             matches.append(vendor / "settings.ini")
     if len(matches) != 1:
         raise ValueError(
