@@ -70,6 +70,35 @@ results require actual testing.
 The manager now returns an unsuccessful CLI exit status when it exits
 nonzero. No imported model or rendering success is inferred from exit 0.
 
+### NeuralHub manager stays running with an empty/absent WebView2 window
+
+When the original NeuralHub manager remains running but the embedded
+WebView2 screen is blank, the Python launcher will also remain waiting
+for the graphical process to exit; this is normal GUI lifetime handling,
+not proof that NeuralHub rendered its interface. Avoid piping the
+command into a JSON reader that cannot show output until the GUI closes.
+The launcher now prints the live log path to stderr immediately.
+
+MicrosoftEdge/WebView2Feedback#5720 reports that Wine's native Wayland
+backend can paint a blank WebView2 frame when X11's window-driver
+presentation works. For an existing XWayland/Xorg DISPLAY, try the
+**opt-in** manager-only X11 environment (no global desktop changes):
+
+```sh
+python3 Launcher/Avalonia/amdnr_launcher.py --neuralhub-lab-manager \\
+  --neuralhub-native-cabinet "$HOME/Pobrane/cabinet.dll" \\
+  --neuralhub-manager-x11 \\
+  --neuralhub-approve-vendor-execution \\
+  --neuralhub-acknowledge-host-access
+```
+
+The X11 mode removes WAYLAND_DISPLAY/WAYLAND_SOCKET and advertises
+XDG_SESSION_TYPE=x11 **only in the isolated manager child environment**.
+Without DISPLAY it refuses to launch; the system session stays untouched.
+This workaround is unverified on the user's GPU, and cannot guarantee a
+visible GUI, successful model import or neural rendering.
+
+
 **Crucial limit:** A completed GUI session is not an independently
 verified successful model import, nor evidence that NeuralHub can
 execute its proprietary kernels / D3D12 texture path under Proton.
