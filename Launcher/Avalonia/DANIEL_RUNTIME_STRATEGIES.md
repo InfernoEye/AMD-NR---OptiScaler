@@ -117,13 +117,23 @@ selecting this backend
 The setting is necessary for the intended HIP route but is *not proof of
 working GPU execution*.
 
+After an explicitly consented original NeuralHub setup creates and stages one
+host, the native launcher now automatically configures `Backend=HIP` inside
+**that isolated lab's vendor LocalAppData only**, using
+`--neuralhub-lab-hip-config`. The user can restore that exact configuration
+from the same launcher using **Restore isolated HIP settings**; the recovery
+journal is retained and refuses to overwrite subsequent manual edits. This is
+a validated transaction boundary, **not** a GPU success flag: no live game's
+Steam compatdata or NeuralHub game-local INI is edited.
+
 The source-only `neuralhub_hip_config.py` implements a minimal reversible
 INI edit. It preserves unrelated settings, section order, BOM, line endings,
 and inline comments, journals the exact prior bytes **before** modifying the
 prefix, and restores them only if the new file is unchanged. The transaction
-requires explicit installer approval. It is not yet invoked by the launcher
-because NeuralHub 0.9's HIP/D3D12 path is still unvalidated; eventual Apply,
-Repair and Uninstall must reuse this same managed transaction.
+requires explicit installer approval. It is now invoked exclusively inside the separately consented isolated
+publisher lab, never on a live Steam game prefix. Eventual game Apply,
+Repair and Uninstall must reuse a separately approved, managed transaction
+only after HIP/D3D12 compatibility is established.
 
 Current ROCm external-memory interop exposes buffer mapping, but
 `hipExternalMemoryGetMappedMipmappedArray` is documented as unsupported
