@@ -2866,6 +2866,10 @@ def main() -> int:
                         help="Stage the official host already installed in the isolated Proton NeuralHub lab")
     parser.add_argument("--neuralhub-official-prepare", action="store_true",
                         help="Download and SHA256-verify the publisher's NeuralHub v0.9 setup into private source cache; does not execute or install")
+    parser.add_argument("--neuralhub-nr-auto-prepare", action="store_true",
+                        help="Find a compatible user-owned DLSS 5 NR DLL in installed Steam games and stage it privately")
+    parser.add_argument("--neuralhub-nr-local-prepare", type=Path, metavar="DLL",
+                        help="Stage a user-owned nvngx_dlssnr.dll version 310.8+ without modifying a game")
     parser.add_argument("--neuralhub-host-inventory", type=Path, metavar="DLL",
                         help="Read-only inspection of a user-owned NeuralHub host and local FFX companions")
     parser.add_argument("--neuralhub-host-prepare", type=Path, metavar="DLL",
@@ -2911,13 +2915,16 @@ def main() -> int:
     parser.add_argument("--exe", type=Path, help="Full path to Windows game executable")
     parser.add_argument("--alias", default="dxgi.dll", choices=ALIASES)
     args = parser.parse_args()
-    if (args.neuralhub_official_prepare or args.neuralhub_lab_import
+    if (args.neuralhub_nr_auto_prepare or args.neuralhub_nr_local_prepare is not None
+            or args.neuralhub_official_prepare or args.neuralhub_lab_import
             or args.neuralhub_lab_hip_config or args.neuralhub_lab_hip_restore
             or args.neuralhub_gpu_interop_proton is not None
             or args.neuralhub_lab_setup_proton is not None
             or args.neuralhub_host_inventory is not None
             or args.neuralhub_host_prepare is not None):
-        if sum((bool(args.neuralhub_official_prepare),
+        if sum((bool(args.neuralhub_nr_auto_prepare),
+                args.neuralhub_nr_local_prepare is not None,
+                bool(args.neuralhub_official_prepare),
                 bool(args.neuralhub_lab_import),
                 bool(args.neuralhub_lab_hip_config),
                 bool(args.neuralhub_lab_hip_restore),
@@ -2928,7 +2935,15 @@ def main() -> int:
             parser.error("Choose one NeuralHub source preparation or inventory action")
         try:
             import neuralhub_runtime_source as neuralhub
-            if args.neuralhub_official_prepare:
+            if args.neuralhub_nr_auto_prepare or args.neuralhub_nr_local_prepare is not None:
+                import neuralhub_nr_input as nr_input
+                import community_bridge
+                model_cache = community_bridge.cache_dir() / "neuralhub-nr-input"
+                if args.neuralhub_nr_auto_prepare:
+                    result = nr_input.prepare_best_installed(model_cache)
+                else:
+                    result = nr_input.prepare(args.neuralhub_nr_local_prepare, model_cache)
+            elif args.neuralhub_official_prepare:
                 import community_bridge
                 result = neuralhub.prepare_official_setup(community_bridge.cache_dir())
             elif args.neuralhub_lab_import:
