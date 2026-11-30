@@ -78,6 +78,18 @@ class NeuralHubSourceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "modified or incomplete"):
             nh.prepare(setup, cache / "neuralhub-runtime-source")
 
+    def test_local_setup_rejects_wrong_publisher_checksum(self):
+        setup = self.source / nh.SETUP_FILENAME
+        bytes_on_disk = b"MZ" + b"spoofed-installer" * 24
+        setup.write_bytes(bytes_on_disk)
+        with (patch.object(nh, "OFFICIAL_SETUP_SIZE", len(bytes_on_disk)),
+              patch.object(nh, "OFFICIAL_SETUP_SHA256", "0" * 64)):
+            with self.assertRaisesRegex(ValueError, "official v0.9.0 release"):
+                nh.inventory(setup)
+            with self.assertRaisesRegex(ValueError, "official v0.9.0 release"):
+                nh.prepare(setup, self.root / "private_cache")
+        self.assertFalse((self.root / "private_cache").exists())
+
     def test_original_setup_rejects_non_pe_or_symlink(self):
         setup = self.source / "NeuralHub_v0.9.0_setup.exe"
         setup.write_bytes(b"no" + b"x" * 120)
