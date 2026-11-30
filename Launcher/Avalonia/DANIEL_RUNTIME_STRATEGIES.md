@@ -1,0 +1,47 @@
+# Automatic Daniel runtime selection (Linux launcher)
+
+This is the source-of-truth contract for the reviewed bridge version selector in
+`Launcher/Avalonia/community_bridge.py`.
+
+## User workflow
+
+The user chooses **Latest compatible** or a specific Daniel version. The
+launcher resolves the requested version against the reviewed host-version
+catalogue before downloads or game changes. The user never chooses a patch
+method. For prerequisites requiring user action the installer should present a
+guided prompt with the reason and recovery action.
+
+`latest` deliberately means **newest verified compatible**, not the newest
+published Daniel release. On the existing 0.3.5.8.29 Linux host profile this
+currently resolves to Daniel 0.6.0. No automatic fallback occurs for an
+explicitly requested unsupported version.
+
+## Strategy contracts
+
+- `legacy-pass-dll` (0.3–0.6, per-host approved subset): use existing
+  checksum-verified three-pass DLL extraction and transactional installation.
+- `neuralhub-host` (0.8+): distinct ABI, runtime directory and imported data
+  index. Must not be installed via the legacy extraction path. Requires a
+  verified official asset acquisition/preparation path, compatible AMDNR host,
+  HIP API coverage including texture/2D functions, and in-game validation.
+  0.8 and 0.9 are **not currently supported** by this Linux bridge. PR #2 already includes experimental, source-generated HIP7 forwarding and diagnostic tools, but those do not establish host compatibility or correct game rendering.
+- `lmxxf`: preserve the existing AMDNR native backend.
+
+A strategy becomes selectable only when its assets, host API, graphics/HIP
+path and transactional installer are tested. A new upstream release alone
+cannot enable a strategy.
+
+## Engineering follow-up for NeuralHub 0.9
+
+1. Complete hardware validation of the seven existing experimental HIP API forwards in PR #2, including Wine/Unixlib ABI, texture data, pitched allocations and copies. Do not install a competing HIP DLL.
+2. Establish the official 0.9 host's acquisition and data preparation contract.
+   The 0.9 NSIS release is an application installer, not a separately published host DLL archive.
+3. Add a verified NeuralHub host transaction including save/restore of files
+   and imported data, then enable 0.9 in the runtime compatibility catalogue.
+4. Verify on gfx1030/RX 6900 XT under Proton, including rendering correctness
+   and failure/rollback scenarios. Only then change the support status. Keep all changes on PR #2's branch, without modifying installed games in unit tests.
+
+Run tests with:
+`python3 -m unittest discover -s Launcher/Avalonia/tests -p test_daniel_strategy.py -v`
+
+No proprietary binaries or weights are included in this repository.
