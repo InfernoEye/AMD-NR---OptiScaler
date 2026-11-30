@@ -82,7 +82,7 @@ def inspect(cache: Path | None = None) -> dict:
                 break
             name = item.get("name")
             if not isinstance(name, str) or not re.fullmatch(
-                    r"ffx/(?:[A-Za-z0-9._-]{1,120}\\.dll|LICENSE_AMD_FSR_SDK\\.txt)",
+                    r"ffx/(?:[A-Za-z0-9._-]{1,120}\.dll|LICENSE_AMD_FSR_SDK\.txt)",
                     name, re.I):
                 safe_companions = False
                 break
