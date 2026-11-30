@@ -171,6 +171,53 @@ class NeuralHubSourceTests(unittest.TestCase):
         self.assertFalse(report["game_files_modified"])
         self.assertFalse(report["installable"])
 
+    def test_import_host_from_isolated_proton_lab_without_game_mutation(self):
+        from tools import neuralhub09_persistent_proton_lab as lab
+        root = self.root / ".cache/amdnr-linux" / lab.LAB_NAME
+        root.mkdir(parents=True)
+        (root / lab.MARKER_NAME).write_text(json.dumps({
+            "lab": lab.LAB_NAME, "installer_sha256": nh.OFFICIAL_SETUP_SHA256
+        }))
+        host_dir = root / "compatdata/pfx/drive_c/users/user/AppData/Local/Danielblnc/NeuralHub"
+        host_dir.mkdir(parents=True)
+        (host_dir / "neuralhub_host.dll").write_bytes(self.host.read_bytes())
+        with patch.object(lab.Path, "home", return_value=self.root):
+            found = nh.find_host_in_proton_lab()
+            self.assertEqual(found, host_dir / "neuralhub_host.dll")
+            result = nh.prepare_host_from_proton_lab(self.root / "private_cache")
+        self.assertTrue(result["prepared"])
+        self.assertFalse(result["installable"])
+        self.assertEqual(result["source_origin"], "isolated_vendor_proton_lab")
+        self.assertEqual((Path(result["location"]) / "neuralhub_host.dll").read_bytes(),
+                         self.host.read_bytes())
+
+    def test_isolated_lab_import_rejects_wrong_publisher_setup(self):
+        from tools import neuralhub09_persistent_proton_lab as lab
+        root = self.root / ".cache/amdnr-linux" / lab.LAB_NAME
+        root.mkdir(parents=True)
+        (root / lab.MARKER_NAME).write_text(json.dumps({
+            "lab": lab.LAB_NAME, "installer_sha256": "0" * 64
+        }))
+        with patch.object(lab.Path, "home", return_value=self.root):
+            with self.assertRaisesRegex(ValueError, "official pinned"):
+                nh.find_host_in_proton_lab()
+
+    def test_isolated_lab_import_refuses_ambiguous_hosts(self):
+        from tools import neuralhub09_persistent_proton_lab as lab
+        root = self.root / ".cache/amdnr-linux" / lab.LAB_NAME
+        root.mkdir(parents=True)
+        (root / lab.MARKER_NAME).write_text(json.dumps({
+            "lab": lab.LAB_NAME, "installer_sha256": nh.OFFICIAL_SETUP_SHA256
+        }))
+        drive = root / "compatdata/pfx/drive_c"
+        for user in ("user1", "user2"):
+            folder = drive / "users" / user / "AppData/Local/Danielblnc/NeuralHub"
+            folder.mkdir(parents=True)
+            (folder / "neuralhub_host.dll").write_bytes(self.host.read_bytes())
+        with patch.object(lab.Path, "home", return_value=self.root):
+            with self.assertRaisesRegex(ValueError, "Multiple NeuralHub hosts"):
+                nh.find_host_in_proton_lab()
+
     def test_inventory_is_read_only(self):
         result = nh.inventory(self.host)
         self.assertEqual(result["runtime"], "0.9.0")
