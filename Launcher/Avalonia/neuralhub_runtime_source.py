@@ -155,6 +155,47 @@ def prepare_host_from_proton_lab(cache: Path) -> dict:
     return result
 
 
+def execute_official_setup_in_lab(
+    cache: Path, proton: Path, *, approved: bool = False,
+    acknowledge_host_access: bool = False, timeout: int = 300,
+) -> dict:
+    """Run only the pinned original setup in the existing isolated Proton lab.
+
+    This executes publisher code after two explicit approvals. Wine is NOT a
+    security sandbox; its processes may access user files via mapped drives.
+    Never pass a game directory or real Steam compatdata path to the vendor.
+    """
+    if not approved or not acknowledge_host_access:
+        raise ValueError(
+            "Official NeuralHub vendor execution requires approval and acknowledgement "
+            "that Wine/Proton can access host files.")
+    from tools import neuralhub09_persistent_proton_lab as lab
+    root = Path(cache).expanduser().absolute()
+    setup = fetch_official_setup(root / "official-download")
+    report = lab.execute(setup, Path(proton), timeout)
+    result = {
+        "status": report["status"],
+        "lab_report": report,
+        "vendor_code_executed": True,
+        "game_files_modified_by_launcher": False,
+        "steam_prefix_modified_by_launcher": False,
+        "installable": False,
+        "host_staged": False,
+        "runtime": RUNTIME_VERSION,
+    }
+    # Success here only means the setup subprocess returned; an installed,
+    # compatible GPU host is a separate, independently verified condition.
+    if report["status"] == "setup_test_completed":
+        try:
+            staged = prepare_host_from_proton_lab(root)
+        except (ValueError, OSError) as error:
+            result["host_import_blocker"] = str(error)
+        else:
+            result["host_staged"] = bool(staged["prepared"])
+            result["host_source_receipt"] = staged["receipt"]
+    return result
+
+
 def prepare_official_setup(cache: Path, *, opener=None) -> dict:
     """Prepare publisher-pinned original setup in the private launcher cache."""
     root = Path(cache).expanduser().absolute()
