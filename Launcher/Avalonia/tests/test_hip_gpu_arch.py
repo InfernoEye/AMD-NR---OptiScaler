@@ -288,6 +288,30 @@ Agent 2
                     {"arch": "gfx1100", "pci": None,
                      "selection": "sole_rocm_gpu"})
 
+    def test_pci_less_single_gpu_still_rejects_non_amd_vulkan_gpu(self):
+        rocminfo = """
+Agent 2
+  Name: gfx1100
+  Device Type: GPU
+"""
+        vulkan = """GPU0:
+  vendorID = 0x8086
+  deviceID = 0x9a49
+"""
+        def run(command, **_kwargs):
+            output = rocminfo if command[0] == "rocminfo" else vulkan
+            return subprocess.CompletedProcess(command, 0, output, "")
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            drm = root / "drm"
+            drm.mkdir()
+            self._render_node(drm, root / "pci", "renderD128",
+                              "0000:01:00.0", True)
+            with patch.object(arches.subprocess, "run", side_effect=run):
+                with self.assertRaisesRegex(ValueError, "not AMD"):
+                    arches.select_local_gpu(drm_root=drm, env={})
+
     def test_pci_less_gpu_cannot_be_mapped_to_multiple_render_nodes(self):
         report = """
 Agent 2
