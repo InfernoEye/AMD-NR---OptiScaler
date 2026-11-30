@@ -2,6 +2,8 @@
 from pathlib import Path
 import sys
 import unittest
+import json
+import subprocess
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import daniel_strategy as ds
@@ -47,6 +49,18 @@ class StrategyTests(unittest.TestCase):
     def test_launcher_rejects_neuralhub_without_strategy(self):
         with self.assertRaises(ds.RuntimeUnavailable):
             bridge.validate_pair(bridge.DEFAULT_HOST_VERSION, "0.9.0")
+
+    def test_cli_accepts_latest_and_resolves_to_existing_verified_runtime(self):
+        launcher = Path(__file__).resolve().parents[1] / "amdnr_launcher.py"
+        run = subprocess.run(
+            [sys.executable, str(launcher), "--bridge-status-json",
+             "--bridge-runtime", "latest",
+             "--bridge-host-version", "0.3.4.2"],
+            capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(run.returncode, 0, run.stderr or run.stdout)
+        result = json.loads(run.stdout)
+        self.assertEqual(result["selected_runtime"], "0.5.0")
 
     def test_lmxxf_is_preserved(self):
         self.assertEqual(ds.resolve("lmxxf", ("lmxxf",))[1].kind, "lmxxf")
