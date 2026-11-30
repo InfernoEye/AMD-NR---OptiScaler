@@ -11,7 +11,7 @@ pe_imports = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pe_imports)
 
 
-def fixture(*, corrupt=False):
+def fixture(*, corrupt=False, exports=False):
     data = bytearray(2048)
     data[:2] = b"MZ"
     struct.pack_into("<I", data, 0x3c, 0x80)
@@ -35,6 +35,13 @@ def fixture(*, corrupt=False):
     data[0x3c0:0x3c2] = bytes((0, 0))
     data[0x3c2:0x3c2+14] = b"hipMallocPitch"
     data[0x3d0] = 0
+    if exports:
+        struct.pack_into("<II", data, opt + 112, 0x1200, 0x80)
+        struct.pack_into("<I", data, 0x400 + 24, 1)
+        struct.pack_into("<I", data, 0x400 + 32, 0x1240)
+        struct.pack_into("<I", data, 0x440, 0x1270)
+        data[0x470:0x470 + 15] = b"NeuralHubCreate"
+        data[0x47f] = 0
     return bytes(data)
 
 
@@ -53,6 +60,11 @@ class NeuralhubPeTests(unittest.TestCase):
         self.assertEqual(result["import_count"], 1)
         self.assertFalse(result["executed"])
         self.assertFalse(result["game_files_modified"])
+
+    def test_reads_bounded_named_exports(self):
+        self.file.write_bytes(fixture(exports=True))
+        result = pe_imports.inspect_pe(self.file)
+        self.assertEqual(result["exports"], ["NeuralHubCreate"])
 
     def test_rejects_bad_rva(self):
         self.file.write_bytes(fixture(corrupt=True))
