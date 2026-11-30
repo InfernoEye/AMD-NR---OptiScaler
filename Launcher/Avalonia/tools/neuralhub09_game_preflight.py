@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT))
 
 import amdnr_launcher
 import community_bridge
+from neuralhub_pe_imports import inspect_pe, PeFormatError
 
 OFFICIAL_RELEASES = "https://github.com/danielblnc/DLSS-NR-on-AMD/releases/tag/v0.9.0"
 REQUIRED_VERSION = "0.9.0"
@@ -59,7 +60,7 @@ def _installer_inventory(installer: Path | None) -> dict:
     }
 
 
-def assess(exe: Path, installer: Path | None = None) -> dict:
+def assess(exe: Path, installer: Path | None = None, host_dll: Path | None = None) -> dict:
     exe = exe.expanduser()
     if not exe.is_file() or exe.is_symlink() or exe.suffix.casefold() != ".exe":
         raise ValueError("Game must be an existing regular Windows .exe file.")
@@ -86,6 +87,14 @@ def assess(exe: Path, installer: Path | None = None) -> dict:
         blockers.append("Existing managed files have changed; preserve them before invoking managed removal.")
     if not package_ready:
         blockers.append("A verified, prepared experimental HIP7 package is not available for comparison.")
+    host_imports = inspect_pe(host_dll) if host_dll is not None else None
+    if host_imports is not None:
+        dlls = {name.casefold() for name in host_imports["import_dlls"]}
+        host_imports["requires_windows_amd_driver_statically"] = "amdxc64.dll" in dlls
+        host_imports["static_hip_functions"] = sorted({
+            symbol for item in host_imports["imports"]
+            if item["dll"].casefold().startswith("amdhip64")
+            for symbol in item["symbols"] if not symbol.startswith("#")})
     return {
         "runtime_target": REQUIRED_VERSION,
         "status": "blocked_for_automatic_install",
@@ -98,6 +107,7 @@ def assess(exe: Path, installer: Path | None = None) -> dict:
         "current_game_hooks": hooks,
         "official_release": OFFICIAL_RELEASES,
         "publisher_installer": _installer_inventory(installer),
+        "neuralhub_host_imports": host_imports,
         "blockers": blockers,
         "next_safe_action": ("Review the original NeuralHub 0.9 installer behavior and obtain an authorized "
                              "Proton-specific integration method; do not overwrite or uninstall the current game setup."),
@@ -111,10 +121,12 @@ def main() -> int:
                         help="Existing game's Windows executable")
     parser.add_argument("--installer", type=Path,
                         help="Optional locally obtained official setup .exe; checks PE marker and local SHA only")
+    parser.add_argument("--host-dll", type=Path,
+                        help="Optional user-owned NeuralHub host DLL for read-only PE import inspection")
     args = parser.parse_args()
     try:
-        result = assess(args.exe, args.installer)
-    except (ValueError, OSError, TypeError) as error:
+        result = assess(args.exe, args.installer, args.host_dll)
+    except (ValueError, OSError, TypeError, PeFormatError) as error:
         print(json.dumps({"status": "preflight_error", "error": str(error)}))
         return 1
     print(json.dumps(result, indent=2))
