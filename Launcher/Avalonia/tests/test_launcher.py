@@ -301,6 +301,17 @@ class LauncherTests(unittest.TestCase):
                 launcher.install_component(self.exe, "Alpha0.3.5.8", "v0.8.0-Runtime.zip")
             download.assert_not_called()
 
+    def test_daniel_09_and_future_neuralhub_fail_before_download(self):
+        for version in ("0.9.0", "0.10.0"):
+            asset = f"v{version}-Runtime.zip"
+            with self.subTest(version=version):
+                with patch.object(launcher, "download_release") as download:
+                    with self.assertRaisesRegex(ValueError, "NeuralHub"):
+                        launcher.component_preview(self.exe, "AlphaX", asset)
+                    with self.assertRaisesRegex(ValueError, "NeuralHub"):
+                        launcher.install_component(self.exe, "AlphaX", asset)
+                    download.assert_not_called()
+
     def test_daniel_080_requires_separate_neuralhub_installer(self):
         archive = self.root / "v0.8.0-Runtime.zip"
         with zipfile.ZipFile(archive, "w") as stream:
