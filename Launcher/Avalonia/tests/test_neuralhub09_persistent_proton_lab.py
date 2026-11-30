@@ -146,6 +146,35 @@ class PersistentNeuralHubLabTests(unittest.TestCase):
                             report["wine_loader_errors"]))
         self.assertNotIn("MSVCP140.dll", report["output_tail"])
 
+    def test_manager_debug_endpoint_requires_explicit_port_and_is_local(self):
+        root = lab.lab_location()
+        manager = root / "compatdata/pfx/drive_c/users/steamuser/AppData/Local/Danielblnc/NeuralHub/NeuralHub.exe"
+        manager.parent.mkdir(parents=True)
+        manager.write_bytes(b"MZ" + b"manager")
+        (root / lab.MARKER_NAME).write_text(json.dumps({
+            "lab": lab.LAB_NAME, "installer_sha256": lab.KNOWN_LOCAL_SHA256,
+            "proton": str(self.proton)}))
+        def execute(cmd, env, root, name, timeout):
+            flags = env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"].split()
+            self.assertIn("--remote-debugging-address=127.0.0.1", flags)
+            self.assertIn("--remote-debugging-port=19327", flags)
+            self.assertNotIn("--remote-allow-origins=*", flags)
+            return {"status": "exited", "returncode": 0,
+                    "wine_unimplemented_function_errors": []}
+        with (patch.object(lab, "_run_logged", side_effect=execute),
+              patch.object(lab, "inventory", return_value={})):
+            result = lab.run_installed_manager(
+                approved=True, acknowledge_host_access=True,
+                webview_debug_port=19327)
+        self.assertEqual(result["webview_debug_port"], 19327)
+        self.assertTrue(result["webview_debugging_is_local_and_privileged"])
+        with patch.object(lab, "_run_logged") as execute:
+            with self.assertRaisesRegex(ValueError, "port must be"):
+                lab.run_installed_manager(
+                    approved=True, acknowledge_host_access=True,
+                    webview_debug_port=80)
+            execute.assert_not_called()
+
     def test_manager_software_webview_uses_child_only_flags(self):
         root = lab.lab_location()
         manager = root / "compatdata/pfx/drive_c/users/steamuser/AppData/Local/Danielblnc/NeuralHub/NeuralHub.exe"
