@@ -714,6 +714,24 @@ def rebuild_private_hip7_bridge(src: Path) -> dict:
                 if not magic.startswith(expected):
                     raise ValueError("HIP7 build produced invalid PE/ELF binary: " + name)
                 produced[name] = file_hash(path)
+            # A PE signature alone does not establish that the generated
+            # HIP7 Windows bridge exposes the required ABI. Inspect the
+            # actual compiled export directory before replacing any reviewed
+            # binary. A missing function would otherwise fail only at runtime.
+            from tools.neuralhub_pe_imports import inspect_pe, PeFormatError
+            windows_dll = output / "x86_64-windows/amdhip64_7.dll"
+            try:
+                pe = inspect_pe(windows_dll)
+            except PeFormatError as error:
+                raise ValueError("HIP7 build has an invalid PE export table: " +
+                                 str(error)) from error
+            required_exports = {name for name, _, _ in NEURALHUB_HIP_EXPORTS}
+            actual_exports = set(pe["exports"])
+            missing_exports = sorted(required_exports - actual_exports)
+            if pe["architecture"] != "x86_64" or missing_exports:
+                raise ValueError(
+                    "HIP7 Windows DLL is not x64 or is missing required exports: " +
+                    ", ".join(missing_exports))
             # Keep a reversible copy of the exact old three binaries and manifest.
             backup = temp / "original"
             backup.mkdir()
