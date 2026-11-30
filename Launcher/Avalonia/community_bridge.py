@@ -10,6 +10,8 @@ without a separate --approve-bridge-install / --approve-bridge-remove action.
 """
 from __future__ import annotations
 
+import daniel_strategy
+
 import hashlib
 import json
 import os
@@ -56,7 +58,7 @@ HOST_RELEASE_URL = f"https://github.com/3zwr1/AMD-NR---OptiScaler/releases/downl
 # Published/pinned by AMDNR-Linux v0.3.7. Every selected runtime is
 # verified again by manage.stage against the actual host's pass DLL hashes.
 DANIEL_VERSIONS = ("0.6.0", "0.5.1", "0.5.0", "0.4.3", "0.4.1", "0.4.0")
-RUNTIME_CHOICES = ("lmxxf", *DANIEL_VERSIONS)
+RUNTIME_CHOICES = ("lmxxf", "latest", *DANIEL_VERSIONS)
 # These newer NeuralHub distributions use a different installation model.
 # They are discoverable to the UI but NOT treated as installable packages.
 NEURALHUB_PREVIEW_VERSIONS = ("0.9.0", "0.8.0")
@@ -94,15 +96,12 @@ def validate_host(host: str) -> str:
 def compatible_runtimes(host: str) -> tuple[str, ...]:
     host = validate_host(host)
     spec = HOST_SPECS[host]
-    return (("lmxxf",) if spec["lmxxf"] is not None else ()) + tuple(spec["daniel"])
+    return (("lmxxf",) if spec["lmxxf"] is not None else ()) + ("latest",) + tuple(spec["daniel"])
 
 
 def validate_pair(host: str, runtime: str) -> tuple[str, str]:
     host = validate_host(host)
-    if runtime in NEURALHUB_PREVIEW_VERSIONS:
-        raise ValueError("Daniel NeuralHub " + runtime +
-                         " cannot be installed on this Linux bridge yet: its "
-                         "Windows GPU backend has no verified Proton replacement.")
+    runtime, _strategy = daniel_strategy.resolve(runtime, ("lmxxf", *HOST_SPECS[host]["daniel"]))
     if runtime not in compatible_runtimes(host):
         raise ValueError(f"Unsupported neural runtime {runtime} for AMDNR {host}. "
                          "Select a runtime compatible with this host.")
