@@ -23,6 +23,7 @@ import sys
 import time
 
 KNOWN_LOCAL_SHA256 = "a8923446226db558c1c4662e0308b37ec9bf17f0c89a6fd70703e0b67f4d8df4"
+KNOWN_LOCAL_SIZE = 30925039
 LAB_NAME = "neuralhub09-webview-lab-v1"
 MARKER_NAME = ".neuralhub09-lab.json"
 WEBVIEW_REG_KEY = r"HKCU\Software\Wine\AppDefaults\msedgewebview2.exe"
@@ -89,7 +90,7 @@ def prepare(installer: Path, proton: Path) -> tuple[Path, dict]:
     proton = proton.expanduser()
     if (installer.is_symlink() or not installer.is_file() or
             installer.name != "NeuralHub_v0.9.0_setup.exe" or
-            installer.stat().st_size != 30925039):
+            installer.stat().st_size != KNOWN_LOCAL_SIZE):
         raise ValueError("Installer is not the expected existing regular setup file.")
     with installer.open("rb") as source:
         if source.read(2) != b"MZ":
@@ -111,7 +112,7 @@ def prepare(installer: Path, proton: Path) -> tuple[Path, dict]:
         if (installer.name != "NeuralHub_v0.9.0_setup.exe" or
                 metadata.get("staged_installer") != str(expected) or
                 expected.is_symlink() or not expected.is_file() or
-                expected.stat().st_size != 30925039 or
+                expected.stat().st_size != KNOWN_LOCAL_SIZE or
                 checksum(expected) != KNOWN_LOCAL_SHA256):
             raise ValueError("Existing isolated lab installer is missing, modified, or redirected.")
         return root, metadata
