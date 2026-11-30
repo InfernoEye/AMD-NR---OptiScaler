@@ -1,0 +1,120 @@
+"""Independent DComp Wine runner regression tests (no vendor execution)."""
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+SCRIPT = Path(__file__).resolve().parents[1] / "tools/neuralhub09_dcomp_wine_runner.py"
+spec = importlib.util.spec_from_file_location("nh_dcomp", SCRIPT)
+runner = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(runner)
+
+
+class DCompWineRunnerTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        self.home_patch = patch.object(runner.Path, "home", return_value=self.home)
+        self.home_patch.start()
+        self.addCleanup(self.home_patch.stop)
+        self.root_patch = patch.object(runner.os, "geteuid", return_value=1000)
+        self.root_patch.start()
+        self.addCleanup(self.root_patch.stop)
+        self.source = runner.lab.lab_location()
+        self.src_prefix = self.source / "compatdata/pfx"
+        self.src_manager = self.src_prefix / "drive_c/users/steamuser/AppData/Local/Danielblnc/NeuralHub/neuralhub.exe"
+        self.src_manager.parent.mkdir(parents=True)
+        self.src_manager.write_bytes(b"MZ" + b"real-original-vendor-manager")
+        self.registry = self.src_prefix / "user.reg"
+        self.registry.write_text(
+            '[Software\\Wine\\AppDefaults\\msedgewebview2.exe]\n'
+            '"Version"="win8"\n', encoding="utf-8")
+        (self.source / runner.lab.MARKER_NAME).write_text(json.dumps({
+            "lab": runner.lab.LAB_NAME,
+            "installer_sha256": runner.lab.KNOWN_LOCAL_SHA256,
+            "proton": str(self.home / "some-proton"),
+        }))
+        self.wine = self.home / "wine"
+        self.wine.write_bytes(b"\x7fELF" + b"fake wine")
+        self.wine.chmod(0o755)
+        self.cabinet = self.home / "cabinet.dll"
+        self.cabinet.write_bytes(b"MZ" + b"native-cabinet-data")
+        self.original = self.src_manager.read_bytes()
+
+    def test_clone_is_independent_and_marker_validated(self):
+        prepared = runner.prepare_clone()
+        clone = Path(prepared["prefix"])
+        self.assertTrue(prepared["source_prefix_unmodified_by_clone"])
+        manager = Path(prepared["manager"])
+        self.assertEqual(manager.read_bytes(), self.original)
+        manager.write_bytes(b"edited-on-clone")
+        self.assertEqual(self.src_manager.read_bytes(), self.original)
+        with self.assertRaisesRegex(ValueError, "changed"):
+            runner.prepare_clone()
+
+    def test_clone_reuse_does_not_repeat_copy(self):
+        report = runner.prepare_clone()
+        self.assertEqual(report["status"], "dcomp_clone_created")
+        with patch.object(runner.shutil, "copytree") as copied:
+            reused = runner.prepare_clone()
+        self.assertEqual(reused["status"], "dcomp_clone_reused")
+        copied.assert_not_called()
+
+    def test_only_cloned_prefix_runs_patched_wine_and_cabinet_is_cleaned(self):
+        calls = []
+        def execute(cmd, env, cwd, log, timeout):
+            calls.append((list(cmd), dict(env), cwd))
+            self.assertEqual(env["WINEPREFIX"], str(runner.location() / "pfx"))
+            self.assertNotEqual(env["WINEPREFIX"], str(self.src_prefix))
+            self.assertIn("d3d11,dxgi,d3d10core=b", env["WINEDLLOVERRIDES"])
+            self.assertIn("cabinet=n,b", env["WINEDLLOVERRIDES"])
+            self.assertNotIn("STEAM_COMPAT_DATA_PATH", env)
+            self.assertNotIn("WAYLAND_DISPLAY", env)
+            self.assertTrue(Path(cwd / "cabinet.dll").is_file() or
+                            cmd[1] == "winecfg")
+            return {"status": "exited", "exit_code": 0, "output_tail": ""}
+        report={"path":str(self.cabinet), "sha256":runner._digest(self.cabinet)}
+        source_env=runner.lab._environment
+        def env(root):
+            value=source_env(root)
+            value["DISPLAY"]=":4"
+            value["WAYLAND_DISPLAY"]="wayland-0"
+            return value
+        with (patch.object(runner.lab, "_native_cabinet", return_value=report),
+              patch.object(runner.lab, "_environment", side_effect=env),
+              patch.object(runner, "_cmd", side_effect=execute)):
+            result = runner.run(
+                self.wine,self.cabinet,approved=True,
+                acknowledge_host_access=True)
+        self.assertEqual(result["status"],"dcomp_vendor_manager_exited")
+        self.assertFalse(result["gui_window_verified"])
+        self.assertFalse(result["vendor_model_import_verified"])
+        self.assertEqual(calls[0][0][1:3],["winecfg","-v"])
+        self.assertEqual(calls[0][0][-1],"win11")
+        self.assertEqual(calls[1][0][1], str(Path(result["clone"]["manager"])))
+        self.assertFalse((Path(result["clone"]["manager"]).parent / "cabinet.dll").exists())
+        self.assertFalse((self.src_manager.parent / "cabinet.dll").exists())
+        self.assertEqual(self.src_manager.read_bytes(), self.original)
+        self.assertEqual(self.registry.read_text(encoding="utf-8").splitlines()[-1], '"Version"="win8"')
+
+    def test_requires_express_consent_before_any_wine_or_copy(self):
+        with patch.object(runner, "prepare_clone") as copier, patch.object(runner, "_cmd") as wine:
+            with self.assertRaisesRegex(ValueError, "approvals"):
+                runner.run(self.wine,self.cabinet)
+            copier.assert_not_called()
+            wine.assert_not_called()
+
+    def test_clone_does_not_overwrite_unmarked_folder(self):
+        existing=runner.location()
+        existing.mkdir(parents=True)
+        (existing / "unrelated.txt").write_text("preserve")
+        with self.assertRaisesRegex(ValueError,"Unmarked"):
+            runner.prepare_clone()
+        self.assertEqual((existing / "unrelated.txt").read_text(),"preserve")
+
+
+if __name__=="__main__":
+    unittest.main()
