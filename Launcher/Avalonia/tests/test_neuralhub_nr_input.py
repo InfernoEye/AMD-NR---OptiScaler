@@ -112,6 +112,35 @@ class NeuralHubNrModelTests(unittest.TestCase):
         self.assertEqual(len(found), 1)
         self.assertEqual(found[0]["input"], str(self.dll))
 
+    def test_auto_discovery_skips_large_asset_tree_and_finds_real_owned_dll(self):
+        # A real Steam install may contain >100k assets before reaching DLLs.
+        # Skipping irrelevant asset paths avoids the previous false failure.
+        import os
+        assets = self.game / "Content" / "Paks"
+        assets.mkdir(parents=True)
+        for i in range(120):
+            (assets / f"asset-{i}.pak").touch()
+        owner = self.game / "Engine" / "Binaries" / "ThirdParty" / "NVIDIA"
+        owner.mkdir(parents=True)
+        target = owner / nr.MODEL_NAME
+        target.write_bytes(self.dll.read_bytes())
+        with (patch.object(launcher, "steam_games",
+                           return_value=[("Owned", self.game)]),
+              patch.object(nr, "MAX_SCAN_ENTRIES", 10)):
+            found = nr.find_in_installed_steam_games()
+        self.assertEqual(len(found), 2)
+        self.assertIn(str(target), {item["input"] for item in found})
+
+    def test_auto_discovery_distinguishes_incomplete_scan_from_no_owned_model(self):
+        self.dll.unlink()
+        for i in range(20):
+            (self.game / f"other-{i}.txt").touch()
+        with (patch.object(launcher, "steam_games",
+                           return_value=[("Owned", self.game)]),
+              patch.object(nr, "MAX_SCAN_ENTRIES", 5)):
+            with self.assertRaisesRegex(ValueError, "Search was incomplete"):
+                nr.find_in_installed_steam_games()
+
     def test_no_model_found_preserves_games_and_no_cache_created(self):
         self.dll.unlink()
         cache = self.root / "cache"
