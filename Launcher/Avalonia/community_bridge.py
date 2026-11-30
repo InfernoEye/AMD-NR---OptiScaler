@@ -681,57 +681,67 @@ def rebuild_private_hip7_bridge(src: Path) -> dict:
         temp = Path(workspace)
         # A fresh isolated output prevents a failed build from touching the
         # reviewed prebuilt PE/Unix files or their manifest.
-        if apply_neuralhub_hip_exports(root):
-            pass
-        output = temp / "build"
-        env = os.environ.copy()
-        env["AMDNR_BUILD_DIR"] = str(output)
+        # Build-time generator customization must not survive a failed build,
+        # or contaminate another requested runtime. Restore it even on success;
+        # only validated compiled outputs and their checksums are retained.
+        generator = root / "linux/bridge/generate.py"
+        if not generator.is_file() or generator.is_symlink():
+            raise ValueError("Verified upstream HIP generator is missing or unsafe.")
+        original_generator = generator.read_bytes()
         try:
-            completed = subprocess.run(
-                ["bash", str(build)], cwd=root / "linux", env=env,
-                capture_output=True, text=True, timeout=1200, check=False)
-        except (OSError, subprocess.TimeoutExpired) as error:
-            raise ValueError(f"HIP7 bridge toolchain/build unavailable: {error}") from error
-        if completed.returncode:
-            raise ValueError("HIP7 bridge build failed; reviewed binaries preserved: " +
-                             (completed.stdout + "\n" + completed.stderr)[-3000:])
-        produced = {}
-        for name in _HIP_BRIDGE_BINARIES:
-            relative = Path(name).relative_to("linux/build")
-            path = output / relative
-            if not path.is_file() or path.is_symlink():
-                raise ValueError("HIP7 build did not produce: " + name)
-            with path.open("rb") as stream:
-                magic = stream.read(4)
-            expected = b"MZ" if name.endswith(".dll") else b"\x7fELF"
-            if not magic.startswith(expected):
-                raise ValueError("HIP7 build produced invalid PE/ELF binary: " + name)
-            produced[name] = file_hash(path)
-        # Keep a reversible copy of the exact old three binaries and manifest.
-        backup = temp / "original"
-        backup.mkdir()
-        shutil.copy2(sums, backup / "BINARY-SHA256SUMS")
-        for index, name in enumerate(_HIP_BRIDGE_BINARIES):
-            shutil.copy2(root / name, backup / str(index))
-        try:
+            apply_neuralhub_hip_exports(root)
+            output = temp / "build"
+            env = os.environ.copy()
+            env["AMDNR_BUILD_DIR"] = str(output)
+            try:
+                completed = subprocess.run(
+                    ["bash", str(build)], cwd=root / "linux", env=env,
+                    capture_output=True, text=True, timeout=1200, check=False)
+            except (OSError, subprocess.TimeoutExpired) as error:
+                raise ValueError(f"HIP7 bridge toolchain/build unavailable: {error}") from error
+            if completed.returncode:
+                raise ValueError("HIP7 bridge build failed; reviewed binaries preserved: " +
+                                 (completed.stdout + "\n" + completed.stderr)[-3000:])
+            produced = {}
             for name in _HIP_BRIDGE_BINARIES:
-                shutil.copy2(output / Path(name).relative_to("linux/build"), root / name)
-            lines = [f"{produced.get(name, entries[name])}  {name}"
-                     for name in _ALL_RELEASE_BINARIES]
-            sums.write_text("\n".join(lines) + "\n", encoding="ascii")
-            if any(file_hash(root / name) != (produced.get(name) or entries[name])
-                   for name in _ALL_RELEASE_BINARIES):
-                raise ValueError("Post-build checksum verification failed.")
-        except Exception:
+                relative = Path(name).relative_to("linux/build")
+                path = output / relative
+                if not path.is_file() or path.is_symlink():
+                    raise ValueError("HIP7 build did not produce: " + name)
+                with path.open("rb") as stream:
+                    magic = stream.read(4)
+                expected = b"MZ" if name.endswith(".dll") else b"\x7fELF"
+                if not magic.startswith(expected):
+                    raise ValueError("HIP7 build produced invalid PE/ELF binary: " + name)
+                produced[name] = file_hash(path)
+            # Keep a reversible copy of the exact old three binaries and manifest.
+            backup = temp / "original"
+            backup.mkdir()
+            shutil.copy2(sums, backup / "BINARY-SHA256SUMS")
             for index, name in enumerate(_HIP_BRIDGE_BINARIES):
-                shutil.copy2(backup / str(index), root / name)
-            shutil.copy2(backup / "BINARY-SHA256SUMS", sums)
-            raise
-        return {"source": "locally_compiled_experimental", "exports": [
-                    name for name, _, _ in NEURALHUB_HIP_EXPORTS],
-                "binary_sha256": produced,
-                "warning": "HIP7 exports compiled; NeuralHub D3D12 AMD driver APIs and in-game "
-                           "neural rendering remain unimplemented/unverified."}
+                shutil.copy2(root / name, backup / str(index))
+            try:
+                for name in _HIP_BRIDGE_BINARIES:
+                    shutil.copy2(output / Path(name).relative_to("linux/build"), root / name)
+                lines = [f"{produced.get(name, entries[name])}  {name}"
+                         for name in _ALL_RELEASE_BINARIES]
+                sums.write_text("\n".join(lines) + "\n", encoding="ascii")
+                if any(file_hash(root / name) != (produced.get(name) or entries[name])
+                       for name in _ALL_RELEASE_BINARIES):
+                    raise ValueError("Post-build checksum verification failed.")
+            except Exception:
+                for index, name in enumerate(_HIP_BRIDGE_BINARIES):
+                    shutil.copy2(backup / str(index), root / name)
+                shutil.copy2(backup / "BINARY-SHA256SUMS", sums)
+                raise
+            return {"source": "locally_compiled_experimental", "exports": [
+                        name for name, _, _ in NEURALHUB_HIP_EXPORTS],
+                    "binary_sha256": produced,
+                    "warning": "HIP7 exports compiled; NeuralHub D3D12 AMD driver APIs and in-game "
+                               "neural rendering remain unimplemented/unverified."}
+        finally:
+            if generator.read_bytes() != original_generator:
+                generator.write_bytes(original_generator)
 
 
 def preparer_python() -> str:
