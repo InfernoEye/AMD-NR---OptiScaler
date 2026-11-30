@@ -27,8 +27,8 @@ class DanielHostAcceptanceTests(unittest.TestCase):
                  "exit_code": 0}
                 for name in target._REQUIRED
             ]}))
-        for label in ("baseline", "daniel"):
-            self.work.joinpath(f"host-pipeline-{label}.log").write_text("PASS: real host\n")
+        for name in target._REQUIRED:
+            self.work.joinpath(name).write_text("PASS: real host\n")
         from array import array
         self.work.joinpath("host-baseline.bin").write_bytes(array("f", [0.1] * 100).tobytes())
         value = 0.2 if change else 0.1
