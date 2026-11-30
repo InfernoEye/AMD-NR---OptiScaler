@@ -94,6 +94,61 @@ class PersistentNeuralHubLabTests(unittest.TestCase):
         self.assertEqual(result["installer_result"]["returncode"], 47)
         self.assertEqual(called.call_count, 3)
 
+    def test_original_manager_requires_approval_before_any_vendor_launch(self):
+        with patch.object(lab, "_run_logged") as execute:
+            with self.assertRaisesRegex(ValueError, "approval"):
+                lab.run_installed_manager()
+            with self.assertRaisesRegex(ValueError, "approval"):
+                lab.run_installed_manager(approved=True)
+            execute.assert_not_called()
+
+    def test_original_manager_executes_only_inside_marked_lab(self):
+        root = lab.lab_location()
+        drive = root / "compatdata/pfx/drive_c"
+        manager = drive / "Program Files/NeuralHub/NeuralHub.exe"
+        manager.parent.mkdir(parents=True)
+        manager.write_bytes(b"MZ" + b"original-manager")
+        marker = {"lab": lab.LAB_NAME,
+                  "installer_sha256": lab.KNOWN_LOCAL_SHA256,
+                  "proton": str(self.proton)}
+        (root / lab.MARKER_NAME).write_text(json.dumps(marker))
+        with (patch.object(lab, "_run_logged", return_value={
+                "status": "exited", "returncode": 0, "log": "fixture",
+                "wine_unimplemented_function_errors": []}) as executed,
+              patch.object(lab, "inventory", return_value={"status": "lab_inventory"})):
+            result = lab.run_installed_manager(
+                approved=True, acknowledge_host_access=True)
+        self.assertEqual(result["status"], "vendor_manager_exited")
+        self.assertFalse(result["vendor_model_import_verified"])
+        self.assertFalse(result["neuralhub_rendering_verified"])
+        self.assertFalse(result["steam_prefix_modified_by_launcher"])
+        self.assertEqual(executed.call_args.args[0],
+                         [str(self.proton), "run", str(manager)])
+        self.assertEqual(executed.call_args.args[1]["WINEPREFIX"],
+                         str(root / "compatdata/pfx"))
+
+    def test_original_manager_rejects_missing_marker_and_ambiguity(self):
+        root = lab.lab_location()
+        drive = root / "compatdata/pfx/drive_c"
+        manager = drive / "Program Files/NeuralHub/NeuralHub.exe"
+        manager.parent.mkdir(parents=True)
+        manager.write_bytes(b"MZ" + b"first")
+        with self.assertRaisesRegex(ValueError, "marker"):
+            lab.installed_manager(root)
+        (root / lab.MARKER_NAME).write_text(json.dumps({
+            "lab": lab.LAB_NAME, "installer_sha256": lab.KNOWN_LOCAL_SHA256,
+            "proton": str(self.proton)}))
+        other = drive / "users/steamuser/AppData/Local/NeuralHub/NeuralHub.exe"
+        other.parent.mkdir(parents=True)
+        other.write_bytes(b"MZ" + b"second")
+        with self.assertRaisesRegex(ValueError, "Ambiguous"):
+            lab.installed_manager(root)
+        other.unlink()
+        manager.unlink()
+        manager.symlink_to(self.proton)
+        with self.assertRaisesRegex(ValueError, "unsafe"):
+            lab.installed_manager(root)
+
     def test_lab_inventory_does_not_modify_game(self):
         root = lab.lab_location()
         root.mkdir(parents=True)
