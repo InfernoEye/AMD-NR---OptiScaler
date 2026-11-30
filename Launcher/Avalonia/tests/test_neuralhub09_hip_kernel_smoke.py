@@ -47,7 +47,7 @@ class MultiGpuKernelSmokeTests(unittest.TestCase):
         with (patch.object(smoke.hip_gpu_arch, "discover",
                            return_value=("gfx1030",)),
               patch.object(smoke.subprocess, "run") as process):
-            with self.assertRaisesRegex(ValueError, "not reported"):
+            with self.assertRaisesRegex(ValueError, "does not match"):
                 smoke.probe(self.proton, self.package, gpu_arch="gfx1100")
             process.assert_not_called()
 
