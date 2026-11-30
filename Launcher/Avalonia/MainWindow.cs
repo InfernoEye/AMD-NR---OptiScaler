@@ -2752,8 +2752,8 @@ public sealed class MainWindow : Window
                     throw new InvalidOperationException("NeuralHub source preparation did not return a safe receipt.");
                 neuralHubSourceStatus.Text =
                     "Selected NeuralHub files were checksum-checked in a private cache. " +
-                    "Their official version/signature remains unverified. No game files changed; " +
-                    "until the Linux GPU backend passes compatibility validation.";
+                    "Their official version/signature remains unverified. No game files changed. " +
+                    "Installation remains unavailable until Linux GPU compatibility is validated.";
             }
             catch (Exception ex)
             {
