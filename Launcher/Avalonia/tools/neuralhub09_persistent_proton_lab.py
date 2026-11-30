@@ -88,7 +88,7 @@ def prepare(installer: Path, proton: Path) -> tuple[Path, dict]:
     installer = installer.expanduser()
     proton = proton.expanduser()
     if (installer.is_symlink() or not installer.is_file() or
-            not installer.name.lower().endswith(".exe") or
+            installer.name != "NeuralHub_v0.9.0_setup.exe" or
             installer.stat().st_size != 30925039):
         raise ValueError("Installer is not the expected existing regular setup file.")
     with installer.open("rb") as source:
@@ -105,6 +105,15 @@ def prepare(installer: Path, proton: Path) -> tuple[Path, dict]:
         metadata = _read_marker(root)
         if metadata.get("installer_sha256") != KNOWN_LOCAL_SHA256 or metadata.get("proton") != str(proton.resolve()):
             raise ValueError("Lab already belongs to a different setup/Proton; inspect it first.")
+        # Markers are local user-writable JSON: a reused lab must never be
+        # able to redirect a consented vendor execution to another .exe.
+        expected = root / "input" / installer.name
+        if (installer.name != "NeuralHub_v0.9.0_setup.exe" or
+                metadata.get("staged_installer") != str(expected) or
+                expected.is_symlink() or not expected.is_file() or
+                expected.stat().st_size != 30925039 or
+                checksum(expected) != KNOWN_LOCAL_SHA256):
+            raise ValueError("Existing isolated lab installer is missing, modified, or redirected.")
         return root, metadata
     root.mkdir(mode=0o700, parents=True, exist_ok=False)
     (root / "home").mkdir(mode=0o700)
@@ -251,6 +260,7 @@ def execute(installer: Path, proton: Path, timeout: int) -> dict:
         env, root, "neuralhub09-setup.log", timeout)
     return {
         "status": ("setup_test_timeout" if run["status"] != "exited" else
+                   "setup_exited_nonzero" if run["returncode"] != 0 else
                    "setup_exited_with_wine_errors"
                    if run["wine_unimplemented_function_errors"] else
                    "setup_test_completed"),
