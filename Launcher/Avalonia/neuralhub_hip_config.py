@@ -63,7 +63,9 @@ def render_hip_setting(original: bytes) -> bytes:
     if matches:
         index, found = matches[0]
         suffix = lines[index][len(lines[index].rstrip("\r\n")):]
-        lines[index] = found.group(1) + "HIP" + found.group(3) + suffix
+        lines[index] = (found.group(1) + "HIP" +
+                        found.group(2)[len(found.group(2).rstrip()):] +
+                        found.group(3) + suffix)
     else:
         if end > 0 and not lines[end - 1].endswith(("\n", "\r")):
             lines[end - 1] += newline
