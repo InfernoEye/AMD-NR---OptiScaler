@@ -22,8 +22,10 @@ class DanielHostAcceptanceTests(unittest.TestCase):
     def _report(self, *, status="passed", daniel="passed", change=True):
         self.work.joinpath("results.json").write_text(json.dumps({
             "status": status, "tests": [
-                {"log": "host-pipeline-baseline.log", "status": "passed", "exit_code": 0},
-                {"log": "host-pipeline-daniel.log", "status": daniel, "exit_code": 0},
+                {"log": name,
+                 "status": daniel if name == "host-pipeline-daniel.log" else "passed",
+                 "exit_code": 0}
+                for name in target._REQUIRED
             ]}))
         for label in ("baseline", "daniel"):
             self.work.joinpath(f"host-pipeline-{label}.log").write_text("PASS: real host\n")
@@ -53,6 +55,19 @@ class DanielHostAcceptanceTests(unittest.TestCase):
         (self.work / "host-pipeline-daniel.log").unlink()
         with self.assertRaisesRegex(ValueError, "PASS evidence"):
             target.validate_report(self.work)
+
+    def test_skipped_gpu_kernel_or_interop_never_counts_as_daniel_pass(self):
+        for name in ("hip_smoke.log", "hip_registration.log",
+                     "d3d12_interop.log", "host_shaders.log"):
+            with self.subTest(stage=name):
+                self._report(status="passed_with_skips")
+                data = json.loads((self.work / "results.json").read_text())
+                for item in data["tests"]:
+                    if item["log"] == name:
+                        item["status"] = "skipped"
+                (self.work / "results.json").write_text(json.dumps(data))
+                with self.assertRaisesRegex(ValueError, "missing, skipped or failed"):
+                    target.validate_report(self.work)
 
     def test_equal_or_nonfinite_output_fails(self):
         self._report(change=False)
