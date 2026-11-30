@@ -27,7 +27,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools import neuralhub09_persistent_proton_lab as lab
 
-CLONE_NAME = "neuralhub09-dcomp-wine-v1"
+CLONE_NAME = "neuralhub09-dcomp-wow64-v2"
 MARKER = ".neuralhub09-dcomp-clone.json"
 MAX_SECONDS = 3600
 
@@ -163,7 +163,17 @@ def _cmd(command: list[str], env: dict, cwd: Path, log: Path,
     with log.open("rb") as f:
         f.seek(max(0, log.stat().st_size - 10000))
         tail = f.read().decode("utf-8", errors="replace")
-    return {"status": status, "exit_code": rc, "log": str(log),
+    # Wine may return 0 after a *failed* syswow64 bootstrap, or a child
+    # process may stay running. The vendor manager must not launch after
+    # this known fatal Windows loader condition.
+    missing_wow64 = (
+        "syswow64" in tail.casefold()
+        and "ntdll.dll" in tail.casefold()
+        and ("c0000135" in tail.casefold() or "failed to load" in tail.casefold())
+    )
+    return {"status": "missing_wow64_ntdll" if missing_wow64 else status,
+            "exit_code": rc, "log": str(log),
+            "missing_wow64_ntdll": missing_wow64,
             "output_tail": tail[-3500:]}
 
 
@@ -232,9 +242,21 @@ def run(wine: Path, cabinet: Path, *, approved=False,
         # retains the app-specific Windows 8 registry override from Proton.
         version = _cmd([str(runner), "winecfg", "-v", manager_windows],
                        env, root, root / "logs/windows-version.log", 120)
-        if version["exit_code"] != 0:
+        if version["status"] == "missing_wow64_ntdll":
+            return {"status": "dcomp_wine_missing_wow64",
+                    "error": ("Patched Wine cannot load syswow64/ntdll.dll. "
+                              "Rebuild fork from clean build directory with "
+                              "--enable-archs=i386,x86_64 (not --enable-win64); "
+                              "check installed i386-windows/ntdll.dll and "
+                              "x86_64-windows/ntdll.dll."),
+                    "version": version,
+                    "vendor_manager_started": False,
+                    "steam_prefix_modified_by_launcher": False,
+                    "vendor_model_import_verified": False}
+        if version["exit_code"] != 0 or version["status"] != "exited":
             return {"status": "dcomp_wine_version_failed",
                     "version": version,
+                    "vendor_manager_started": False,
                     "steam_prefix_modified_by_launcher": False,
                     "vendor_model_import_verified": False}
         if not _webview_win8(prefix):
@@ -250,6 +272,15 @@ def run(wine: Path, cabinet: Path, *, approved=False,
               file=sys.stderr, flush=True)
         run_report = _cmd([str(runner), str(manager)], env, manager.parent,
                           root / "logs/neuralhub-dcomp-manager.log", timeout)
+        if run_report["status"] == "missing_wow64_ntdll":
+            return {
+                "status": "dcomp_wine_missing_wow64",
+                "error": "Manager failed to load syswow64/ntdll.dll; use a complete Wine WoW64 build.",
+                "manager": run_report,
+                "vendor_model_import_verified": False,
+                "gui_window_verified": False,
+                "steam_prefix_modified_by_launcher": False,
+            }
         return {
             "status": "dcomp_vendor_manager_exited" if (
                 run_report["status"] == "exited" and
