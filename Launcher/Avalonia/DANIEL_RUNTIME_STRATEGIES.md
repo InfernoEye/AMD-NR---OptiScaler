@@ -36,6 +36,14 @@ cannot enable a strategy.
 1. Complete hardware validation of the seven existing experimental HIP API forwards in PR #2, including Wine/Unixlib ABI, texture data, pitched allocations and copies. Do not install a competing HIP DLL.
 2. Establish the official 0.9 host's acquisition and data preparation contract.
    The 0.9 NSIS release is an application installer, not a separately published host DLL archive.
+The opt-in extended HIP7 smoke test now checks three distinct classes of memory
+behavior: asynchronous 2D and 16-bit fills, two-row pitched host/device copies
+with differing strides and untouched host padding, and creation/destruction of
+a real texture object. Those are GPU conformance checks, **not** evidence that
+NeuralHub's shader output is correct. The local experimental HIP generator is
+restored after every build attempt, whether successful or failed; the compiled
+PE/Unix bridge and checksum receipt are the only retained build products.
+
 3. Add a verified NeuralHub host transaction including save/restore of files
    and imported data, then enable 0.9 in the runtime compatibility catalogue.
 4. Verify on gfx1030/RX 6900 XT under Proton, including rendering correctness
