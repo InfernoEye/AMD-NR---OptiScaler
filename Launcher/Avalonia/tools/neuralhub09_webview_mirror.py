@@ -138,11 +138,11 @@ class CDP:
             raise ConnectionError("WebView2 refused localhost CDP WebSocket.")
         self.sock = sock
 
-    def _send(self, payload: bytes):
+    def _send(self, payload: bytes, opcode: int = 1):
         if not self.sock:
             self._connect()
         mask = os.urandom(4)
-        head = bytearray([0x81])
+        head = bytearray([0x80 | opcode])
         n = len(payload)
         if n < 126: head.append(0x80 | n)
         elif n <= 65535: head.append(0x80 | 126); head.extend(struct.pack("!H",n))
@@ -151,22 +151,32 @@ class CDP:
 
     def _recv(self) -> dict:
         if not self.sock: raise ConnectionError("CDP not connected.")
+        parts = bytearray()
+        collecting = False
         while True:
             a,b = _exact(self.sock,2)
             opcode = a & 15
+            fin = bool(a & 0x80)
             length = b & 127
             if length == 126: length = struct.unpack("!H",_exact(self.sock,2))[0]
             elif length == 127: length = struct.unpack("!Q",_exact(self.sock,8))[0]
-            if length > MAX_MESSAGE: raise ValueError("Chromium CDP message too large.")
+            if length > MAX_MESSAGE or len(parts) + length > MAX_MESSAGE:
+                raise ValueError("Chromium CDP message too large.")
             mask = _exact(self.sock,4) if b & 0x80 else None
             raw = _exact(self.sock,length)
             if mask: raw = bytes(v^mask[i%4] for i,v in enumerate(raw))
             if opcode == 9:
-                self.sock.sendall(b"\x8a\x00")
+                self._send(raw, opcode=10)  # all client frames, even pong, must be masked
                 continue
             if opcode == 8: raise ConnectionError("CDP WebSocket closed.")
-            if opcode != 1: continue
-            return json.loads(raw)
+            if opcode == 1:
+                parts.clear()
+                collecting = True
+            elif opcode != 0 or not collecting:
+                continue
+            parts.extend(raw)
+            if fin:
+                return json.loads(parts)
 
     def call(self, method: str, params: dict | None = None) -> dict:
         with self.lock:
