@@ -79,7 +79,8 @@ def inspect_offload_bundles(section: bytes) -> dict:
 
 def inspect_host(path: Path) -> dict:
     host = Path(path).expanduser().absolute()
-    if host.is_symlink() or not host.is_file() or host.stat().st_size > MAX_HOST:
+    if (host.is_symlink() or not host.is_file() or
+            not 256 <= host.stat().st_size <= MAX_HOST):
         raise BundleFormatError("Expected a bounded, regular user-owned NeuralHub host.")
     with host.open("rb") as stream:
         if stream.read(2) != b"MZ":
