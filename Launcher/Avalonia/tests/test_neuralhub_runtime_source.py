@@ -27,6 +27,7 @@ class NeuralHubSourceTests(unittest.TestCase):
         self.ffx = self.source / "ffx"
         self.ffx.mkdir()
         (self.ffx / "amd_fidelityfx_test.dll").write_bytes(b"MZ" + b"companion" * 10)
+        (self.ffx / "LICENSE_AMD_FSR_SDK.txt").write_text("Publisher AMD FSR license\n")
         patcher = patch.object(nh, "inspect_pe", return_value={
             "architecture": "x86_64", "import_dlls": ["amdhip64_7.dll", "amdxc64.dll"],
             "exports": ["NeuralHubCreate"]})
@@ -237,7 +238,7 @@ class NeuralHubSourceTests(unittest.TestCase):
         self.assertEqual(result["runtime"], "0.9.0")
         self.assertEqual(result["host_architecture"], "x86_64")
         self.assertEqual(result["host_imports"], ["amdhip64_7.dll", "amdxc64.dll"])
-        self.assertEqual(len(result["companions"]), 1)
+        self.assertEqual(len(result["companions"]), 2)
         self.assertFalse(result["installable"])
         self.assertFalse(result["runtime_version_verified"])
         self.assertFalse(result["publisher_signature_verified"])
@@ -254,6 +255,8 @@ class NeuralHubSourceTests(unittest.TestCase):
         self.assertEqual((staged / "neuralhub_host.dll").read_bytes(), old)
         self.assertEqual((staged / "ffx/amd_fidelityfx_test.dll").read_bytes(),
                          (self.ffx / "amd_fidelityfx_test.dll").read_bytes())
+        self.assertEqual((staged / "ffx/LICENSE_AMD_FSR_SDK.txt").read_bytes(),
+                         (self.ffx / "LICENSE_AMD_FSR_SDK.txt").read_bytes())
         receipt = json.loads((staged / nh.RECEIPT).read_text())
         self.assertEqual(receipt["host_sha256"], nh._digest(staged / "neuralhub_host.dll"))
         self.assertFalse(receipt["installable"])
