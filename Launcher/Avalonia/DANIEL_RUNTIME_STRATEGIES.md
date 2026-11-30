@@ -49,6 +49,25 @@ static imports. A missing static import does **not** establish that the API is
 unused: delayed or dynamically resolved functions are not enumerated, and
 none of this validates provenance, GPU interop, or runtime compatibility.
 
+## Static RDNA2 code-object evidence (not a GPU execution pass)
+
+The NeuralHub 0.9 readiness action now also inventories the original
+user-owned `neuralhub_host.dll`'s PE `.hip_fat` section. The bounded
+reader `tools/neuralhub_hip_bundle_inventory.py` traverses clang HIP
+offload-bundle headers, validates every nonempty payload starts with ELF,
+checks exact target identifiers and records only sizes and SHA-256 digests.
+It never extracts a vendor kernel into the repository, disassembles or
+executes proprietary code, invokes ROCm, or modifies a Steam prefix.
+
+The launcher shows **Host gfx1030 code objects: detected (not executed)**
+only if a checksum-verified staged host contains an exact `gfx1030`
+target. An unknown/missing or malformed fat section fails closed and
+does not count as RDNA2 support. Presence of an embedded code object is
+*not* evidence it will compile, load, launch or render correctly under
+Proton on the RX 6900 XT; `real_gpu_execution_verified` and
+`neuralhub_09_rendering_verified` remain false. The separate opt-in
+GPU gate still requires actual user-hardware validation.
+
 ## Offline host extraction from publisher-pinned setup
 
 The primary launcher **Prepare NeuralHub 0.9 Sources** action now attempts
