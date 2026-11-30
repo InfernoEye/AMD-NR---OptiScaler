@@ -20,6 +20,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 KNOWN_LOCAL_SHA256 = "a8923446226db558c1c4662e0308b37ec9bf17f0c89a6fd70703e0b67f4d8df4"
@@ -261,14 +262,32 @@ def installed_manager(root: Path) -> Path:
     return matches[0]
 
 
+def _native_cabinet(candidate: Path) -> dict:
+    """Validate a user-owned Windows cabinet DLL without executing it."""
+    from neuralhub_pe_imports import inspect_pe
+    candidate = Path(candidate).expanduser().absolute()
+    if (candidate.is_symlink() or not candidate.is_file()
+            or candidate.name.casefold() != "cabinet.dll"):
+        raise ValueError("Select an existing, regular Windows cabinet.dll.")
+    info = inspect_pe(candidate)
+    if info["architecture"] != "x86_64":
+        raise ValueError("NeuralHub requires a 64-bit Windows cabinet.dll.")
+    required = {"CreateDecompressor", "Decompress", "CloseDecompressor"}
+    if not required.issubset(set(info["exports"])):
+        raise ValueError("Selected cabinet.dll lacks the real Windows compression API exports.")
+    return info
+
+
 def run_installed_manager(*, approved: bool = False,
                           acknowledge_host_access: bool = False,
-                          timeout: int = 1800) -> dict:
-    """Run publisher's actual NeuralHub manager for its own model import UI.
+                          timeout: int = 1800,
+                          native_cabinet: Path | None = None) -> dict:
+    """Run the real >0.6 NeuralHub vendor manager in its isolated Proton lab.
 
-    Only the *marked isolated lab* is eligible. Import remains a vendor GUI
-    workflow: we do not spoof the opaque vendor model index or declare success
-    from a zero exit status. No Steam/game prefix is passed.
+    Optional *user-owned genuine* Windows cabinet.dll works around Wine's
+    missing CreateDecompressor. It is staged ONLY next to the isolated
+    NeuralHub manager, used with a process-scoped DLL override, then removed.
+    No fake decompression implementation or in-game override is installed.
     """
     if not approved or not acknowledge_host_access:
         raise ValueError("Running the vendor NeuralHub manager requires explicit "
@@ -284,24 +303,62 @@ def run_installed_manager(*, approved: bool = False,
     if (proton.name != "proton" or proton.is_symlink() or
             not proton.is_file() or not os.access(proton, os.X_OK)):
         raise ValueError("Original lab Proton runner is no longer available.")
-    run = _run_logged(
-        [str(proton), "run", str(manager)], _environment(root), root,
-        "neuralhub09-manager.log", timeout)
+    env = _environment(root)
+    destination = manager.parent / "cabinet.dll"
+    staged = False
+    source_report = None
+    if native_cabinet is not None:
+        source_report = _native_cabinet(native_cabinet)
+        if destination.exists() or destination.is_symlink():
+            raise ValueError("Isolated manager already has cabinet.dll; refusing overwrite.")
+        if source_report["path"] == str(destination):
+            raise ValueError("Native cabinet source must be outside the isolated manager.")
+        # Copy atomically into the isolated vendor directory, never Proton
+        # system32 or the user's live Steam/game prefix. Reject tampered copies.
+        fd, scratch = tempfile.mkstemp(prefix=".cabinet-", suffix=".dll",
+                                      dir=manager.parent)
+        try:
+            with os.fdopen(fd, "wb") as target, open(source_report["path"], "rb") as source:
+                shutil.copyfileobj(source, target, 1024 * 1024)
+            if checksum(Path(scratch)) != source_report["sha256"]:
+                raise ValueError("Native cabinet changed during isolated staging.")
+            if destination.exists() or destination.is_symlink():
+                raise ValueError("Isolated cabinet path became occupied.")
+            os.rename(scratch, destination)
+            staged = True
+        finally:
+            if os.path.exists(scratch):
+                os.unlink(scratch)
+        # Exact native-only loading, process scoped, no registry/prefix changes.
+        existing = env.get("WINEDLLOVERRIDES", "")
+        env["WINEDLLOVERRIDES"] = existing + (";" if existing else "") + "cabinet=n"
+    try:
+        run = _run_logged(
+            [str(proton), "run", str(manager)], env, root,
+            "neuralhub09-manager.log", timeout)
+    finally:
+        if staged:
+            destination.unlink()
+    passed = run["status"] == "exited" and run["returncode"] == 0
     return {
-        "status": "vendor_manager_exited" if run["status"] == "exited"
-                  else "vendor_manager_timeout",
+        "status": ("vendor_manager_exited" if passed else
+                   "vendor_manager_failed" if run["status"] == "exited" else
+                   "vendor_manager_timeout"),
         "vendor_manager_exit_code": run["returncode"],
         "manager": str(manager),
         "run": run,
         "inventory": inventory(root),
+        "native_cabinet_used": bool(source_report),
+        "native_cabinet_sha256": (source_report["sha256"] if source_report else None),
+        "native_cabinet_removed_after_run": not destination.exists() if staged else None,
         "vendor_model_import_verified": False,
         "neuralhub_rendering_verified": False,
         "game_files_modified_by_launcher": False,
         "steam_prefix_modified_by_launcher": False,
-        "notice": ("The official NeuralHub GUI can import an owned nvngx_dlssnr.dll "
+        "notice": ("The publisher GUI can import an owned nvngx_dlssnr.dll "
                    "into this isolated prefix. A completed GUI session is not "
-                   "proof of a usable model or in-game rendering. Wine can "
-                   "access user files; do not select a Steam game for installation."),
+                   "proof of a usable model or actual rendering. Do not select "
+                   "a Steam game as install destination."),
     }
 
 
