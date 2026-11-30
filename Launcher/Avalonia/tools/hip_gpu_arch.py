@@ -223,12 +223,23 @@ def select_local_gpu(*, rocminfo: str = "rocminfo",
         raise ValueError("ROCm GPU detection failed.")
     agents = parse_gpu_agents(completed.stdout)
     if not agents:
-        # Some ROCm builds omit BDFID. One GPU is still unambiguous.
-        architectures = parse_rocminfo(completed.stdout)
-        if len(architectures) == 1:
-            return {"arch": architectures[0], "pci": None,
-                    "selection": "sole_rocm_gpu"}
-        raise ValueError("Cannot match multiple ROCm GPUs to graphics PCI devices.")
+        # BDFID is missing on some ROCm builds. Counting *unique gfx names*
+        # is unsafe: two identical cards report the same architecture.
+        # Only a single actual GPU agent can use the PCI-less guest path.
+        gpu_sections = [
+            section for section in _AGENT.split(completed.stdout)
+            if _VENDOR.search(section)
+            and len(AGENT_RE.findall(section)) == 1
+        ]
+        if len(gpu_sections) != 1:
+            raise ValueError(
+                "Cannot uniquely identify a ROCm GPU without PCI identifiers.")
+        arch = validate_arch(AGENT_RE.findall(gpu_sections[0])[0])
+        physical = _amd_render_nodes(drm_root)
+        if len(physical) > 1:
+            raise ValueError(
+                "Cannot match a PCI-less ROCm GPU to multiple graphics devices.")
+        return {"arch": arch, "pci": None, "selection": "sole_rocm_gpu"}
     physical = _amd_render_nodes(drm_root)
     if len(agents) == 1 and len(physical) <= 1:
         if physical and physical[0]["bdf_short"] != agents[0]["bdf_short"]:
