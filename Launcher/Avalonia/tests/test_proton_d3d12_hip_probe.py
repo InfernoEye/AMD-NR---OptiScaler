@@ -47,6 +47,44 @@ class D3D12HipProbeTests(unittest.TestCase):
         self.assertIn("const unsigned long long allocation_bytes = 65536;", src)
         self.assertNotIn("ID3D12Device_GetResourceAllocationInfo(", src)
 
+    def test_imported_d3d12_texture_uses_real_hip7_entrypoints(self):
+        src = probe.PE_C
+        self.assertIn("hipCreateTextureObject(imported D3D12 buffer)", src)
+        self.assertIn("hipDestroyTextureObject(imported D3D12 buffer)", src)
+        self.assertIn("resource_desc.res.pitch2D.devPtr = ptr", src)
+        self.assertIn("resource_desc.resType = 3", src)
+        self.assertIn("resource_desc.res.pitch2D.pitchInBytes = 512", src)
+        self.assertIn("D3D12 imported HIP texture object and bidirectional buffer passed", src)
+        self.assertIn("sizeof(hip_resource_desc) == 64", src)
+        self.assertIn("sizeof(hip_texture_desc) == 64", src)
+
+    def test_texture_from_import_requires_all_prior_interop_modes(self):
+        with tempfile.TemporaryDirectory() as work:
+            runner = Path(work) / "proton"
+            runner.write_text("#!/bin/sh\\n")
+            runner.chmod(0o755)
+            with patch.object(probe.subprocess, "run") as run:
+                for kwargs in (
+                        {"texture_from_import": True},
+                        {"texture_from_import": True, "import_hip": True},
+                        {"texture_from_import": True, "import_hip": True,
+                         "d3d12_readback": True}):
+                    with self.subTest(kwargs=kwargs):
+                        with self.assertRaisesRegex(ValueError, "requires --bidirectional"):
+                            probe.probe(runner, **kwargs)
+                run.assert_not_called()
+
+    def test_texture_from_import_requires_verified_hip7_package(self):
+        with tempfile.TemporaryDirectory() as work:
+            runner = Path(work) / "proton"
+            runner.write_text("#!/bin/sh\\n")
+            runner.chmod(0o755)
+            with patch.object(probe.subprocess, "run") as run:
+                with self.assertRaisesRegex(ValueError, "requires --package"):
+                    probe.probe(runner, texture_from_import=True,
+                                bidirectional=True, d3d12_readback=True, import_hip=True)
+                run.assert_not_called()
+
     def test_hip_import_requires_verified_package_before_processes(self):
         with tempfile.TemporaryDirectory() as work:
             runner = Path(work) / "proton"
