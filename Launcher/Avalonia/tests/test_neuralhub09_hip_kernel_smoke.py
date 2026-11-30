@@ -89,7 +89,7 @@ class MultiGpuKernelSmokeTests(unittest.TestCase):
             self.assertTrue(Path(env["STEAM_COMPAT_DATA_PATH"]).is_dir())
             self.assertNotEqual(env["STEAM_COMPAT_DATA_PATH"], str(self.root))
             (Path(kwargs["cwd"]) / "hip7-kernel-stage.txt").write_text(
-                "gfx1030 PE HIP module launch and readback passed: 0\n")
+                "HIP PE module launch and readback passed: 0\n")
         return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
     def test_successful_guest_stage_is_hardware_gate_not_neuralhub_success(self):
