@@ -40,6 +40,7 @@ GUEST = r"""
 typedef int (WINAPI *hip_init_t)(unsigned int);
 typedef int (WINAPI *hip_count_t)(int *);
 typedef int (WINAPI *hip_set_device_t)(int);
+typedef int (WINAPI *hip_device_pci_t)(char *, int, int);
 typedef int (WINAPI *hip_malloc_t)(void **, size_t);
 typedef int (WINAPI *hip_free_t)(void *);
 typedef int (WINAPI *hip_module_load_data_t)(void **, const void *);
@@ -56,12 +57,13 @@ static void stage(const char *text, int code) {
 }
 #define REQUIRE(label, call) do { int e = (call); if (e) { stage(label, e); return 1; } } while (0)
 int main(int argc, char **argv) {
-    if (argc != 2) { stage("missing compiled HSACO", -1); return 1; }
+    if (argc != 3) { stage("missing compiled HSACO or selected PCI", -1); return 1; }
     HMODULE h = LoadLibraryA("amdhip64_7.dll");
     if (!h) { stage("load Windows HIP bridge", (int)GetLastError()); return 1; }
     hip_init_t init = (hip_init_t)GetProcAddress(h, "hipInit");
     hip_count_t count = (hip_count_t)GetProcAddress(h, "hipGetDeviceCount");
     hip_set_device_t set_device = (hip_set_device_t)GetProcAddress(h, "hipSetDevice");
+    hip_device_pci_t get_pci = (hip_device_pci_t)GetProcAddress(h, "hipDeviceGetPCIBusId");
     hip_malloc_t alloc = (hip_malloc_t)GetProcAddress(h, "hipMalloc");
     hip_free_t release = (hip_free_t)GetProcAddress(h, "hipFree");
     hip_module_load_data_t load_data = (hip_module_load_data_t)GetProcAddress(h, "hipModuleLoadData");
@@ -78,7 +80,27 @@ int main(int argc, char **argv) {
     int devices = 0;
     REQUIRE("hipGetDeviceCount", count(&devices));
     if (devices < 1) { stage("no HIP GPU", -1); return 1; }
-    REQUIRE("hipSetDevice", set_device(0));
+    int selected = -1;
+    if (strcmp(argv[2], "sole") == 0) {
+        if (devices != 1) {
+            stage("HIP GPU is ambiguous without PCI identity", -1); return 1;
+        }
+        selected = 0;
+    } else {
+        if (!get_pci) { stage("hipDeviceGetPCIBusId missing", -1); return 1; }
+        for (int i = 0; i < devices; ++i) {
+            char pci[64] = {0};
+            REQUIRE("hipDeviceGetPCIBusId", get_pci(pci, sizeof(pci), i));
+            if (_stricmp(pci, argv[2]) == 0) {
+                if (selected >= 0) { stage("duplicate HIP PCI GPU", -1); return 1; }
+                selected = i;
+            }
+        }
+        if (selected < 0) {
+            stage("Selected Vulkan/DRM PCI GPU missing from HIP", -1); return 1;
+        }
+    }
+    REQUIRE("hipSetDevice(selected PCI GPU)", set_device(selected));
     void *dev = NULL;
     REQUIRE("hipMalloc", alloc(&dev, 64 * sizeof(uint32_t)));
     /* The reviewed HIP7 bridge exports hipModuleLoadData, not the
@@ -130,9 +152,12 @@ int main(int argc, char **argv) {
 
 def probe(proton: Path, package: Path, *, gpu_arch: str = "auto",
           hipcc: str = "hipcc", winegcc: str = "winegcc", timeout: int = 180) -> dict:
-    # Explicit targets must also be physically present. Auto resolves the
-    # only unique local ROCm GPU architecture rather than guessing RDNA2.
-    selected_arch = hip_gpu_arch.choose(gpu_arch)
+    # The GPU identity comes from local DRM/ROCm, never a guess based on
+    # a marketing name or the user manually typing an ISA code.
+    selection = hip_gpu_arch.select_local_gpu()
+    selected_arch = selection["arch"]
+    if gpu_arch != "auto" and hip_gpu_arch.validate_arch(gpu_arch) != selected_arch:
+        raise ValueError("Requested HIP ISA does not match the automatically selected GPU.")
     if not 30 <= timeout <= 600:
         raise ValueError("HIP kernel smoke timeout must be 30–600 seconds.")
     proton = Path(proton).expanduser().resolve(strict=True)
@@ -191,8 +216,11 @@ def probe(proton: Path, package: Path, *, gpu_arch: str = "auto",
         # Proton's default Z: mapping resolves the scratch host path. This
         # is NOT the game's Steam prefix and is never a user-selected path.
         guest_hsaco = "Z:" + str(object_file).replace("/", "\\")
+        # Always bind HIP runtime device selection to the PCI GPU that the
+        # system graphics selector picked, not hardcoded HIP device 0.
+        guest_pci = selection["pci"] or "sole"
         finished = subprocess.run(
-            [str(proton), "run", str(exe), guest_hsaco],
+            [str(proton), "run", str(exe), guest_hsaco, guest_pci],
             cwd=scratch, env=env, capture_output=True, text=True,
             timeout=timeout, check=False)
         marker = scratch / "hip7-kernel-stage.txt"
@@ -203,7 +231,10 @@ def probe(proton: Path, package: Path, *, gpu_arch: str = "auto",
         return {
             "passed": passed, "status": "hip_kernel_passed" if passed else "hip_kernel_failed",
             "stage": stage, "returncode": finished.returncode,
-            "gpu_arch": selected_arch, "windows_hip_module_launch": True,
+            "gpu_arch": selected_arch,
+            "gpu_pci": selection["pci"],
+            "gpu_selection": selection["selection"],
+            "windows_hip_module_launch": True,
             "hip_kernel_execution_verified": passed,
             "neuralhub_rendering_verified": False, "game_files_modified": False,
             "temporary_prefix": True, "proton": str(proton),
