@@ -581,6 +581,9 @@ class BridgeTests(unittest.TestCase):
         (src / "BINARY-SHA256SUMS").write_text("\n".join(hashes) + "\n")
         build = src / "linux/build.sh"
         build.write_text("#!/bin/sh\nexit 0\n")
+        generator = src / "linux/bridge/generate.py"
+        generator.parent.mkdir(parents=True, exist_ok=True)
+        generator.write_text("API = [\\n" + bridge._HIP_GENERATOR_ANCHOR + "\\n]\\n")
         return src
 
     def test_experimental_hip7_rebuild_stages_both_halves_and_retains_dx12(self):
@@ -618,6 +621,38 @@ class BridgeTests(unittest.TestCase):
                 bridge.rebuild_private_hip7_bridge(src)
         self.assertEqual((src / "BINARY-SHA256SUMS").read_bytes(), expected)
         self.assertEqual(bridge.file_hash(src / bridge._HIP_BRIDGE_BINARIES[0]), first)
+
+    def test_failed_hip7_build_restores_private_generator_source(self):
+        src = self._fake_verified_bridge_source()
+        generator = src / "linux/bridge/generate.py"
+        original = generator.read_bytes()
+        with patch.object(bridge.subprocess, "run",
+                          return_value=subprocess.CompletedProcess(
+                              ["bash"], 1, stdout="", stderr="no winegcc")):
+            with self.assertRaisesRegex(ValueError, "build failed"):
+                bridge.rebuild_private_hip7_bridge(src)
+        self.assertEqual(generator.read_bytes(), original)
+        self.assertNotIn(bridge._HIP_GENERATOR_SENTINEL, generator.read_text())
+
+    def test_successful_hip7_build_restores_generator_source(self):
+        src = self._fake_verified_bridge_source()
+        generator = src / "linux/bridge/generate.py"
+        original = generator.read_bytes()
+
+        def build(_command, **kwargs):
+            output = Path(kwargs["env"]["AMDNR_BUILD_DIR"])
+            for name in bridge._HIP_BRIDGE_BINARIES:
+                target = output / Path(name).relative_to("linux/build")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes((b"MZ" if name.endswith(".dll")
+                                    else b"\\x7fELF") + b"compiled")
+            self.assertIn(bridge._HIP_GENERATOR_SENTINEL, generator.read_text())
+            return subprocess.CompletedProcess(_command, 0, stdout="ok", stderr="")
+
+        with patch.object(bridge.subprocess, "run", side_effect=build):
+            result = bridge.rebuild_private_hip7_bridge(src)
+        self.assertEqual(result["source"], "locally_compiled_experimental")
+        self.assertEqual(generator.read_bytes(), original)
 
     def test_neuralhub_hip_generator_patch_is_idempotent_and_guarded(self):
         src = self.root / "source"
