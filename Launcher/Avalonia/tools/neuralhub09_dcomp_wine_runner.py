@@ -122,6 +122,20 @@ def prepare_clone() -> dict:
             "source_prefix_unmodified_by_clone": True}
 
 
+def _webview_win8(prefix: Path) -> bool:
+    """Check that the special WebView2 app override survived Wine prefix upgrade."""
+    regfile = prefix / "user.reg"
+    if regfile.is_symlink() or not regfile.is_file():
+        return False
+    section = False
+    for line in regfile.read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.startswith("["):
+            section = "AppDefaults" in line and "msedgewebview2.exe" in line
+        elif section and line.strip() == '"Version"="win8"':
+            return True
+    return False
+
+
 def _wine_exe(wine: Path) -> Path:
     path = Path(wine).expanduser().absolute()
     if (path.is_symlink() or not path.is_file() or
@@ -221,6 +235,11 @@ def run(wine: Path, cabinet: Path, *, approved=False,
         if version["exit_code"] != 0:
             return {"status": "dcomp_wine_version_failed",
                     "version": version,
+                    "steam_prefix_modified_by_launcher": False,
+                    "vendor_model_import_verified": False}
+        if not _webview_win8(prefix):
+            return {"status": "dcomp_webview_override_missing",
+                    "error": "The cloned prefix lost its app-specific WebView2 win8 setting. Refusing to run without the intended Win11/Win8 split.",
                     "steam_prefix_modified_by_launcher": False,
                     "vendor_model_import_verified": False}
         print("Launching genuine NeuralHub 0.9 with independent patched Wine "
