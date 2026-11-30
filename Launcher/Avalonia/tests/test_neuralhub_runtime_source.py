@@ -374,9 +374,12 @@ class NeuralHubSourceTests(unittest.TestCase):
             "lmxxf", bridge.DEFAULT_HOST_VERSION, experimental_hip7=True)
         gpu.assert_called_once_with(
             self.root / "proton", package=package, import_hip=True,
-            d3d12_readback=True, bidirectional=True, compiler="winegcc")
+            d3d12_readback=True, bidirectional=True,
+            texture_from_import=True, compiler="winegcc")
         self.assertTrue(result["gpu_interop_passed"])
         self.assertFalse(result["neuralhub_09_rendering_verified"])
+        self.assertTrue(result["imported_buffer_texture_object_requested"])
+        self.assertFalse(result["texture_sampling_verified"])
         self.assertFalse(result["installable"])
         self.assertFalse(result["game_files_modified"])
 
