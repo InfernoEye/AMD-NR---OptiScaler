@@ -73,6 +73,17 @@ source are staged atomically in the private community cache with receipts,
 never into the game. No proprietary binaries or weights are shipped with
 the launcher.
 
+For the separately approved vendor-install step, the launcher now offers
+**Run official setup in isolated Proton**. It first requires the user's
+explicit opt-in acknowledgement that **Wine/Proton is not a security sandbox**
+and that publisher code can see host files through mapped drives. The user
+selects a Proton runner script; the launcher then uses its existing dedicated
+persistent lab (separate HOME and compatdata, not the Steam game prefix) to
+launch only the exact pinned original setup. If setup exits without known
+Wine errors and one host is found in that lab, its host source is staged
+automatically. Setup exit or host staging is never treated as proof of
+working NR, valid model inputs, or usable gfx1030 rendering.
+
 If the original publisher setup was already run in the **separate, opt-in,
 isolated Proton lab**, the **Import host from isolated Proton install** option
 can now find a single locally installed `neuralhub_host.dll` there and stage
