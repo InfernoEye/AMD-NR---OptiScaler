@@ -2,7 +2,7 @@
 """Real gfx1030 HIP code-object dispatch through the reviewed Wine HIP bridge.
 
 Compile an ORIGINAL trivial HIP kernel into an RDNA2 code object using hipcc.
-The PE guest calls the bridge's hipModuleLoad, hipModuleGetFunction,
+The PE guest calls the bridge's hipModuleLoadData, hipModuleGetFunction,
 hipModuleLaunchKernel, hipMemcpy and validates computed bytes. This is an
 opt-in, disposable Proton integration test, not NeuralHub model execution.
 """
@@ -41,7 +41,7 @@ typedef int (WINAPI *hip_count_t)(int *);
 typedef int (WINAPI *hip_set_device_t)(int);
 typedef int (WINAPI *hip_malloc_t)(void **, size_t);
 typedef int (WINAPI *hip_free_t)(void *);
-typedef int (WINAPI *hip_module_load_t)(void **, const char *);
+typedef int (WINAPI *hip_module_load_data_t)(void **, const void *);
 typedef int (WINAPI *hip_module_get_t)(void **, void *, const char *);
 typedef int (WINAPI *hip_module_launch_t)(void *, unsigned int, unsigned int, unsigned int,
     unsigned int, unsigned int, unsigned int, unsigned int, void *, void **, void **);
@@ -63,13 +63,13 @@ int main(int argc, char **argv) {
     hip_set_device_t set_device = (hip_set_device_t)GetProcAddress(h, "hipSetDevice");
     hip_malloc_t alloc = (hip_malloc_t)GetProcAddress(h, "hipMalloc");
     hip_free_t release = (hip_free_t)GetProcAddress(h, "hipFree");
-    hip_module_load_t load = (hip_module_load_t)GetProcAddress(h, "hipModuleLoad");
+    hip_module_load_data_t load_data = (hip_module_load_data_t)GetProcAddress(h, "hipModuleLoadData");
     hip_module_get_t get = (hip_module_get_t)GetProcAddress(h, "hipModuleGetFunction");
     hip_module_launch_t launch = (hip_module_launch_t)GetProcAddress(h, "hipModuleLaunchKernel");
     hip_module_unload_t unload = (hip_module_unload_t)GetProcAddress(h, "hipModuleUnload");
     hip_sync_t sync = (hip_sync_t)GetProcAddress(h, "hipDeviceSynchronize");
     hip_copy_t copy = (hip_copy_t)GetProcAddress(h, "hipMemcpy");
-    if (!(init && count && set_device && alloc && release && load && get &&
+    if (!(init && count && set_device && alloc && release && load_data && get &&
           launch && unload && sync && copy)) {
         stage("missing HIP module or launch export", -1); return 1;
     }
@@ -80,8 +80,29 @@ int main(int argc, char **argv) {
     REQUIRE("hipSetDevice", set_device(0));
     void *dev = NULL;
     REQUIRE("hipMalloc", alloc(&dev, 64 * sizeof(uint32_t)));
+    /* The reviewed HIP7 bridge exports hipModuleLoadData, not the
+       pathname-based hipModuleLoad API. Read a bounded HSACO from the
+       disposable scratch dir and pass its bytes to the real bridge. */
+    FILE *object_file = fopen(argv[1], "rb");
+    if (!object_file) { stage("cannot open gfx1030 HSACO", -1); return 1; }
+    if (fseek(object_file, 0, SEEK_END) != 0) {
+        fclose(object_file); stage("HSACO seek failed", -1); return 1;
+    }
+    long object_size = ftell(object_file);
+    if (object_size < 64 || object_size > 16 * 1024 * 1024 ||
+        fseek(object_file, 0, SEEK_SET) != 0) {
+        fclose(object_file); stage("HSACO size invalid", -1); return 1;
+    }
+    void *code_object = malloc((size_t)object_size);
+    if (!code_object || fread(code_object, 1, (size_t)object_size, object_file) != (size_t)object_size) {
+        fclose(object_file); free(code_object);
+        stage("HSACO read failed", -1); return 1;
+    }
+    fclose(object_file);
     void *module = NULL;
-    REQUIRE("hipModuleLoad(gfx1030 HSACO)", load(&module, argv[1]));
+    int loaded = load_data(&module, code_object);
+    free(code_object);
+    REQUIRE("hipModuleLoadData(gfx1030 HSACO)", loaded);
     if (!module) { stage("hipModuleLoad returned null", -1); return 1; }
     void *function = NULL;
     REQUIRE("hipModuleGetFunction", get(&function, module, "amdnr_gfx1030_compute"));
