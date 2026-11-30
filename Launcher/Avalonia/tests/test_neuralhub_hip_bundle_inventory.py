@@ -95,6 +95,11 @@ class NeuralHubHipInventoryTests(unittest.TestCase):
         with self.assertRaisesRegex(inv.BundleFormatError, "invalid disk extent"):
             inv.inspect_host(self.host)
 
+    def test_short_pe_input_is_rejected_with_bounded_error(self):
+        self.host.write_bytes(b"MZ" + b"x" * 10)
+        with self.assertRaisesRegex(inv.BundleFormatError, "bounded"):
+            inv.inspect_host(self.host)
+
     def test_symlinked_host_is_rejected(self):
         self.host.write_bytes(host_with_section(bundle()))
         link = self.root / "linked.dll"
