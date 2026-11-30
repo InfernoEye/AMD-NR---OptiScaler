@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 import struct
+from tools.hip_gpu_arch import validate_arch
 
 MAGIC = b"__CLANG_OFFLOAD_BUNDLE__"
 MAX_HOST = 256 * 1024 * 1024
@@ -64,13 +65,20 @@ def inspect_offload_bundles(section: bytes) -> dict:
                 data = section[base + offset:base + offset + length]
                 if not data.startswith(b"\x7fELF"):
                     raise BundleFormatError("HIP code-object payload is not ELF.")
-                entries.append({"target": target, "size_bytes": length,
+                isa_name = target.split("--")[-1].split(":")[0]
+                try:
+                    arch = validate_arch(isa_name)
+                except ValueError:
+                    arch = None
+                entries.append({"target": target, "arch": arch,
+                                "size_bytes": length,
                                 "sha256": hashlib.sha256(data).hexdigest(),
-                                "gfx1030": (target.split("--")[-1].split(":")[0] == "gfx1030")})
+                                "gfx1030": arch == "gfx1030"})
         items.extend(entries)
     return {
         "fat_bundles": bundles,
         "code_objects": items,
+        "gpu_targets": sorted({item["arch"] for item in items if item["arch"]}),
         "gfx1030_code_object_count": sum(1 for item in items if item["gfx1030"]),
         "gfx1030_code_object_present": any(item["gfx1030"] for item in items),
         "code_executed": False, "gpu_execution_verified": False,
@@ -115,7 +123,7 @@ def inspect_host(path: Path) -> dict:
         if not matches:
             return {"hip_fat_present": False, "gfx1030_code_object_present": False,
                     "gfx1030_code_object_count": 0, "code_objects": [],
-                    "gpu_execution_verified": False, "code_executed": False}
+                    "gpu_targets": [], "gpu_execution_verified": False, "code_executed": False}
         offset, size = matches[0]
         stream.seek(offset)
         section = stream.read(size)
