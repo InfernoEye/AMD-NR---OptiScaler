@@ -250,7 +250,8 @@ class NeuralHubSourceTests(unittest.TestCase):
         from tools import neuralhub09_persistent_proton_lab as lab
         proton = self.root / "proton"
         proton.write_text("test runner")
-        approved_report = {"status": "setup_test_completed", "inventory": {}}
+        approved_report = {"status": "setup_test_completed", "inventory": {},
+                           "installer_result": {"returncode": 0}}
         staged = {"prepared": True, "receipt": str(self.root / "staged.json")}
         with (patch.object(nh, "fetch_official_setup", return_value=self.host) as download,
               patch.object(lab, "execute", return_value=approved_report) as execute,
@@ -265,6 +266,19 @@ class NeuralHubSourceTests(unittest.TestCase):
         self.assertFalse(result["installable"])
         self.assertTrue(result["vendor_code_executed"])
         self.assertFalse(result["game_files_modified_by_launcher"])
+
+    def test_vendor_lab_registry_failure_does_not_claim_vendor_executed(self):
+        from tools import neuralhub09_persistent_proton_lab as lab
+        with (patch.object(nh, "fetch_official_setup", return_value=self.host),
+              patch.object(lab, "execute",
+                           return_value={"status": "webview_override_failed"}),
+              patch.object(nh, "prepare_host_from_proton_lab") as importing):
+            report = nh.execute_official_setup_in_lab(
+                self.root / "private_cache", self.root / "proton",
+                approved=True, acknowledge_host_access=True)
+        self.assertFalse(report["vendor_code_executed"])
+        self.assertFalse(report["host_staged"])
+        importing.assert_not_called()
 
     def test_vendor_lab_failed_setup_never_claims_host_or_install(self):
         from tools import neuralhub09_persistent_proton_lab as lab
