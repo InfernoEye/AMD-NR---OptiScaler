@@ -2848,6 +2848,8 @@ def main() -> int:
     parser.add_argument("--recover-transaction", action="store_true", help="Restore crash-recovery snapshot with strict hash checks")
     parser.add_argument("--try-next-proxy", action="store_true", help="Switch clean managed proxy to next unoccupied DLL alias")
     parser.add_argument("--uninstall", action="store_true", help="Uninstall and restore backups")
+    parser.add_argument("--neuralhub-official-prepare", action="store_true",
+                        help="Download and SHA256-verify the publisher's NeuralHub v0.9 setup into private source cache; does not execute or install")
     parser.add_argument("--neuralhub-host-inventory", type=Path, metavar="DLL",
                         help="Read-only inspection of a user-owned NeuralHub host and local FFX companions")
     parser.add_argument("--neuralhub-host-prepare", type=Path, metavar="DLL",
@@ -2893,17 +2895,22 @@ def main() -> int:
     parser.add_argument("--exe", type=Path, help="Full path to Windows game executable")
     parser.add_argument("--alias", default="dxgi.dll", choices=ALIASES)
     args = parser.parse_args()
-    if args.neuralhub_host_inventory is not None or args.neuralhub_host_prepare is not None:
-        if args.neuralhub_host_inventory is not None and args.neuralhub_host_prepare is not None:
-            parser.error("Choose either NeuralHub inventory or source preparation, not both")
+    if (args.neuralhub_official_prepare or args.neuralhub_host_inventory is not None
+            or args.neuralhub_host_prepare is not None):
+        if sum((bool(args.neuralhub_official_prepare),
+                args.neuralhub_host_inventory is not None,
+                args.neuralhub_host_prepare is not None)) != 1:
+            parser.error("Choose one NeuralHub source preparation or inventory action")
         try:
             import neuralhub_runtime_source as neuralhub
-            requested = args.neuralhub_host_inventory or args.neuralhub_host_prepare
-            if args.neuralhub_host_prepare is None:
-                result = neuralhub.inventory(requested)
+            if args.neuralhub_official_prepare:
+                import community_bridge
+                result = neuralhub.prepare_official_setup(community_bridge.cache_dir())
+            elif args.neuralhub_host_inventory is not None:
+                result = neuralhub.inventory(args.neuralhub_host_inventory)
             else:
                 import community_bridge
-                result = neuralhub.prepare(requested,
+                result = neuralhub.prepare(args.neuralhub_host_prepare,
                     community_bridge.cache_dir() / "neuralhub-runtime-source")
             print(json.dumps(result, ensure_ascii=False))
             return 0
