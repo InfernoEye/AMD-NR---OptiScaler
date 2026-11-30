@@ -101,6 +101,26 @@ class NeuralHubHostExtractionTests(unittest.TestCase):
         struct.pack_into("<I", fake, 0x188+16, 0xffffffff)
         self.assertIsNone(extractor._embedded_pe_end(bytes(fake), 0))
 
+    def test_modified_publisher_setup_never_enters_7z_or_pe_scan(self):
+        setup = self.root / hub.SETUP_FILENAME
+        payload = b"MZ" + b"spoof" * 50
+        setup.write_bytes(payload)
+        with (patch.object(hub, "fetch_official_setup", return_value=setup),
+              patch.object(hub, "OFFICIAL_SETUP_SIZE", len(payload)),
+              patch.object(hub, "OFFICIAL_SETUP_SHA256", "0" * 64),
+              patch.object(extractor, "_manager_from_setup") as unpack):
+            with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+                extractor.prepare_official_embedded_host(self.root / "cache")
+            unpack.assert_not_called()
+
+    def test_rejects_symlinked_private_extraction_cache(self):
+        linked = self.root / "untrusted-cache"
+        linked.symlink_to(self.root, target_is_directory=True)
+        with patch.object(hub, "fetch_official_setup") as download:
+            with self.assertRaisesRegex(ValueError, "symlinked"):
+                extractor.prepare_official_embedded_host(linked)
+            download.assert_not_called()
+
     def test_official_installer_extracts_to_private_source_only(self):
         setup = self.root / hub.SETUP_FILENAME
         payload = b"MZ" + b"official-neuralhub-fixture" * 15
