@@ -98,6 +98,29 @@ Without DISPLAY it refuses to launch; the system session stays untouched.
 This workaround is unverified on the user's GPU, and cannot guarantee a
 visible GUI, successful model import or neural rendering.
 
+A later real screenshot shows the X11 NeuralHub window **present but
+entirely white**, while the WebView2 runtime is loading D3D11/dcomp.
+The previous `+module,+loaddll` Wine logging created huge irrelevant
+DLL-loading traces and is now reduced to `+err,+warn`.
+To test WebView2/Chromium with GPU compositing disabled **only inside
+the vendor manager process**, enable the additional software fallback:
+
+```sh
+python3 Launcher/Avalonia/amdnr_launcher.py --neuralhub-lab-manager \\
+  --neuralhub-native-cabinet "$HOME/Pobrane/cabinet.dll" \\
+  --neuralhub-manager-x11 --neuralhub-webview-software \\
+  --neuralhub-approve-vendor-execution \\
+  --neuralhub-acknowledge-host-access
+```
+
+This changes `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` to append
+`--disable-gpu --disable-gpu-compositing --disable-gpu-rasterization
+--disable-accelerated-2d-canvas`. It affects only the manager's Chromium
+UI, **not** the Daniel HIP neural-rendering compute backend. A white
+window may persist if Wine's WebView2 DirectComposition/API support is
+incomplete; no successful UI rendering or model import is claimed.
+
+
 
 **Crucial limit:** A completed GUI session is not an independently
 verified successful model import, nor evidence that NeuralHub can
