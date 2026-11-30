@@ -218,6 +218,20 @@ class NeuralHubSourceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Multiple NeuralHub hosts"):
                 nh.find_host_in_proton_lab()
 
+    def test_launcher_imports_existing_lab_host_without_game_paths(self):
+        cache = self.root / "private_cache"
+        canned = {"prepared": True, "installable": False,
+                  "source_origin": "isolated_vendor_proton_lab"}
+        with (patch.object(bridge, "cache_dir", return_value=cache),
+              patch.object(nh, "prepare_host_from_proton_lab", return_value=canned) as importing,
+              patch.object(sys, "argv", ["amdnr_launcher", "--neuralhub-lab-import"])):
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                self.assertEqual(launcher.main(), 0)
+        importing.assert_called_once_with(cache)
+        self.assertEqual(json.loads(output.getvalue())["source_origin"],
+                         "isolated_vendor_proton_lab")
+
     def test_inventory_is_read_only(self):
         result = nh.inventory(self.host)
         self.assertEqual(result["runtime"], "0.9.0")
