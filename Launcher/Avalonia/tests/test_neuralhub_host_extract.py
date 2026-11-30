@@ -1,5 +1,8 @@
 """Publisher-pinned, nonexecuting NeuralHub manager host extraction tests."""
+import contextlib
 import hashlib
+import io
+import json
 import pathlib
 import struct
 import sys
@@ -10,6 +13,8 @@ from unittest.mock import patch
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import neuralhub_host_extract as extractor
 import neuralhub_runtime_source as hub
+import amdnr_launcher as launcher
+import community_bridge as bridge
 
 
 def synthetic_host():
@@ -43,6 +48,33 @@ class NeuralHubHostExtractionTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = pathlib.Path(self.temp.name)
         self.manager = b"manager-prefix" * 10 + synthetic_host()
+
+    def test_launcher_offline_host_extract_action_does_not_execute_vendor(self):
+        cache = self.root / "private_cache"
+        canned = {"prepared": True, "installable": False,
+                  "host_export_verified": True,
+                  "vendor_code_executed": False, "game_files_modified": False}
+        with (patch.object(bridge, "cache_dir", return_value=cache),
+              patch.object(extractor, "prepare_official_embedded_host",
+                           return_value=canned) as extracting,
+              patch.object(sys, "argv",
+                           ["amdnr_launcher", "--neuralhub-embedded-host-prepare"])):
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                self.assertEqual(launcher.main(), 0)
+        extracting.assert_called_once_with(cache)
+        self.assertEqual(json.loads(output.getvalue())["installable"], False)
+
+    def test_launcher_returns_structured_error_when_layout_differs(self):
+        with (patch.object(extractor, "prepare_official_embedded_host",
+                           side_effect=ValueError("manager layout changed")),
+              patch.object(sys, "argv",
+                           ["amdnr_launcher", "--neuralhub-embedded-host-prepare"])):
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                self.assertEqual(launcher.main(), 1)
+        result = json.loads(output.getvalue())
+        self.assertIn("layout changed", result["error"])
 
     def test_find_real_embedded_pe_by_actual_export(self):
         path = extractor._find_embedded_host(self.manager, self.root)
