@@ -2848,6 +2848,8 @@ def main() -> int:
     parser.add_argument("--recover-transaction", action="store_true", help="Restore crash-recovery snapshot with strict hash checks")
     parser.add_argument("--try-next-proxy", action="store_true", help="Switch clean managed proxy to next unoccupied DLL alias")
     parser.add_argument("--uninstall", action="store_true", help="Uninstall and restore backups")
+    parser.add_argument("--neuralhub-lab-import", action="store_true",
+                        help="Stage the official host already installed in the isolated Proton NeuralHub lab")
     parser.add_argument("--neuralhub-official-prepare", action="store_true",
                         help="Download and SHA256-verify the publisher's NeuralHub v0.9 setup into private source cache; does not execute or install")
     parser.add_argument("--neuralhub-host-inventory", type=Path, metavar="DLL",
@@ -2895,9 +2897,11 @@ def main() -> int:
     parser.add_argument("--exe", type=Path, help="Full path to Windows game executable")
     parser.add_argument("--alias", default="dxgi.dll", choices=ALIASES)
     args = parser.parse_args()
-    if (args.neuralhub_official_prepare or args.neuralhub_host_inventory is not None
+    if (args.neuralhub_official_prepare or args.neuralhub_lab_import
+            or args.neuralhub_host_inventory is not None
             or args.neuralhub_host_prepare is not None):
         if sum((bool(args.neuralhub_official_prepare),
+                bool(args.neuralhub_lab_import),
                 args.neuralhub_host_inventory is not None,
                 args.neuralhub_host_prepare is not None)) != 1:
             parser.error("Choose one NeuralHub source preparation or inventory action")
@@ -2906,6 +2910,9 @@ def main() -> int:
             if args.neuralhub_official_prepare:
                 import community_bridge
                 result = neuralhub.prepare_official_setup(community_bridge.cache_dir())
+            elif args.neuralhub_lab_import:
+                import community_bridge
+                result = neuralhub.prepare_host_from_proton_lab(community_bridge.cache_dir())
             elif args.neuralhub_host_inventory is not None:
                 result = neuralhub.inventory(args.neuralhub_host_inventory)
             else:
