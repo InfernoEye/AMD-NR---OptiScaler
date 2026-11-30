@@ -412,7 +412,7 @@ def run_installed_manager(*, approved: bool = False,
             baseline = False
             for line in text.splitlines():
                 if line.startswith("["):
-                    in_webview = "AppDefaults\\\\msedgewebview2.exe" in line
+                    in_webview = "AppDefaults" in line and "msedgewebview2.exe" in line
                 elif in_webview and line.strip() == '"Version"="win8"':
                     baseline = True
                     break
