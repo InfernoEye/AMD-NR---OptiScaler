@@ -2863,6 +2863,8 @@ def main() -> int:
                         help="Approve executing original publisher setup in the isolated Proton environment")
     parser.add_argument("--neuralhub-acknowledge-host-access", action="store_true",
                         help="Acknowledge Wine is not a security sandbox and vendor code can access host files")
+    parser.add_argument("--neuralhub-lab-manager", action="store_true",
+                        help="Run the real official NeuralHub GUI in the isolated Proton lab to import owned models; requires vendor execution approvals")
     parser.add_argument("--neuralhub-lab-import", action="store_true",
                         help="Stage the official host already installed in the isolated Proton NeuralHub lab")
     parser.add_argument("--neuralhub-embedded-host-prepare", action="store_true",
@@ -2927,6 +2929,7 @@ def main() -> int:
     if (args.neuralhub_nr_auto_prepare or args.neuralhub_nr_local_prepare is not None
             or args.neuralhub_embedded_host_prepare
             or args.neuralhub_official_prepare or args.neuralhub_lab_import
+            or args.neuralhub_lab_manager
             or args.neuralhub_lab_hip_config or args.neuralhub_lab_hip_restore
             or args.neuralhub_gpu_interop_proton is not None
             or args.neuralhub_lab_setup_proton is not None
@@ -2937,6 +2940,7 @@ def main() -> int:
                 bool(args.neuralhub_embedded_host_prepare),
                 bool(args.neuralhub_official_prepare),
                 bool(args.neuralhub_lab_import),
+                bool(args.neuralhub_lab_manager),
                 bool(args.neuralhub_lab_hip_config),
                 bool(args.neuralhub_lab_hip_restore),
                 args.neuralhub_gpu_interop_proton is not None,
@@ -2962,6 +2966,11 @@ def main() -> int:
             elif args.neuralhub_official_prepare:
                 import community_bridge
                 result = neuralhub.prepare_official_setup(community_bridge.cache_dir())
+            elif args.neuralhub_lab_manager:
+                from tools import neuralhub09_persistent_proton_lab as lab
+                result = lab.run_installed_manager(
+                    approved=args.neuralhub_approve_vendor_execution,
+                    acknowledge_host_access=args.neuralhub_acknowledge_host_access)
             elif args.neuralhub_lab_import:
                 import community_bridge
                 result = neuralhub.prepare_host_from_proton_lab(community_bridge.cache_dir())
