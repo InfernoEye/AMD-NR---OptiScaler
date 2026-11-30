@@ -35,6 +35,31 @@ class NeuralHubSourceTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
+    def test_launcher_runs_only_consent_gated_neuralhub_09_manager(self):
+        from tools import neuralhub09_persistent_proton_lab as lab
+        with patch.object(lab, "run_installed_manager",
+                          return_value={"status": "vendor_manager_exited",
+                                        "vendor_model_import_verified": False}) as run:
+            for argv, allowed in (
+                (["amdnr_launcher", "--neuralhub-lab-manager"], False),
+                (["amdnr_launcher", "--neuralhub-lab-manager",
+                  "--neuralhub-approve-vendor-execution",
+                  "--neuralhub-acknowledge-host-access"], True),
+            ):
+                with self.subTest(approved=allowed), patch.object(sys, "argv", argv):
+                    stream = io.StringIO()
+                    with contextlib.redirect_stdout(stream):
+                        # Prevent a mock from accidentally bypassing consent;
+                        # the real lab checks both approval flags.
+                        result = launcher.main()
+                    self.assertEqual(result, 0)
+                    self.assertEqual(run.call_args.kwargs["approved"], allowed)
+                    self.assertEqual(
+                        run.call_args.kwargs["acknowledge_host_access"], allowed)
+                    self.assertEqual(json.loads(stream.getvalue())["vendor_model_import_verified"],
+                                     False)
+            self.assertEqual(run.call_count, 2)
+
     def test_original_setup_stages_intact_through_launcher(self):
         setup = self.source / "NeuralHub_v0.9.0_setup.exe"
         original = b"MZ" + b"official-setup-fixture" * 24
