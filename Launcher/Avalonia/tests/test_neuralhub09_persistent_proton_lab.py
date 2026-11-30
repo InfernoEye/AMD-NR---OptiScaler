@@ -135,8 +135,7 @@ class PersistentNeuralHubLabTests(unittest.TestCase):
         (root / "logs").mkdir(parents=True)
         def fake_run(command, **kwargs):
             kwargs["stdout"].write(
-                "0024:err:module:import_dll Library MSVCP140.dll "
-                "(which is needed by L\\"C:\\\\NeuralHub.exe\\") not found\\n")
+                "0024:err:module:import_dll Library MSVCP140.dll not found\\n")
             kwargs["stdout"].write("nothing happened\\n" * 1000)
             return subprocess.CompletedProcess(command, 53)
         with patch.object(lab.subprocess, "run", side_effect=fake_run):
