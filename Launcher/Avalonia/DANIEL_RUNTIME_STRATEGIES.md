@@ -49,7 +49,7 @@ static imports. A missing static import does **not** establish that the API is
 unused: delayed or dynamically resolved functions are not enumerated, and
 none of this validates provenance, GPU interop, or runtime compatibility.
 
-## Static RDNA2 code-object evidence (not a GPU execution pass)
+## Static multi-generation AMD GPU code-object evidence (not a GPU pass)
 
 The NeuralHub 0.9 readiness action now also inventories the original
 user-owned `neuralhub_host.dll`'s PE `.hip_fat` section. The bounded
@@ -59,13 +59,13 @@ checks exact target identifiers and records only sizes and SHA-256 digests.
 It never extracts a vendor kernel into the repository, disassembles or
 executes proprietary code, invokes ROCm, or modifies a Steam prefix.
 
-The launcher shows **Host gfx1030 code objects: detected (not executed)**
-only if a checksum-verified staged host contains an exact `gfx1030`
-target. An unknown/missing or malformed fat section fails closed and
-does not count as RDNA2 support. Presence of an embedded code object is
-*not* evidence it will compile, load, launch or render correctly under
-Proton on the RX 6900 XT; `real_gpu_execution_verified` and
-`neuralhub_09_rendering_verified` remain false. The separate opt-in
+The launcher shows **Host AMD GPU code objects** with every actual
+supported ISA target in the staged PE, for example `gfx1030`, `gfx1100`,
+or `gfx1201`; these are never assumed to be the user's physical GPU.
+Unknown, missing, or malformed bundles fail closed. Presence of an embedded
+code object does *not* prove it can execute under Proton on any GPU:
+`real_gpu_execution_verified` and `neuralhub_09_rendering_verified`
+remain false. The separate opt-in
 GPU gate still requires actual user-hardware validation.
 
 ## Offline host extraction from publisher-pinned setup
@@ -247,6 +247,28 @@ index. Both `model_imported_to_neuralhub` and `installable` stay false.
 The actual manager import/index transaction remains necessary before
 a full NeuralHub 0.9 in-game install can be approved.
 
+## Automatic AMD GPU identification across generations
+
+The native launcher **does not ask users to choose gfx IDs**. Before
+any approved experimental GPU check, it reads `rocminfo` GPU agents,
+matches a graphics GPU to Linux DRM render-node PCI IDs (respecting
+`DRI_PRIME` and, where unambiguous, the first Vulkan graphics device),
+and compiles the original HIP acceptance kernel for **the matched actual
+GPU architecture**, not a hardcoded RX 6900 XT. The Windows guest checks
+`hipDeviceGetPCIBusId` for the same PCI address before calling
+`hipSetDevice` and launching a kernel, preventing accidental execution
+on device zero of a different physical card. A one-GPU system without
+PCI mapping can use the sole HIP device; ambiguous or unmapped multi-GPU
+machines fail closed rather than requiring users to guess hardware IDs.
+
+This supports testing ROCm-reported gfx9, gfx10, gfx11, and gfx12
+architectures **when that ROCm/toolchain actually supports the device**.
+Matching a device and running a simple kernel is not an assertion that
+NeuralHub's original shader/model architecture or proprietary code objects
+work on it. Graphics settings applied only inside a Steam game launch
+environment may differ from the launcher's environment; production
+installation still needs the in-game backend validation gate.
+
 ## Experimental D3D12↔HIP buffer gate, via launcher
 
 The native Daniel 0.9.0 page now includes an **experimental GPU bridge**
@@ -262,15 +284,17 @@ temporary prefix. Missing/invalid HIP7 packages fail before launching Proton.
 The acceptance path now also creates/destroys a HIP pitch-2D texture
 object backed by **the same D3D12-imported buffer**, using actual Windows
 `hipCreateTextureObject` and `hipDestroyTextureObject` exports. It then
-compiles an original 64-element `gfx1030` kernel via system `hipcc --genco`,
-loads that HSACO through the Windows bridge's `hipModuleLoad`, obtains its
+compiles an original 64-element HIP kernel via system `hipcc --genco`
+for the graphics GPU automatically matched by Linux DRM PCI identity,
+Vulkan GPU order and ROCm's actual agent ISA. It loads the code object
+through the bridge's exported `hipModuleLoadData`, obtains its
 function and launches it through `hipModuleLaunchKernel` in disposable
 Proton. It synchronizes and compares all 64 computed words through a
 Windows HIP `hipMemcpy` readback. A passing buffer-only result is NOT
 enough: the separate module/launch/readback step must succeed too.
 The implementation is in
-`tools/neuralhub09_hip_kernel_smoke.py`. A missing `hipcc` or unsupported
-`gfx1030` code-object compilation fails this gate explicitly.
+`tools/neuralhub09_hip_kernel_smoke.py`. A missing `hipcc`, an ambiguous GPU identity, or unsupported native
+HIP code-object compilation fails this gate explicitly.
 
 These checks are a genuine exercise of HIP7 Windows→Unix ABI forwarding,
 GPU code-object execution, and simple imported-buffer texture object
@@ -295,7 +319,7 @@ PE/Unix bridge and checksum receipt are the only retained build products.
 
 3. Add a verified NeuralHub host transaction including save/restore of files
    and imported data, then enable 0.9 in the runtime compatibility catalogue.
-4. Verify on gfx1030/RX 6900 XT under Proton, including rendering correctness
+4. Verify on representative gfx9/gfx10/gfx11/gfx12 AMD GPU hardware under Proton, including rendering correctness
    and failure/rollback scenarios. Only then change the support status. Keep all changes on PR #2's branch, without modifying installed games in unit tests.
 
 Run tests with:
