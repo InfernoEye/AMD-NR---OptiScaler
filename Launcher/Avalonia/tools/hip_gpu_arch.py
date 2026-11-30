@@ -160,13 +160,13 @@ def _vulkan_default_pci(devices: list[dict]) -> str | None:
     if completed.returncode or len(completed.stdout) > 1024 * 1024:
         return None
     first = re.search(
-        r"(?ms)^\\s*GPU0:\\s*$([\\s\\S]*?)(?=^\\s*GPU1:\\s*$|\\Z)",
+        r"(?ms)^\s*GPU0:\s*$([\s\S]*?)(?=^\s*GPU1:\s*$|\Z)",
         completed.stdout)
     if first is None:
         return None
     info = first.group(1)
-    vendor = re.search(r"(?m)^\\s*vendorID\\s*=\\s*(0x[0-9a-fA-F]+)", info)
-    device = re.search(r"(?m)^\\s*deviceID\\s*=\\s*(0x[0-9a-fA-F]+)", info)
+    vendor = re.search(r"(?m)^\s*vendorID\s*=\s*(0x[0-9a-fA-F]+)", info)
+    device = re.search(r"(?m)^\s*deviceID\s*=\s*(0x[0-9a-fA-F]+)", info)
     if vendor is None or device is None or int(vendor.group(1), 16) != 0x1002:
         return None
     selected_device = int(device.group(1), 16)
