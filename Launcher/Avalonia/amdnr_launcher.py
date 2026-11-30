@@ -2851,8 +2851,6 @@ def main() -> int:
     parser.add_argument("--uninstall", action="store_true", help="Uninstall and restore backups")
     parser.add_argument("--neuralhub-gpu-interop-proton", type=Path, metavar="PROTON",
                         help="Test verified experimental D3D12/HIP cross-API shared buffers in a disposable prefix")
-    parser.add_argument("--neuralhub-gpu-arch", default="auto", metavar="GFX",
-                        help="Use the sole detected ROCm GPU or request an explicitly detected gfx target")
     parser.add_argument("--neuralhub-approve-gpu-interop", action="store_true",
                         help="Approve experimental Proton/HIP GPU cross-API test; no game files are modified")
     parser.add_argument("--neuralhub-lab-hip-config", action="store_true",
@@ -2971,7 +2969,7 @@ def main() -> int:
                 result = neuralhub.verify_experimental_gpu_interop(
                     args.neuralhub_gpu_interop_proton,
                     approved=args.neuralhub_approve_gpu_interop,
-                    gpu_arch=args.neuralhub_gpu_arch)
+                    gpu_arch="auto")
             elif args.neuralhub_lab_hip_config:
                 result = neuralhub.configure_isolated_lab_hip(
                     approved=args.neuralhub_approve_vendor_execution)
