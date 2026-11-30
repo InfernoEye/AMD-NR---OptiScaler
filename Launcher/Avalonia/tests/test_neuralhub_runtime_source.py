@@ -3,6 +3,7 @@ import json
 import contextlib
 import io
 import hashlib
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -422,6 +423,19 @@ class NeuralHubSourceTests(unittest.TestCase):
             with contextlib.redirect_stdout(output):
                 self.assertEqual(launcher.main(), 1)
         self.assertIn("approval", json.loads(output.getvalue())["error"])
+
+    def test_launcher_gpu_timeout_returns_json_not_unhandled_traceback(self):
+        with (patch.object(nh, "verify_experimental_gpu_interop",
+                           side_effect=subprocess.TimeoutExpired("proton", 120)),
+              patch.object(sys, "argv",
+                           ["amdnr_launcher", "--neuralhub-gpu-interop-proton",
+                            str(self.root / "proton"), "--neuralhub-approve-gpu-interop"])):
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                self.assertEqual(launcher.main(), 1)
+        result = json.loads(output.getvalue())
+        self.assertEqual(result["status"], "neuralhub_source_error")
+        self.assertIn("timed out", result["error"])
 
     def test_inventory_is_read_only(self):
         result = nh.inventory(self.host)
