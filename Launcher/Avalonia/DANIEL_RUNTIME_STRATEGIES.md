@@ -140,6 +140,35 @@ Current ROCm external-memory interop exposes buffer mapping, but
 on Linux; texture interop therefore must not be inferred from successful
 buffer round-trips. See the [HIP 7.2 external resource documentation](https://rocm.docs.amd.com/projects/HIP/en/docs-7.2.3/doxygen/html/group___external.html).
 
+## User-owned NVIDIA DLSS 5 NR input (required)
+
+NeuralHub 0.9's model weights must be imported from the user's **own**
+`nvngx_dlssnr.dll` shipped by a DLSS 5 game. Daniel's v0.9.0 release
+requires source version **310.9.16 or later** for its newer **CC** model;
+older **310.8.0.0+** sources can supply **HT**. The official
+`NeuralHub_v0.9.0_setup.exe` does **not** substitute for this input.
+No NVIDIA DLL or model weights are distributed or downloaded by this
+launcher; it does not fetch unauthorized copies or derive user assets
+without a local source.
+
+The native Daniel 0.9.0 page now offers **Find owned DLSS 5 NR model**:
+the Python backend scans the launcher's installed Steam game list, bounded
+to 256 games / 100,000 directory entries, does not traverse symlinked
+directories, reads only candidate files named `nvngx_dlssnr.dll`, and
+selects the highest compatible PE version. It reads the Windows VERSION
+resource (RT_VERSION / VS_FIXEDFILEINFO), not arbitrary printable strings,
+and rejects x86 inputs or versions older than 310.8.0.0. The fallback
+**Select owned DLSS NR DLL** uses the native file picker for another
+owned source.
+
+Both paths stage a local copy with a private SHA-256 receipt, verified
+reuse, tamper refusal and rollback of partial copies; neither changes
+a game. A version resource is **not** a publisher signature, and the
+staged DLL is **not** yet imported into NeuralHub's proprietary model
+index. Both `model_imported_to_neuralhub` and `installable` stay false.
+The actual manager import/index transaction remains necessary before
+a full NeuralHub 0.9 in-game install can be approved.
+
 ## Experimental D3D12↔HIP buffer gate, via launcher
 
 The native Daniel 0.9.0 page now includes an **experimental GPU bridge**
