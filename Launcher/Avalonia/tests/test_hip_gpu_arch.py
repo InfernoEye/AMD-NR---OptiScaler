@@ -151,7 +151,35 @@ GPU1:
         with patch.object(arches.subprocess, "run",
                           return_value=subprocess.CompletedProcess(
                               ["vulkaninfo", "--summary"], 0, vulkan, "")):
-            self.assertIsNone(arches._selected_pci(devices, env={}))
+            with self.assertRaisesRegex(ValueError, "uniquely matched"):
+                arches._selected_pci(devices, env={})
+
+    def test_non_amd_vulkan_gpu_cannot_silently_select_amd_boot_gpu(self):
+        devices = [
+            {"pci": "0000:01:00.0", "boot_vga": True, "device_id": "0x73bf"},
+            {"pci": "0000:03:00.0", "boot_vga": False, "device_id": "0x744c"},
+        ]
+        vulkan = """GPU0:
+  vendorID = 0x10de
+  deviceID = 0x2204
+  deviceName = NVIDIA
+"""
+        with patch.object(arches.subprocess, "run",
+                          return_value=subprocess.CompletedProcess(
+                              ["vulkaninfo", "--summary"], 0, vulkan, "")):
+            with self.assertRaisesRegex(ValueError, "not AMD"):
+                arches._selected_pci(devices, env={})
+
+    def test_explicit_dri_prime_pci_remains_authoritative_with_other_vulkan_gpu(self):
+        devices = [
+            {"pci": "0000:01:00.0", "boot_vga": True, "device_id": "0x73bf"},
+            {"pci": "0000:03:00.0", "boot_vga": False, "device_id": "0x744c"},
+        ]
+        with patch.object(arches.subprocess, "run") as process:
+            self.assertEqual(
+                arches._selected_pci(devices, env={"DRI_PRIME": "pci-0000_03_00_0"}),
+                "0000:03:00.0")
+        process.assert_not_called()
 
     def test_identical_gpus_without_bdf_are_not_treated_as_one(self):
         report = """
