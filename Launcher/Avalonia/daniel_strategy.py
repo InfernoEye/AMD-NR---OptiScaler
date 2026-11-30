@@ -53,8 +53,8 @@ def resolve(requested: str, compatible: tuple[str, ...]) -> tuple[str, Strategy]
         requested = max(supported, key=version_key)
     if requested in KNOWN_FORMATS:
         raise RuntimeUnavailable(
-            f"Daniel {requested} uses the NeuralHub host format, which is not yet "
-            "validated for this Linux HIP bridge. The launcher will not install "
+            f"Daniel {requested} NeuralHub cannot be installed on this Linux "
+            "HIP bridge yet. The launcher will not install "
             "it using the legacy pass-DLL method or silently downgrade.")
     if requested not in supported:
         raise RuntimeUnavailable(
