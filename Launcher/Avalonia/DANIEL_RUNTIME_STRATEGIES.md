@@ -203,16 +203,17 @@ Example **user opt-in build without root/system install** (requires Wine
 development dependencies already available on the host):
 
 \`\`\`sh
+# The previous wine source was already configured for single-arch
+# --enable-win64. A fresh clone avoids reusing that source's build objects.
 git clone --depth 1 --branch d2d1-dcomp-11.23 \
   https://github.com/giang17/wine.git \
-  "$HOME/neuralhub-wine-dcomp-src"
-cd "$HOME/neuralhub-wine-dcomp-src"
+  "$HOME/neuralhub-wine-dcomp-wow64-src"
 # The fork REQUIRES both PE architectures; --enable-win64 alone is
 # insufficient and produced syswow64/ntdll.dll c0000135 on the real host.
 # Use a clean, out-of-tree build and a separate installation location.
 mkdir -p "$HOME/neuralhub-wine-dcomp-wow64-build"
 cd "$HOME/neuralhub-wine-dcomp-wow64-build"
-"$HOME/neuralhub-wine-dcomp-src/configure" \\
+"$HOME/neuralhub-wine-dcomp-wow64-src/configure" \\
   --prefix="$HOME/.local/opt/wine-neuralhub-dcomp-wow64" \\
   --enable-archs=i386,x86_64
 make -j4
