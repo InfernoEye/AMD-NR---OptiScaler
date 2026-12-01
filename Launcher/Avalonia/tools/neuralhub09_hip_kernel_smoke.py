@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import struct
 import sys
 import tempfile
 
@@ -161,6 +162,51 @@ int main(int argc, char **argv) {
 """
 
 
+def normalize_code_object(path: Path, arch: str) -> str:
+    """Normalize our locally compiled kernel, never a proprietary host payload."""
+    arch = hip_gpu_arch.validate_arch(arch)
+    if not 4 <= path.stat().st_size <= 16 * 1024 * 1024:
+        raise ValueError("Compiled HIP code object exceeds inspection limits.")
+    data = path.read_bytes()
+    if data.startswith(b"\x7fELF"):
+        return "raw_elf"
+    magic = b"__CLANG_OFFLOAD_BUNDLE__"
+    if not data.startswith(magic):
+        raise ValueError("Unsupported HIP compiler output header: " + data[:32].hex())
+    cursor = len(magic)
+    if len(data) < cursor + 8:
+        raise ValueError("Truncated HIP offload bundle.")
+    count = struct.unpack_from("<Q", data, cursor)[0]
+    cursor += 8
+    if not 1 <= count <= 256:
+        raise ValueError("Invalid HIP offload bundle count.")
+    entries = []
+    for _ in range(count):
+        if cursor + 24 > len(data):
+            raise ValueError("Truncated HIP offload descriptor.")
+        offset, size, name_len = struct.unpack_from("<QQQ", data, cursor)
+        cursor += 24
+        if not 1 <= name_len <= 256 or cursor + name_len > len(data):
+            raise ValueError("Invalid HIP offload target length.")
+        target = data[cursor:cursor + name_len].decode("ascii")
+        cursor += name_len
+        entries.append((offset, size, target))
+    matches = []
+    for offset, size, target in entries:
+        if offset < cursor or offset + size > len(data):
+            raise ValueError("Invalid HIP offload payload extent.")
+        if target.startswith(("hip-", "hipv4-")) and target.split("--")[-1].split(":")[0] == arch:
+            payload = data[offset:offset + size]
+            if not payload.startswith(b"\x7fELF"):
+                raise ValueError("Matching HIP payload is not ELF.")
+            matches.append(payload)
+    if len(matches) != 1:
+        raise ValueError("Expected one HIP code object for " + arch +
+                         "; targets: " + ", ".join(t for _, _, t in entries))
+    path.write_bytes(matches[0])
+    return "clang_offload_bundle"
+
+
 def probe(proton: Path, package: Path | None, *, gpu_arch: str = "auto",
           native_hip: Path | None = None,
           hipcc: str = "hipcc", winegcc: str = "winegcc", timeout: int = 180) -> dict:
@@ -211,9 +257,7 @@ def probe(proton: Path, package: Path | None, *, gpu_arch: str = "auto",
         if kernel_build.returncode or not object_file.is_file():
             raise ValueError("HIP " + selected_arch + " code-object compilation failed: " +
                              (kernel_build.stdout + "\n" + kernel_build.stderr)[-3000:])
-        with object_file.open("rb") as stream:
-            if stream.read(4) != b"\x7fELF":
-                raise ValueError("hipcc did not emit an ELF HIP code object.")
+        code_object_format = normalize_code_object(object_file, selected_arch)
         wine_build = subprocess.run(
             [winegcc, "-b", "x86_64-w64-mingw32", "-m64", "-O2",
              str(guest), "-o", str(exe)],
@@ -273,6 +317,7 @@ def probe(proton: Path, package: Path | None, *, gpu_arch: str = "auto",
             "passed": passed, "status": "hip_kernel_passed" if passed else "hip_kernel_failed",
             "stage": stage, "returncode": finished.returncode,
             "gpu_arch": selected_arch,
+            "compiler_output_format": code_object_format,
             "gpu_pci": selection["pci"],
             "gpu_selection": selection["selection"],
             "windows_hip_module_launch": True,
