@@ -60,6 +60,24 @@ publisher's `data/index.ini` with `Models=HT, CC`, and copied the
 source into the vendor store under its SHA-256 filename. The copied DLL
 and original file both hashed
 `2bc19bc09a7b89dd44f73e2ac0108fcc586e2154bdd0830f242f4f040e28789f`.
+**Controlled model/config automation:** The Linux readiness report now
+checks the *original vendor-generated* `data/index.ini` and verifies
+the entire imported `nr-<sha256>.dll` against its declared SHA-256,
+file name, models and file version. This is read-only and skips unnecessary
+model downloads or imports when the vendor's existing data is valid.
+The always-visible **VERIFY IMPORT + CONFIGURE ISOLATED HIP** action
+requires a separate explicit configuration approval. It first verifies
+the vendor index and imported DLL, then uses the existing journaled,
+reversible `[Compute] Backend=HIP` editor in the isolated Proton
+prefix's `Danielblnc/NeuralHub/settings.ini`. It never rewrites the
+vendor's model index or invents a model path. It leaves game-local
+`neuralhub.ini`, installed games, Steam prefixes and Daniel 0.6
+unchanged; no proprietary NVIDIA model is silently downloaded.
+A previously created HIP recovery journal is preserved, rather than
+overwritten. The official manager remains responsible for importing
+user-owned NR DLLs, and real model weights are extracted on first
+in-game use.
+
 **The publisher states neural weights are extracted on first game start**:
 this verified import is not a GPU execution or neural-rendered-frame test.
 Working Daniel 0.6 installations and game folders are not changed by
