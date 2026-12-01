@@ -1995,7 +1995,15 @@ public sealed class MainWindow : Window
             "Only reviewed versions compatible with this AMDNR host are shown.",
             12, MutedBrush));
         var nativeRuntime = Button("USE NATIVE AMDNR (lmxxf)", true);
-        corePanel.Children.Add(nativeRuntime);
+        // Native is the default for a fresh host install.
+        var legacyInstall = Button("INSTALL DANIEL", true);
+        var legacyUpdate = Button("UPDATE / CHANGE DANIEL");
+        var legacyRemove = Button("REMOVE DANIEL");
+        var legacyActions = new WrapPanel { ItemSpacing = 8, LineSpacing = 8 };
+        legacyActions.Children.Add(legacyInstall);
+        legacyActions.Children.Add(legacyUpdate);
+        legacyActions.Children.Add(legacyRemove);
+        panel.Children.Add(legacyActions);
         var activeRuntimeStatus = Text(
             "Selected compute runtime: native AMDNR lmxxf", 13, ForegroundBrush);
         corePanel.Children.Add(activeRuntimeStatus);
@@ -2145,7 +2153,7 @@ public sealed class MainWindow : Window
         bool addonCatalogueLoaded = false;
         var actions = new WrapPanel { ItemSpacing = 10, LineSpacing = 8 };
         var install = Button("INSTALL AMDNR", true);
-        var uninstall = Button("UNINSTALL AMDNR");
+        var uninstall = Button("UNINSTALL ALL");
         var updateHost = Button("UPDATE / CHANGE VERSION", true);
         updateHost.IsVisible = false;
         var forceUninstall = Button("FORCE REMOVE AMDNR");
@@ -2183,7 +2191,7 @@ public sealed class MainWindow : Window
             Background = BackgroundBrush, Foreground = ForegroundBrush,
         };
         steamPanel.Children.Add(current);
-        var reviewOptions = Button("REVIEW STEAM OPTIONS");
+        var reviewOptions = Button("CHECK AGAIN");
         steamPanel.Children.Add(reviewOptions);
         var cleaned = Text("", 12, MutedBrush);
         steamPanel.Children.Add(cleaned);
@@ -2196,7 +2204,7 @@ public sealed class MainWindow : Window
             MinHeight = 48, Background = BackgroundBrush, Foreground = ForegroundBrush,
         };
         steamPanel.Children.Add(finalOptions);
-        var copy = Button("COPY FINAL OPTIONS", true);
+        var copy = Button("COPY REVIEWED", true);
         copy.IsEnabled = false;
         steamPanel.Children.Add(copy);
         var steamHelp = Text(
@@ -2257,15 +2265,14 @@ public sealed class MainWindow : Window
         Grid.SetColumn(modernCard, 1);
         columns.Children.Add(legacyCard);
         columns.Children.Add(modernCard);
-        _content.Children.Add(Panel(corePanel, new Thickness(16)));
-        _content.Children.Add(columns);
+
 
         var sharedSteam = new StackPanel { Spacing = 9 };
         sharedSteam.Children.Add(Text("STEAM LAUNCH OPTIONS  /  SHARED GAME INTEGRATION",
             16, AccentBrush, FontWeight.Bold));
         sharedSteam.Children.Add(steamHelp);
         sharedSteam.Children.Add(steamPanel);
-        _content.Children.Add(Panel(sharedSteam, new Thickness(16)));
+
 
         var sharedAddons = new StackPanel { Spacing = 10 };
         sharedAddons.Children.Add(Text("SHARED GAME ADD-ONS  /  LEGACY + NEURALHUB",
@@ -2286,7 +2293,16 @@ public sealed class MainWindow : Window
         sharedAddons.Children.Add(replaceAddonNow);
         sharedAddons.Children.Add(applyAddons);
         sharedAddons.Children.Add(addonFeedback);
-        _content.Children.Add(Panel(sharedAddons));
+        var top = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), ColumnSpacing = 16 };
+        var hostCard = Panel(corePanel, new Thickness(16));
+        var addonsCard = Panel(sharedAddons, new Thickness(16));
+        Grid.SetColumn(hostCard, 0);
+        Grid.SetColumn(addonsCard, 1);
+        top.Children.Add(hostCard);
+        top.Children.Add(addonsCard);
+        _content.Children.Add(top);
+        _content.Children.Add(columns);
+        _content.Children.Add(Panel(sharedSteam, new Thickness(16)));
 
         bool ready = false;
         bool rollbackReady = false;
@@ -2507,26 +2523,29 @@ public sealed class MainWindow : Window
                 item.Modified.Count > 0);
             bool removeFirst = selectedAddons.Any(x =>
                 x.Option.IsChecked != true && installedAddons.ContainsKey(x.Release.Asset));
-            install.IsEnabled = !busy && !migrationPending && RuntimeAvailable() &&
-                (bridgeInstalled ? addOnsSelected && !addonPreviewBusy &&
-                    (!addonHasBlockedConflicts || removeFirst) &&
-                    !addonRequiresReplacement &&
-                    (!removalModified || backupModifiedApproval.IsChecked == true) :
-                    (!conflicts || replaceApproval.IsChecked == true) &&
-                    (ready || compilerApproval.IsChecked == true));
+            install.IsEnabled = !busy && catalogLoaded && !migrationPending &&
+                !bridgeInstalled && NativeAvailable();
+            legacyInstall.IsEnabled = !busy && catalogLoaded && !migrationPending &&
+                legacyPicker.SelectedItem is string && (!bridgeInstalled || actualInstalledRuntime == "lmxxf");
+            legacyUpdate.IsEnabled = !busy && catalogLoaded && !migrationPending &&
+                bridgeInstalled && legacyPicker.SelectedItem is string;
+            legacyRemove.IsEnabled = !busy && catalogLoaded && !migrationPending &&
+                bridgeInstalled && actualInstalledRuntime is not null && actualInstalledRuntime != "lmxxf" &&
+                actualInstalledHost is not null && runtimeByHost.TryGetValue(actualInstalledHost, out var nativeOptions) &&
+                nativeOptions.Contains("lmxxf");
             replaceAddonNow.IsEnabled = !busy && addonCatalogueLoaded &&
                 !addonPreviewBusy && addonRequiresReplacement &&
                 (!addonHasBlockedConflicts || removeFirst) &&
                 (!removalModified || backupModifiedApproval.IsChecked == true);
-            updateHost.IsVisible = bridgeInstalled && catalogLoaded &&
-                actualInstalledHost is not null;
+            updateHost.IsVisible = true;
             chooseLatest.IsVisible = bridgeInstalled && catalogLoaded &&
                 actualInstalledHost is not null && actualInstalledHost != latestHost;
             chooseLatest.IsEnabled = !busy;
             bool versionChanged = actualInstalledHost != Host() || actualInstalledRuntime != Runtime();
             updateHost.IsEnabled = !busy && bridgeInstalled && catalogLoaded &&
-                RuntimeAvailable() && !migrationPending && versionChanged &&
-                ((ready && rollbackReady) || compilerApproval.IsChecked == true);
+                !migrationPending && actualInstalledHost != Host() &&
+                actualInstalledRuntime is not null &&
+                DisplayRuntimes(Host()).Contains(actualInstalledRuntime);
             uninstall.IsEnabled = !busy && bridgeInstalled;
             forceUninstall.IsEnabled = !busy && bridgeInstalled && confirmForce.IsChecked == true;
             refresh.IsEnabled = !busy;
@@ -2540,7 +2559,7 @@ public sealed class MainWindow : Window
                 !addonPreviewBusy && (!addonHasBlockedConflicts || removeFirst) &&
                 !addonRequiresReplacement &&
                 (!removalModified || backupModifiedApproval.IsChecked == true);
-            if (bridgeInstalled) install.Content = "APPLY ADD-ON CHANGES";
+            install.Content = "INSTALL AMDNR";
         }
 
         string steamReadStatus = "unavailable";
@@ -2693,8 +2712,7 @@ public sealed class MainWindow : Window
                     versionChanged && (!ready || !rollbackReady);
                 compilerApproval.IsVisible = needsHostPreparation;
                 compilerSource.IsVisible = needsHostPreparation;
-                install.Content = bridgeInstalled ? "INSTALL CHECKED ADD-ONS" :
-                    ready ? "INSTALL AMDNR" : "PREPARE & INSTALL AMDNR";
+                install.Content = "INSTALL AMDNR";
                 state.Text = bridgeInstalled
                     ? (actualInstalledHost == Host() && actualInstalledRuntime == Runtime()
                        ? "Linux ROCm Bridge installed; selected host is current."
@@ -2740,12 +2758,12 @@ public sealed class MainWindow : Window
                 feedback.Text = "This Daniel version cannot run on Linux yet. Choose a compatible version.";
                 return;
             }
-            if ((bridgeInstalled || addonsOnly) && !selectedAddons.Any(x =>
+            if (addonsOnly && !selectedAddons.Any(x =>
                     (x.Option.IsChecked == true) != installedAddons.ContainsKey(x.Release.Asset))) return;
             bool removeFirst = selectedAddons.Any(x =>
                 x.Option.IsChecked != true && installedAddons.ContainsKey(x.Release.Asset));
-            if (addonPreviewBusy || (addonHasBlockedConflicts && !removeFirst) ||
-                (addonRequiresReplacement && !approveReplacement))
+            if (addonsOnly && (addonPreviewBusy || (addonHasBlockedConflicts && !removeFirst) ||
+                (addonRequiresReplacement && !approveReplacement)))
             {
                 feedback.Text = "Review add-on file conflicts and approve safe backups first.";
                 return;
@@ -2791,6 +2809,13 @@ public sealed class MainWindow : Window
                     args.Add("--bridge-backup-and-replace");
                 var (exit, result) = await _backend.RunAsync(args);
                 if (exit != 0) throw new InvalidOperationException(result);
+                }
+                if (!addonsOnly)
+                {
+                    feedback.Text = "AMDNR and the selected runtime installed.";
+                    await Check();
+                    await LoadOptionalAddons();
+                    return;
                 }
                 var added = new List<string>();
                 var skipped = new List<string>();
@@ -2872,13 +2897,35 @@ public sealed class MainWindow : Window
             }
         }
 
-        install.Click += async (_, _) => await RunInstall();
+        async Task SelectTarget(string target, string? targetHost = null)
+        {
+            syncingInstalledRuntime = true;
+            try
+            {
+                if (targetHost is not null)
+                {
+                    hostPicker.SelectedItem = targetHost;
+                    runtimePicker.ItemsSource = DisplayRuntimes(targetHost);
+                    legacyPicker.ItemsSource = DisplayRuntimes(targetHost)
+                        .Where(x => x != "lmxxf" && x != "latest").ToArray();
+                }
+                runtimePicker.SelectedItem = target;
+            }
+            finally { syncingInstalledRuntime = false; }
+            await Check();
+        }
+        install.Click += async (_, _) =>
+        {
+            if (busy || bridgeInstalled || !NativeAvailable()) return;
+            await SelectTarget("lmxxf");
+            if (!bridgeInstalled) await RunInstall();
+        };
         applyAddons.Click += async (_, _) => await RunInstall(addonsOnly: true);
         chooseLatest.Click += (_, _) =>
         {
             if (catalogLoaded && !busy) hostPicker.SelectedItem = latestHost;
         };
-        updateHost.Click += async (_, _) =>
+        async Task SwitchSelectedPair()
         {
             if (_backend is null || busy || !bridgeInstalled || !RuntimeAvailable() ||
                 (actualInstalledHost == Host() && actualInstalledRuntime == Runtime())) return;
@@ -2939,6 +2986,34 @@ public sealed class MainWindow : Window
                 busy = false;
                 Buttons();
             }
+        }
+        updateHost.Click += async (_, _) =>
+        {
+            if (busy || actualInstalledRuntime is null ||
+                !DisplayRuntimes(Host()).Contains(actualInstalledRuntime)) return;
+            await SelectTarget(actualInstalledRuntime);
+            await SwitchSelectedPair();
+        };
+        async Task ApplyLegacy()
+        {
+            if (busy || legacyPicker.SelectedItem is not string target) return;
+            var targetHost = bridgeInstalled ? actualInstalledHost : Host();
+            if (targetHost is null || !DisplayRuntimes(targetHost).Contains(target))
+            {
+                feedback.Text = "Select a Daniel version compatible with the installed AMDNR host.";
+                return;
+            }
+            await SelectTarget(target, targetHost);
+            if (bridgeInstalled) await SwitchSelectedPair();
+            else await RunInstall();
+        }
+        legacyInstall.Click += async (_, _) => await ApplyLegacy();
+        legacyUpdate.Click += async (_, _) => await ApplyLegacy();
+        legacyRemove.Click += async (_, _) =>
+        {
+            if (busy || !bridgeInstalled || actualInstalledHost is null) return;
+            await SelectTarget("lmxxf", actualInstalledHost);
+            await SwitchSelectedPair();
         };
         hostPicker.SelectionChanged += async (_, _) =>
         {
@@ -3669,15 +3744,10 @@ public sealed class MainWindow : Window
         replaceApproval.IsCheckedChanged += (_, _) => Buttons();
         backupModifiedApproval.IsCheckedChanged += (_, _) => Buttons();
         refresh.Click += async (_, _) => { await Check(); await LoadOptionalAddons(); };
-        reviewOptions.Click += async (_, _) =>
-        {
-            if (steamReadStatus is "found" or "empty")
-                await PreviewSteam(current.Text ?? "");
-            else if (!string.IsNullOrWhiteSpace(current.Text))
-                await PreviewSteam(current.Text);
-            else
-                await PreviewSteam();
-        };
+        reviewOptions.Click += async (_, _) => await PreviewSteam();
+        var reviewManual = Button("REVIEW EDITED OPTIONS");
+        steamPanel.Children.Add(reviewManual);
+        reviewManual.Click += async (_, _) => await PreviewSteam(current.Text ?? "");
         copy.Click += async (_, _) =>
         {
             if (!string.IsNullOrWhiteSpace(finalText))
