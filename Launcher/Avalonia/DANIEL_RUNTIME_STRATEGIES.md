@@ -161,6 +161,40 @@ loopback. This is a practical path around the broken Wine compositor
 missing CDP target, and model import are still unverified on this AMD
 system. A real rendering frame from Daniel 0.9 is not yet demonstrated.
 
+## Dedicated NeuralHub 0.9 HIP7 bridge (no legacy packages)
+
+The publisher's NeuralHub 0.9 model import and actual HIP neural frames
+are separate from the already-working Daniel 0.6 runtime. Seven HIP
+entrypoints required by the 0.8 host were **already** present as typed
+forwards in `community_bridge.NEURALHUB_HIP_EXPORTS`. Re-adding them
+would not help. The obstacle was that the existing build route tied
+compilation to a legacy AMDNR host package, not the original 0.9 ABI.
+
+`tools/neuralhub09_hip7_bridge.py` now builds **only the three
+experimental HIP7 PE/Unix bridge components** from the checksum-pinned
+GPL-3.0+ AMDNR-Linux v0.3.7 source in a disposable extraction. The
+existing audited generator creates the seven forwards; the native
+ROCm/Wine bridge build runs only with explicit user approval. The
+output goes to a new dedicated cache folder named
+`neuralhub09-hip7-bridge-v1`, with SHA-256 receipts and inspection
+of the **actual compiled PE export table**. It does not stage a
+0.6 runtime, prepare older lmxxf runtime files, install game hooks or
+touch Steam prefixes. The separate source archive and original working
+runtime are not changed.
+
+```sh
+python3 Launcher/Avalonia/tools/neuralhub09_hip7_bridge.py --build --approve-build
+python3 Launcher/Avalonia/tools/neuralhub09_hip7_bridge.py --status
+```
+
+This step requires the host's Linux HIP7/ROCm development and Wine
+cross-compilation toolchain used by `linux/build.sh`. Missing
+dependencies produce a build failure and do not leave partial bridge
+artifacts installed. The resulting **function exports** do not
+establish that the original 0.9 host can find an `gfx1030` code
+object, allocate compatible textures, access an imported proprietary
+model or render frames. Those remain explicit blockers.
+
 ## NeuralHub 0.9 rendering: independent DirectComposition-implemented Wine
 
 **Cause rather than flags:** Under normal Proton the original 0.9 manager
