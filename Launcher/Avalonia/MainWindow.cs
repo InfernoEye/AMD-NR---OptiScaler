@@ -3094,8 +3094,8 @@ public sealed class MainWindow : Window
             neuralHubRunManager.IsEnabled = false;
             neuralHubSourceStatus.IsVisible = true;
             neuralHubSourceStatus.Text =
-                "Opening the original NeuralHub 0.9 through isolated Proton and X11. " +
-                "Use its built-in NVIDIA DLL importer; the manager session ends when its window closes.";
+                "Backing up the isolated WebView2 browser profile and opening NeuralHub 0.9 " +
+                "through Proton/X11. The imported NR model and index remain untouched.";
             try
             {
                 var (exit, raw) = await _backend.RunAsync(new[]
@@ -3103,6 +3103,7 @@ public sealed class MainWindow : Window
                     "--neuralhub-lab-manager",
                     "--neuralhub-native-cabinet", cabinet,
                     "--neuralhub-manager-x11",
+                    "--neuralhub-fresh-webview-profile",
                     "--neuralhub-approve-vendor-execution",
                     "--neuralhub-acknowledge-host-access",
                 });
