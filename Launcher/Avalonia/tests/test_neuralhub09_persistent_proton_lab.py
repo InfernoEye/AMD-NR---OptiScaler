@@ -414,5 +414,41 @@ class PersistentNeuralHubLabTests(unittest.TestCase):
         self.assertEqual(report["installer_or_neuralhub_success"], "not_inferred")
 
 
+    def test_webview_refresh_only_moves_isolated_browser_profile(self):
+        root = lab.lab_location()
+        profile = (root / "compatdata/pfx/drive_c/users/steamuser/AppData/Local" /
+                   "com.danielblnc.neuralhub/EBWebView")
+        profile.mkdir(parents=True)
+        (profile / "browser-state").write_bytes(b"old-browser-state")
+        vendor_data = (root / "compatdata/pfx/drive_c/users/steamuser/AppData/Local" /
+                       "Danielblnc/NeuralHub/data")
+        vendor_data.mkdir(parents=True)
+        (vendor_data / "index.ini").write_text("Models=HT, CC")
+        (vendor_data / "nr-source.dll").write_bytes(b"model-unchanged")
+        (root / lab.MARKER_NAME).write_text(json.dumps({"lab": lab.LAB_NAME}))
+        backup = lab.refresh_webview_profile(root)
+        self.assertIsNotNone(backup)
+        self.assertTrue(backup.name.startswith("EBWebView.backup-"))
+        self.assertEqual((backup / "browser-state").read_bytes(),
+                         b"old-browser-state")
+        self.assertFalse(profile.exists())
+        self.assertEqual((vendor_data / "index.ini").read_text(),
+                         "Models=HT, CC")
+        self.assertEqual((vendor_data / "nr-source.dll").read_bytes(),
+                         b"model-unchanged")
+        self.assertIsNone(lab.refresh_webview_profile(root))
+
+    def test_webview_refresh_rejects_symlinked_profile(self):
+        root = lab.lab_location()
+        profile = (root / "compatdata/pfx/drive_c/users/steamuser/AppData/Local" /
+                   "com.danielblnc.neuralhub/EBWebView")
+        profile.parent.mkdir(parents=True)
+        (root / lab.MARKER_NAME).write_text(json.dumps({"lab": lab.LAB_NAME}))
+        profile.symlink_to(self.home, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "symlinked"):
+            lab.refresh_webview_profile(root)
+        self.assertTrue(profile.is_symlink())
+
+
 if __name__ == "__main__":
     unittest.main()
