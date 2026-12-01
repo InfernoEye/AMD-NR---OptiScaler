@@ -352,6 +352,7 @@ def run_installed_manager(*, approved: bool = False,
                           force_x11: bool = False,
                           fresh_webview_profile: bool = False,
                           software_webview: bool = False,
+                          host_webview_software_switch: bool = False,
                           webview_debug_port: int | None = None,
                           webview_win7: bool = False) -> dict:
     """Run the real >0.6 NeuralHub vendor manager in its isolated Proton lab.
@@ -492,8 +493,19 @@ def run_installed_manager(*, approved: bool = False,
                   "Use a local Chrome/Chromium chrome://inspect/#devices "
                   "and close the manager when finished; inspect access "
                   "can control the vendor process.", file=sys.stderr, flush=True)
+        # Experimental WebView2 host-command-line route. This is passed to the
+        # original NeuralHub executable, NOT to the Proton runner. Tauri may
+        # ignore the switch; verify its presence on msedgewebview2.exe before
+        # concluding anything about GPU composition.
+        manager_command = [str(proton), "run", str(manager)]
+        if host_webview_software_switch:
+            manager_command.append("--edge-webview-switches=--disable-gpu")
+        print("NeuralHub WebView2 host switch: " +
+              ("enabled (experimental; verify in Chromium processes)" if
+               host_webview_software_switch else "disabled"),
+              file=sys.stderr, flush=True)
         run = _run_logged(
-            [str(proton), "run", str(manager)], env, root,
+            manager_command, env, root,
             "neuralhub09-manager.log", timeout)
     finally:
         try:
@@ -523,6 +535,7 @@ def run_installed_manager(*, approved: bool = False,
         "fresh_webview_profile": fresh_webview_profile,
         "webview_profile_cleared": webview_cleared,
         "software_webview": software_webview,
+        "host_webview_software_switch": host_webview_software_switch,
         "webview_win7_attempted": webview_win7,
         "webview_debug_port": webview_debug_port,
         "webview_debugging_is_local_and_privileged": webview_debug_port is not None,
