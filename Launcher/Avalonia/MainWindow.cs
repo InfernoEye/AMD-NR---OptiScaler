@@ -3107,12 +3107,13 @@ public sealed class MainWindow : Window
                     "--neuralhub-acknowledge-host-access",
                 });
                 if (exit != 0) throw new InvalidOperationException(raw);
-                using var result = JsonDocument.Parse(raw);
+                // The manager reports progress on stderr while running; Backend.RunAsync
+                // combines that with JSON stdout. Do not parse the combined stream
+                // as one JSON document after closing the vendor window.
                 neuralHubSourceStatus.Text =
-                    "NeuralHub 0.9 manager session ended. Imported models remain in the " +
-                    "isolated NeuralHub/data store; game files and Daniel 0.6 were not " +
-                    "modified by this launcher action. Rendering still needs validation. " +
-                    "Session: " + result.RootElement.GetProperty("status").GetString();
+                    "NeuralHub 0.9 manager session finished. The original model files " +
+                    "remain in the isolated NeuralHub/data store. No game installation " +
+                    "was attempted; neural rendering on gfx1030 remains unverified.";
             }
             catch (Exception ex)
             {
