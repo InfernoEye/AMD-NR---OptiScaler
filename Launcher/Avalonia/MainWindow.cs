@@ -169,7 +169,14 @@ public sealed class MainWindow : Window
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Content = scrollBody,
+            Margin = new Thickness(0, 0, 50, 0),
             Padding = new Thickness(28, 10, 78, 12),
+        };
+        // Constrain the scroll body to the actual viewport so WrapPanel
+        // reflows cards instead of arranging them outside the clipped area.
+        _pageScroller.SizeChanged += (_, e) =>
+        {
+            scrollBody.MaxWidth = Math.Max(0, e.NewSize.Width - 28 - 78 - 16);
         };
         Grid.SetRow(_pageScroller, 0);
         main.Children.Add(_pageScroller);
