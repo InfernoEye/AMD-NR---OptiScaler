@@ -1986,6 +1986,8 @@ public sealed class MainWindow : Window
             HorizontalAlignment = HorizontalAlignment.Stretch,
         };
         panel.Children.Add(legacyPicker);
+        var latestLegacy = Button("USE LATEST REVIEWED LEGACY DANIEL");
+        panel.Children.Add(latestLegacy);
         var selectedLegacyStatus = Text(
             "Native AMDNR lmxxf selected.", 12, MutedBrush);
         panel.Children.Add(selectedLegacyStatus);
@@ -2530,6 +2532,9 @@ public sealed class MainWindow : Window
             refresh.IsEnabled = !busy;
             hostPicker.IsEnabled = !busy && catalogLoaded;
             legacyPicker.IsEnabled = !busy && catalogLoaded;
+            latestLegacy.IsEnabled = !busy && catalogLoaded &&
+                runtimeByHost.TryGetValue(Host(), out var compatible) &&
+                compatible.Contains("latest");
             nativeRuntime.IsEnabled = !busy && catalogLoaded && NativeAvailable();
             applyAddons.IsEnabled = !busy && addonCatalogueLoaded && addOnsSelected &&
                 !addonPreviewBusy && (!addonHasBlockedConflicts || removeFirst) &&
@@ -3542,6 +3547,13 @@ public sealed class MainWindow : Window
         {
             if (busy || !catalogLoaded || !NativeAvailable()) return;
             runtimePicker.SelectedItem = "lmxxf";
+        };
+        latestLegacy.Click += (_, _) =>
+        {
+            if (busy || !catalogLoaded ||
+                !runtimeByHost.TryGetValue(Host(), out var allowed) ||
+                !allowed.Contains("latest")) return;
+            runtimePicker.SelectedItem = "latest";
         };
         runtimePicker.SelectionChanged += async (_, _) =>
         {
