@@ -270,13 +270,13 @@ def inspect(cache: Path | None = None) -> dict:
         "steps": steps,
         "missing": [step["id"] for step in steps if not step["available"]],
         "next_action": (
-            "Prepare original NeuralHub 0.9 setup through the launcher"
+            "Verified vendor model import; configure isolated HIP and validate first in-game GPU frame"
+            if vendor_import["verified"]
+            else "Prepare original NeuralHub 0.9 setup through the launcher"
             if not (official_verified or staged_setup)
             else "Find a compatible NR DLL in owned games through the launcher"
             if model is None
             else "Prepare and validate the experimental HIP7 bridge in the launcher"
             if not (bridge_verified or dedicated_verified)
-            else "Model import verified; first real in-game NeuralHub GPU rendering remains unverified"
-            if vendor_import["verified"]
             else "Open the publisher NeuralHub manager and import the owned NR DLL"),
     }
