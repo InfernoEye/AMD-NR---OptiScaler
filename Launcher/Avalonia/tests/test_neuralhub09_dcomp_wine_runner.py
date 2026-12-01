@@ -89,7 +89,7 @@ class DCompWineRunnerTests(unittest.TestCase):
             result = runner.run(
                 self.wine,self.cabinet,approved=True,
                 acknowledge_host_access=True)
-        self.assertEqual(result["status"],"dcomp_vendor_manager_exited")
+        self.assertEqual(result["status"],"dcomp_manager_exit_unverified")
         self.assertFalse(result["gui_window_verified"])
         self.assertFalse(result["vendor_model_import_verified"])
         self.assertEqual(calls[0][0][1:3],["winecfg","-v"])
@@ -169,6 +169,37 @@ class DCompWineRunnerTests(unittest.TestCase):
         self.assertFalse((Path(runner.location() / "pfx") /
                           self.src_manager.relative_to(self.src_prefix).parent /
                           "cabinet.dll").exists())
+
+    def test_inspect_clone_is_read_only_and_finds_vendor_logs(self):
+        cloned = runner.prepare_clone()
+        prefix = Path(cloned["prefix"])
+        old = self.src_manager.parent / "logs/manager.log"
+        old.parent.mkdir(parents=True, exist_ok=True)
+        old.write_text("source vendor log unchanged")
+        # A separate Wine can resolve a new Windows username.
+        other = prefix / "drive_c/users/forgottensin/AppData/Local/Danielblnc/NeuralHub/logs/manager.log"
+        other.parent.mkdir(parents=True)
+        other.write_text("new Windows user: WebView2 failed")
+        old_hash = runner._digest(self.src_manager)
+        with patch.object(runner, "_cmd") as wine:
+            result = runner.inspect_clone()
+            wine.assert_not_called()
+        self.assertEqual(result["status"], "dcomp_clone_read_only_diagnostics")
+        self.assertFalse(result["wine_window_verified"])
+        self.assertTrue(any("WebView2 failed" in x.get("vendor_manager_log_tail", "")
+                            for x in result["vendor_logs_by_windows_user"]))
+        self.assertEqual(runner._digest(self.src_manager), old_hash)
+        self.assertFalse(old.exists())
+
+    def test_inspect_clone_refuses_unknown_directory_without_exec(self):
+        root = runner.location()
+        root.mkdir(parents=True)
+        (root / "unrelated.txt").write_text("leave intact")
+        with patch.object(runner, "_cmd") as wine:
+            with self.assertRaisesRegex(ValueError, "Unmarked"):
+                runner.inspect_clone()
+            wine.assert_not_called()
+        self.assertTrue((root / "unrelated.txt").exists())
 
     def test_requires_express_consent_before_any_wine_or_copy(self):
         with patch.object(runner, "prepare_clone") as copier, patch.object(runner, "_cmd") as wine:
