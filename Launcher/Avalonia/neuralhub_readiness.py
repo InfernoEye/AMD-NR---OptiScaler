@@ -90,7 +90,7 @@ def inspect_vendor_model_import() -> dict:
         if not re.fullmatch(r"[a-f0-9]{64}", digest):
             return result
         if filename != f"nr-{digest}.dll" or not re.fullmatch(
-                r"[0-9]+(?:\\.[0-9]+){3}", version):
+                r"[0-9]+(?:\.[0-9]+){3}", version):
             return result
         models = [part.strip() for part in section.get("Models", "").split(",")]
         if not models or any(part not in ("HT", "CC") for part in models) or len(models) != len(set(models)):
