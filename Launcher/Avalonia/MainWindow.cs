@@ -2033,6 +2033,8 @@ public sealed class MainWindow : Window
             Foreground = ForegroundBrush, IsChecked = false,
         };
         panel.Children.Add(neuralHubManagerConsent);
+        var neuralHubOpenStore = Button("OPEN NEURALHUB 0.9 MODEL STORE");
+        panel.Children.Add(neuralHubOpenStore);
         var neuralHubInteropConsent = new CheckBox
         {
             Content = "I approve disposable D3D12/HIP texture and automatically selected AMD GPU kernel tests. " +
@@ -3022,6 +3024,41 @@ public sealed class MainWindow : Window
                 neuralHubOfficial.IsEnabled = true;
                 neuralHubLabImport.IsEnabled = true;
                 neuralHubSource.IsEnabled = true;
+            }
+        };
+        neuralHubOpenStore.Click += (_, _) =>
+        {
+            // The vendor-generated model index and imported DLLs live in this
+            // isolated Proton app directory. Never modify or synthesize them.
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            var store = Path.Combine(home, ".cache", "amdnr-linux",
+                "neuralhub09-webview-lab-v1", "compatdata", "pfx", "drive_c",
+                "users", "steamuser", "AppData", "Local", "Danielblnc",
+                "NeuralHub", "data");
+            if (!Directory.Exists(store))
+            {
+                neuralHubSourceStatus.IsVisible = true;
+                neuralHubSourceStatus.Text =
+                    "The original NeuralHub 0.9 model store does not exist yet. " +
+                    "Open NeuralHub and import your owned NR DLL first.";
+                return;
+            }
+            try
+            {
+                var info = new ProcessStartInfo
+                {
+                    FileName = "xdg-open",
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                };
+                info.ArgumentList.Add(store);
+                Process.Start(info)?.Dispose();
+            }
+            catch (Exception ex)
+            {
+                neuralHubSourceStatus.IsVisible = true;
+                neuralHubSourceStatus.Text =
+                    "Unable to open the existing NeuralHub model store: " + ex.Message;
             }
         };
         neuralHubRunManager.Click += async (_, _) =>
