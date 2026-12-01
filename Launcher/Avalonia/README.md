@@ -60,6 +60,18 @@ publisher's `data/index.ini` with `Models=HT, CC`, and copied the
 source into the vendor store under its SHA-256 filename. The copied DLL
 and original file both hashed
 `2bc19bc09a7b89dd44f73e2ac0108fcc586e2154bdd0830f242f4f040e28789f`.
+**Simplified NeuralHub UI:** The Install page now has a dedicated guided
+NeuralHub 0.9 card, independently of the currently selected legacy runtime:
+**1 CHECK MODEL STATUS** verifies only the official imported model;
+**2 VERIFY MODEL + CONFIGURE HIP** requests separate consent for the
+journaled isolated settings change; **3 OPEN NEURALHUB 0.9** requests
+separate consent to run the original manager through the verified
+Proton/X11 software-WebView path. Live status and next action stay visible.
+Source downloads, local model selection, recovery, model-store folder and
+GPU experiments are grouped in a collapsed **Advanced NeuralHub tools**
+section; select runtime 0.9.0 to expose its gated preparation controls.
+None of these guided steps enables an unverified game installation.
+
 **Controlled model/config automation:** The Linux readiness report now
 checks the *original vendor-generated* `data/index.ini` and verifies
 the entire imported `nr-<sha256>.dll` against its declared SHA-256,
