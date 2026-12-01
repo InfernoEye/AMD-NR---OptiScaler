@@ -1114,15 +1114,36 @@ def switch_proxy(exe: Path, approved: bool, proxy: str) -> dict:
     script = """
 import fcntl
 import json
+import os
 from pathlib import Path
 import sys
 from native_launcher.controller import Controller
 from native_launcher.steam import SteamGame
 
-root, directory, executable, proxy = sys.argv[1:]
+root, directory, executable, proxy, launcher_path = sys.argv[1:]
 folder = Path(directory).resolve()
 controller = Controller(Path(root))
 game = SteamGame("", folder.name, folder, Path(), folder, folder)
+# The upstream scanner treats every process with a game .exe argument as
+# Wine, including our Python CLI parent. Exclude only that verified parent.
+parent = os.getppid()
+proc = Path("/proc") / str(parent)
+try:
+    args = (proc / "cmdline").read_bytes().split(b"\\0")
+    is_launcher = (
+        (proc / "exe").resolve(strict=True) == Path(sys.executable).resolve(strict=True)
+        and len(args) > 2
+        and Path(os.fsdecode(args[1])).resolve() == Path(launcher_path).resolve()
+        and b"--bridge-switch-proxy" in args[2:]
+        and b"--approve-bridge-install" in args[2:]
+    )
+except (OSError, ValueError):
+    is_launcher = False
+if is_launcher:
+    original_running = controller.backend._running
+    def running_without_launcher(game_dir, *args, **kwargs):
+        return [pid for pid in original_running(game_dir, *args, **kwargs) if pid != parent]
+    controller.backend._running = running_without_launcher
 controller.data_dir.mkdir(parents=True, exist_ok=True)
 with (controller.data_dir / "operation.lock").open("a") as lock:
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -1141,10 +1162,12 @@ with (controller.data_dir / "operation.lock").open("a") as lock:
 """
     result = subprocess.run(
         [sys.executable, "-c", script, str(source_path()), str(folder),
-         str(exe.resolve()), proxy],
+         str(exe.resolve()), proxy, str(Path(__file__).with_name("amdnr_launcher.py").resolve())],
         cwd=manager.parent, text=True, capture_output=True, timeout=300, check=False)
     if result.returncode:
-        raise ValueError("Upstream proxy switch/recovery stopped: " + (result.stdout + result.stderr)[-3000:])
+        detail = result.stderr.strip().splitlines()
+        reason = detail[-1] if detail else result.stdout.strip()
+        raise ValueError("Upstream proxy switch/recovery stopped: " + reason[-1500:])
     if installed_proxy(exe) != proxy:
         raise ValueError("Proxy switch completed without a matching managed receipt; inspect recovery status.")
     return {"updated": True, "installed_proxy": proxy, "steam_modified": False}
