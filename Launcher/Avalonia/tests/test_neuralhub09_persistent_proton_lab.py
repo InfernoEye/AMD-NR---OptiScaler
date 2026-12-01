@@ -447,5 +447,34 @@ class PersistentNeuralHubLabTests(unittest.TestCase):
         self.assertTrue(profile.is_symlink())
 
 
+    def test_manager_host_webview_software_switch_is_opt_in(self):
+        root = lab.lab_location()
+        manager = (root / "compatdata/pfx/drive_c/users/steamuser/AppData/Local" /
+                   "Danielblnc/NeuralHub/NeuralHub.exe")
+        manager.parent.mkdir(parents=True)
+        manager.write_bytes(b"MZ" + b"manager")
+        (root / lab.MARKER_NAME).write_text(json.dumps({
+            "lab": lab.LAB_NAME, "installer_sha256": lab.KNOWN_LOCAL_SHA256,
+            "proton": str(self.proton)}))
+        calls = []
+        def execute(cmd, env, root, name, timeout):
+            calls.append((list(cmd), name))
+            return {"status": "exited", "returncode": 0,
+                    "wine_unimplemented_function_errors": []}
+        with (patch.object(lab, "_run_logged", side_effect=execute),
+              patch.object(lab, "inventory", return_value={})):
+            baseline = lab.run_installed_manager(
+                approved=True, acknowledge_host_access=True)
+            test = lab.run_installed_manager(
+                approved=True, acknowledge_host_access=True,
+                host_webview_software_switch=True)
+        self.assertNotIn("--edge-webview-switches=--disable-gpu", calls[0][0])
+        self.assertEqual(calls[1][0][-1], "--edge-webview-switches=--disable-gpu")
+        self.assertEqual(calls[1][0][2], str(manager))
+        self.assertFalse(baseline["host_webview_software_switch"])
+        self.assertTrue(test["host_webview_software_switch"])
+
+
+
 if __name__ == "__main__":
     unittest.main()
