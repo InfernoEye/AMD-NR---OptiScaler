@@ -163,13 +163,13 @@ public sealed class MainWindow : Window
         // It guarantees the final controls can scroll well above the window edge.
         var scrollBody = new StackPanel { Spacing = 0 };
         scrollBody.Children.Add(_content);
-        scrollBody.Children.Add(new Border { Height = 140, IsHitTestVisible = false });
+        scrollBody.Children.Add(new Border { Height = 40, IsHitTestVisible = false });
         _pageScroller = new ScrollViewer
         {
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Content = scrollBody,
-            Padding = new Thickness(28, 10, 28, 12),
+            Padding = new Thickness(28, 10, 78, 12),
         };
         Grid.SetRow(_pageScroller, 0);
         main.Children.Add(_pageScroller);
