@@ -3094,8 +3094,8 @@ public sealed class MainWindow : Window
             neuralHubRunManager.IsEnabled = false;
             neuralHubSourceStatus.IsVisible = true;
             neuralHubSourceStatus.Text =
-                "Backing up the isolated WebView2 browser profile and opening NeuralHub 0.9 " +
-                "through Proton/X11. The imported NR model and index remain untouched.";
+                "Clearing only the isolated WebView2 browser profile (no backup) and opening " +
+                "NeuralHub 0.9 through Proton/X11. Imported NR model and index remain untouched.";
             try
             {
                 var (exit, raw) = await _backend.RunAsync(new[]
