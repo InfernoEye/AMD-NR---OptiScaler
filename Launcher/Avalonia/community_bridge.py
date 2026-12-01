@@ -603,7 +603,7 @@ def apply_current_amdnr_pin(src: Path, host: str = DEFAULT_HOST_VERSION) -> bool
     return True
 
 
-# NeuralHub's HIP compute path requires these seven additional public HIP 7
+# NeuralHub's HIP compute path requires these eight additional public HIP 7
 # entrypoints. The reviewed upstream generator already creates a typed Windows
 # export, a Wine unix-call descriptor, and a native dlsym forward for every API
 # entry. Extend that generator in our private extracted v0.3.7 copy only.
@@ -622,6 +622,9 @@ NEURALHUB_HIP_EXPORTS = (
      'size_t height, hipStream_t stream', 'ptr int64 long int64 int64 ptr'),
     ('hipMemsetD16Async', 'hipDeviceptr_t dst, unsigned short value, size_t count, '
      'hipStream_t stream', 'ptr long int64 ptr'),
+    ('hipModuleOccupancyMaxActiveBlocksPerMultiprocessor',
+     'int *numBlocks, hipFunction_t f, int blockSize, size_t dynSharedMemPerBlk',
+     'ptr ptr long int64'),
 )
 # Exact v0.3.7 line: reject changed generator interfaces rather than injecting
 # an unreviewed API layout into a newer HIP or Wine implementation.
@@ -634,7 +637,7 @@ _HIP_GENERATOR_SENTINEL = '    # AMDNR launcher reviewed NeuralHub HIP 7 forward
 
 
 def apply_neuralhub_hip_exports(src: Path) -> bool:
-    """Add the seven audited HIP call-throughs; never patch unknown bridge code.
+    """Add the eight audited HIP call-throughs; never patch unknown bridge code.
 
     Forwarding directly to Linux HIP uses existing upstream typed Wine
     boundaries. The user's installed HIP runtime determines whether exports
