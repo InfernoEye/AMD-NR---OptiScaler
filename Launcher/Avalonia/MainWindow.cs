@@ -1963,7 +1963,20 @@ public sealed class MainWindow : Window
             SelectedItem = "0.3.5.8.29",
             HorizontalAlignment = HorizontalAlignment.Left, MinWidth = 210,
         };
-        corePanel.Children.Add(hostPicker);
+        var proxyPicker = new ComboBox
+        {
+            ItemsSource = new[] { "auto", "winmm.dll", "version.dll", "dbghelp.dll", "wininet.dll", "winhttp.dll" },
+            SelectedItem = "auto", MinWidth = 160,
+        };
+        var proxyRow = new WrapPanel { ItemSpacing = 12, LineSpacing = 8 };
+        proxyRow.Children.Add(hostPicker);
+        proxyRow.Children.Add(Text("PROXY DLL", 12, AccentBrush, FontWeight.Bold));
+        proxyRow.Children.Add(proxyPicker);
+        var applyProxy = Button("CHANGE PROXY");
+        proxyRow.Children.Add(applyProxy);
+        corePanel.Children.Add(proxyRow);
+        var proxyStatus = Text("Auto selects a free supported proxy. DXGI/D3D12 are reserved by the bridge; ASI requires a separate loader.", 12, MutedBrush);
+        corePanel.Children.Add(proxyStatus);
         var installedVersion = Text("Checking installed AMDNR host…", 12, MutedBrush);
         corePanel.Children.Add(installedVersion);
         var updateHint = Text("", 12, AccentBrush);
@@ -2314,6 +2327,8 @@ public sealed class MainWindow : Window
         bool installationSynced = false;
         string? actualInstalledHost = null;
         string? actualInstalledRuntime = null;
+        string? actualInstalledProxy = null;
+        bool proxySynced = false;
         async Task LoadHosts()
         {
             if (_backend is null) return;
@@ -2470,6 +2485,10 @@ public sealed class MainWindow : Window
             forceUninstall.IsEnabled = !busy && bridgeInstalled && confirmForce.IsChecked == true;
             refresh.IsEnabled = !busy;
             hostPicker.IsEnabled = !busy && catalogLoaded;
+            proxyPicker.IsEnabled = !busy && catalogLoaded;
+            applyProxy.IsEnabled = !busy && bridgeInstalled && !migrationPending &&
+                actualInstalledProxy is not null && proxyPicker.SelectedItem is string chosenProxy &&
+                chosenProxy != "auto" && chosenProxy != actualInstalledProxy;
             legacyPicker.IsEnabled = !busy && catalogLoaded;
             latestLegacy.IsEnabled = !busy && catalogLoaded &&
                 runtimeByHost.TryGetValue(Host(), out var compatible) &&
@@ -2586,6 +2605,15 @@ public sealed class MainWindow : Window
                     rollbackState.ValueKind == JsonValueKind.True;
                 actualInstalledHost = root.TryGetProperty("installed_host_version", out var savedHost) &&
                     savedHost.ValueKind == JsonValueKind.String ? savedHost.GetString() : null;
+                actualInstalledProxy = root.TryGetProperty("installed_proxy", out var savedProxy) &&
+                    savedProxy.ValueKind == JsonValueKind.String ? savedProxy.GetString() : null;
+                if (!proxySynced && actualInstalledProxy is not null)
+                {
+                    proxySynced = true;
+                    proxyPicker.SelectedItem = actualInstalledProxy;
+                }
+                proxyStatus.Text = bridgeInstalled ? "Installed proxy: " + (actualInstalledProxy ?? "unknown") +
+                    ". The bridge wrapper manages Wine overrides." : "Auto selects a free supported proxy.";
                 actualInstalledRuntime = root.TryGetProperty("installed_runtime", out var savedRuntime) &&
                     savedRuntime.ValueKind == JsonValueKind.String ? savedRuntime.GetString() : null;
                 if (bridgeInstalled && !installationSynced && catalogLoaded)
@@ -2716,7 +2744,7 @@ public sealed class MainWindow : Window
                 {
                     "--bridge-install", "--approve-bridge-install",
                     "--bridge-runtime", Runtime(), "--bridge-host-version", Host(),
-                    "--exe", gameExe,
+                    "--exe", gameExe, "--bridge-proxy", proxyPicker.SelectedItem as string ?? "auto",
                 };
                 if (conflicts && replaceApproval.IsChecked == true)
                     args.Add("--bridge-backup-and-replace");
@@ -2816,6 +2844,26 @@ public sealed class MainWindow : Window
             finally { syncingInstalledRuntime = false; }
             await Check();
         }
+        proxyPicker.SelectionChanged += (_, _) => Buttons();
+        applyProxy.Click += async (_, _) =>
+        {
+            if (busy || !bridgeInstalled || proxyPicker.SelectedItem is not string chosen || chosen == "auto") return;
+            busy = true;
+            Buttons();
+            try
+            {
+                var (exit, raw) = await _backend.RunAsync(new[]
+                {
+                    "--bridge-switch-proxy", "--approve-bridge-install", "--exe", gameExe,
+                    "--bridge-proxy", chosen
+                });
+                if (exit != 0) throw new InvalidOperationException(raw);
+                feedback.Text = "Managed proxy changed to " + chosen + ". Steam wrapper unchanged.";
+                await Check();
+            }
+            catch (Exception ex) { feedback.Text = "Proxy change stopped: " + ex.Message; await Check(); }
+            finally { busy = false; Buttons(); }
+        };
         install.Click += async (_, _) =>
         {
             if (busy || bridgeInstalled || !NativeAvailable()) return;
