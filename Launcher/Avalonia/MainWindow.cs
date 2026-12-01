@@ -2033,6 +2033,15 @@ public sealed class MainWindow : Window
             Foreground = ForegroundBrush, IsChecked = false,
         };
         panel.Children.Add(neuralHubManagerConsent);
+        var neuralHubVerifyAndHip = Button("VERIFY IMPORT + CONFIGURE ISOLATED HIP");
+        panel.Children.Add(neuralHubVerifyAndHip);
+        var neuralHubHipConsent = new CheckBox
+        {
+            Content = "I approve a journaled [Compute] Backend=HIP change in the isolated " +
+                      "NeuralHub 0.9 prefix only. No game or Daniel 0.6 settings are changed.",
+            Foreground = ForegroundBrush, IsChecked = false,
+        };
+        panel.Children.Add(neuralHubHipConsent);
         var neuralHubOpenStore = Button("OPEN NEURALHUB 0.9 MODEL STORE");
         panel.Children.Add(neuralHubOpenStore);
         var neuralHubInteropConsent = new CheckBox
@@ -2489,8 +2498,10 @@ public sealed class MainWindow : Window
                             (Has("owned_nr_model_available") ? "staged" + versionText : "missing") +
                             " · HIP7 bridge: " +
                             (Has("experimental_hip7_package_verified") ? "verified files" : "missing") +
-                            "\nStill blocked: proprietary model import and actual NeuralHub 0.9 " +
-                            "GPU rendering under Proton. None of these cached files enables Install.";
+                            "\nVendor model import: " +
+                            (Has("vendor_model_import_verified") ? "SHA-256 verified" : "not verified") +
+                            " · GPU frames: unverified" +
+                            "\nNeuralHub 0.9 game installation remains blocked until its GPU runtime is validated.";
                     }
                     catch (Exception ex)
                     {
@@ -3024,6 +3035,59 @@ public sealed class MainWindow : Window
                 neuralHubOfficial.IsEnabled = true;
                 neuralHubLabImport.IsEnabled = true;
                 neuralHubSource.IsEnabled = true;
+            }
+        };
+        neuralHubVerifyAndHip.Click += async (_, _) =>
+        {
+            if (busy || _backend is null) return;
+            if (neuralHubHipConsent.IsChecked != true)
+            {
+                neuralHubSourceStatus.IsVisible = true;
+                neuralHubSourceStatus.Text =
+                    "Approve the isolated NeuralHub HIP configuration change first.";
+                return;
+            }
+            busy = true;
+            neuralHubVerifyAndHip.IsEnabled = false;
+            neuralHubSourceStatus.IsVisible = true;
+            neuralHubSourceStatus.Text =
+                "Checking the official imported NR index and DLL SHA-256 before changing HIP settings…";
+            try
+            {
+                var (checkExit, checkRaw) = await _backend.RunAsync(
+                    new[] { "--neuralhub-readiness-json" });
+                if (checkExit != 0) throw new InvalidOperationException(checkRaw);
+                using var checkedReport = JsonDocument.Parse(checkRaw);
+                if (!checkedReport.RootElement.GetProperty("vendor_model_import_verified").GetBoolean())
+                {
+                    neuralHubSourceStatus.Text =
+                        "The official NeuralHub data/index.ini and imported NR DLL could not be " +
+                        "verified. Open the genuine manager and import your owned NR model; " +
+                        "no HIP configuration was changed.";
+                    return;
+                }
+                var (configExit, configRaw) = await _backend.RunAsync(new[]
+                {
+                    "--neuralhub-lab-hip-config", "--neuralhub-approve-vendor-execution",
+                });
+                if (configExit != 0) throw new InvalidOperationException(configRaw);
+                using var configured = JsonDocument.Parse(configRaw);
+                var outcome = configured.RootElement.GetProperty("changed").GetBoolean();
+                neuralHubSourceStatus.Text =
+                    "Verified publisher-imported NR model and index. Isolated [Compute] Backend=HIP " +
+                    (outcome ? "configured with a recovery journal." :
+                     "was already set to HIP.") +
+                    " No game files were changed; first NeuralHub neural-rendered frame remains unverified.";
+            }
+            catch (Exception ex)
+            {
+                neuralHubSourceStatus.Text =
+                    "Model verification or isolated HIP configuration failed: " + ex.Message;
+            }
+            finally
+            {
+                busy = false;
+                neuralHubVerifyAndHip.IsEnabled = true;
             }
         };
         neuralHubOpenStore.Click += (_, _) =>
