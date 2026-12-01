@@ -59,11 +59,11 @@ class NeuralHub09DedicatedHip7Tests(unittest.TestCase):
                   "architecture": "x86_64", "exports": list(hub.EXPECTED)})):
             result = hub.build(approved=True)
             self.assertTrue(result["ready"])
-            self.assertEqual(result["status"], "abi_exports_verified")
+            self.assertEqual(result["status"], "dedicated_hip7_compiled")
             self.assertFalse(result["neural_rendered_frames_verified"])
             self.assertFalse(result["model_import_verified"])
             second = hub.build(approved=True)
-            self.assertEqual(second["status"], "abi_exports_verified")
+            self.assertEqual(second["status"], "already_verified")
 
         files = {path.name for path in hub.destination().iterdir()}
         self.assertEqual(files, {*hub.BINARIES, hub.RECEIPT})
