@@ -15,18 +15,20 @@ PE architecture and required decompression exports. No Wine rebuild or
 system-wide overrides are involved. The process stays active until the user
 closes NeuralHub; the UI remains responsive.
 
-**Repeated white-window recovery:** Since a new `EBWebView` profile rendered
-correctly but a subsequent run was white again, the Avalonia **OPEN
-NEURALHUB 0.9** action now passes `--neuralhub-fresh-webview-profile`
-on each launch. The Python backend first requires the isolated lab marker,
-checks NeuralHub/WebView2 are not running, refuses symlinks, and moves
-only that `EBWebView` directory to a unique timestamped
-`EBWebView.backup-*` sibling. The manager then regenerates its browser
-profile. Backups are retained for manual restoration; repeated launches
-consume disk space until old browser backups are manually removed.
+**Repeated white-window recovery:** The Avalonia **OPEN NEURALHUB 0.9**
+action passes `--neuralhub-fresh-webview-profile` before each manager
+launch. At the user's request the helper now **deletes only** the isolated
+`com.danielblnc.neuralhub/EBWebView` browser profile instead of backing
+it up. This also discards browser-local preferences and sessions.
+The helper validates the lab marker, rejects symlink redirection, and
+refuses cleanup while a NeuralHub/WebView2 process is running.
+It does not delete the vendor's distinct
+`Danielblnc/NeuralHub/data` model store, host DLL, or any game files.
 The standalone CLI remains opt-in: add
 `--neuralhub-fresh-webview-profile` to an existing manager command.
-Do not reset browser state while the original manager is running.
+Browser-profile clearing fixed a manual launch once but did not yet
+reliably fix the Avalonia white window; do not treat it as a guaranteed
+WebView2 graphics workaround.
 
 The model-store shortcut opens only the existing
 `~/.cache/amdnr-linux/neuralhub09-webview-lab-v1/compatdata/pfx/drive_c/users/steamuser/AppData/Local/Danielblnc/NeuralHub/data`
