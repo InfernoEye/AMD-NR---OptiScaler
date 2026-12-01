@@ -2903,6 +2903,8 @@ def main() -> int:
                         help="Show reviewed AMDNR host versions and allowed runtime combinations")
     parser.add_argument("--bridge-host-version", type=str, default=None,
                         help="Choose a reviewed AMDNR host version for prepare, install or update")
+    parser.add_argument("--bridge-proxy", choices=("auto", "winmm.dll", "version.dll", "dbghelp.dll", "wininet.dll", "winhttp.dll"), default="auto", help="Choose the reviewed Linux bridge proxy")
+    parser.add_argument("--bridge-switch-proxy", action="store_true", help="Switch the managed proxy without reinstalling the runtime")
     parser.add_argument("--bridge-update", action="store_true",
                         help="Update or downgrade an existing managed bridge to a prepared reviewed host")
     parser.add_argument("--bridge-steam-preview-json", action="store_true",
@@ -3025,7 +3027,7 @@ def main() -> int:
     if args.bridge_experimental_hip7 and args.bridge_prepare is None and not (
             args.bridge_status_json or args.bridge_install):
         parser.error("--bridge-experimental-hip7 requires --bridge-prepare, --bridge-status-json or --bridge-install")
-    if args.bridge_discover_json or args.bridge_status_json or args.bridge_hosts_json or args.bridge_steam_preview_json or args.bridge_check_updates_json or args.bridge_prepare is not None or args.bridge_install or args.bridge_update or args.bridge_remove or args.bridge_recover_migration:
+    if args.bridge_discover_json or args.bridge_status_json or args.bridge_hosts_json or args.bridge_steam_preview_json or args.bridge_check_updates_json or args.bridge_prepare is not None or args.bridge_install or args.bridge_update or args.bridge_switch_proxy or args.bridge_remove or args.bridge_recover_migration:
         try:
             import community_bridge
             if args.bridge_discover_json:
@@ -3060,7 +3062,9 @@ def main() -> int:
                     result = community_bridge.install(args.exe, args.approve_bridge_install, args.bridge_runtime,
                                                       replace_existing=args.bridge_backup_and_replace,
                                                       host=args.bridge_host_version or community_bridge.DEFAULT_HOST_VERSION,
-                                                      experimental_hip7=args.bridge_experimental_hip7)
+                                                      experimental_hip7=args.bridge_experimental_hip7, proxy=args.bridge_proxy)
+                elif args.bridge_switch_proxy:
+                    result = community_bridge.switch_proxy(args.exe, args.approve_bridge_install, args.bridge_proxy)
                 elif args.bridge_update:
                     result = community_bridge.switch_version(
                         args.exe, args.approve_bridge_install, args.bridge_runtime,
