@@ -738,7 +738,10 @@ class BridgeTests(unittest.TestCase):
         self.assertTrue(bridge.apply_neuralhub_hip_exports(src))
         patched = script.read_text(encoding="utf-8")
         compile(patched, str(script), "exec")
-        self.assertEqual(len(bridge.NEURALHUB_HIP_EXPORTS), 7)
+        self.assertEqual(len(bridge.NEURALHUB_HIP_EXPORTS), 8)
+        self.assertIn(('hipModuleOccupancyMaxActiveBlocksPerMultiprocessor',
+                       'int *numBlocks, hipFunction_t f, int blockSize, size_t dynSharedMemPerBlk',
+                       'ptr ptr long int64'), bridge.NEURALHUB_HIP_EXPORTS)
         # ROCm declares a struct tag, not a hipResourceViewDesc typedef.
         create = next(args for name, args, _ in bridge.NEURALHUB_HIP_EXPORTS
                       if name == "hipCreateTextureObject")
