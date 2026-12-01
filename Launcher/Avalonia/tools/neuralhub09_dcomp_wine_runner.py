@@ -177,6 +177,91 @@ def _cmd(command: list[str], env: dict, cwd: Path, log: Path,
             "output_tail": tail[-3500:]}
 
 
+def inspect_clone() -> dict:
+    """Read-only evidence from the isolated DComp clone; never launch Wine.
+
+    Include the real publisher manager logs for every Windows user (a
+    non-Proton Wine server can choose a different Windows username), not
+    just the original steamuser path copied from Proton. Do not recurse
+    through WebView2 caches or expose credential-bearing browser files.
+    """
+    root = location()
+    _assert_dir(root)
+    marker = root / MARKER
+    if marker.is_symlink() or not marker.is_file():
+        raise ValueError("Unmarked DComp lab; refusing to inspect unknown files.")
+    receipt = json.loads(marker.read_text(encoding="utf-8"))
+    if receipt.get("lab") != CLONE_NAME:
+        raise ValueError("Unexpected DComp lab marker.")
+    prefix = root / "pfx"
+    _assert_dir(prefix)
+    users = prefix / "drive_c/users"
+    _assert_dir(users)
+    original_manager = prefix / receipt["manager_relative_path"]
+    if not original_manager.is_file() or original_manager.is_symlink():
+        raise ValueError("DComp clone's original manager is missing.")
+    managers = []
+    for user in sorted(users.iterdir()):
+        if user.is_symlink() or not user.is_dir():
+            continue
+        base = user / "AppData/Local/Danielblnc/NeuralHub"
+        log = base / "logs/manager.log"
+        record = {"windows_user": user.name,
+                  "manager_exe_present": (base / "neuralhub.exe").is_file()}
+        if log.is_file() and not log.is_symlink():
+            with log.open("rb") as stream:
+                stream.seek(max(0, log.stat().st_size - 24000))
+                data = stream.read().decode("utf-8", errors="replace")
+            record.update({"vendor_manager_log": str(log),
+                           "vendor_manager_log_bytes": log.stat().st_size,
+                           "vendor_manager_log_mtime_ns": log.stat().st_mtime_ns,
+                           "vendor_manager_log_tail": data[-6500:]})
+        else:
+            record["vendor_manager_log"] = None
+        managers.append(record)
+    crash_reports = []
+    for user in sorted(users.iterdir()):
+        if user.is_symlink() or not user.is_dir():
+            continue
+        local = user / "AppData/Local"
+        if not local.is_dir() or local.is_symlink():
+            continue
+        for app in local.iterdir():
+            if (app.is_symlink() or not app.is_dir() or
+                    "neuralhub" not in app.name.casefold()):
+                continue
+            folder = app / "EBWebView/Crashpad/reports"
+            if not folder.is_dir() or folder.is_symlink():
+                continue
+            reports = []
+            for item in folder.iterdir():
+                if item.is_file() and not item.is_symlink() and item.suffix == ".dmp":
+                    reports.append((item.stat().st_mtime_ns, item.name))
+            for timestamp, name in sorted(reports, reverse=True)[:5]:
+                crash_reports.append({"windows_user": user.name,
+                                      "file": name, "mtime_ns": timestamp})
+    run_log = root / "logs/neuralhub-dcomp-manager.log"
+    if run_log.is_file() and not run_log.is_symlink():
+        with run_log.open("rb") as stream:
+            stream.seek(max(0, run_log.stat().st_size - 12000))
+            raw = stream.read().decode("utf-8", errors="replace")
+        launcher_log = {"path": str(run_log), "bytes": run_log.stat().st_size,
+                        "tail": raw[-4000:]}
+    else:
+        launcher_log = {"path": str(run_log), "exists": False}
+    return {
+        "status": "dcomp_clone_read_only_diagnostics",
+        "prefix": str(prefix),
+        "wine_window_verified": False,
+        "vendor_logs_by_windows_user": managers,
+        "webview_crash_reports": crash_reports[:12],
+        "wine_launcher_log": launcher_log,
+        "next_action": ("If original steamuser log has not changed and another "
+                        "Windows user folder has appeared, investigate Wine "
+                        "username mapping; otherwise inspect WebView2 failures."),
+    }
+
+
 def run(wine: Path, cabinet: Path, *, approved=False,
         acknowledge_host_access=False, timeout=1800,
         manager_windows="win11") -> dict:
@@ -282,7 +367,10 @@ def run(wine: Path, cabinet: Path, *, approved=False,
                 "steam_prefix_modified_by_launcher": False,
             }
         return {
-            "status": "dcomp_vendor_manager_exited" if (
+            # Exit code 0 means only that Wine's launcher returned 0.
+            # A silent launcher exit with no UI must never be reported
+            # as a successful vendor manager session.
+            "status": "dcomp_manager_exit_unverified" if (
                 run_report["status"] == "exited" and
                 run_report["exit_code"] == 0
             ) else "dcomp_vendor_manager_failed",
@@ -290,6 +378,7 @@ def run(wine: Path, cabinet: Path, *, approved=False,
             "webview_windows": "win8 from isolated source prefix",
             "wine_runner": str(runner), "clone": clone,
             "manager": run_report,
+            "read_only_diagnostics": inspect_clone(),
             "gui_window_verified": False,
             "vendor_model_import_verified": False,
             "neuralhub_rendering_verified": False,
@@ -305,9 +394,11 @@ def run(wine: Path, cabinet: Path, *, approved=False,
 
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--wine", type=Path, required=True,
+    p.add_argument("--inspect", action="store_true",
+                   help="Read-only diagnostics for prior isolated patched Wine run; no vendor execution")
+    p.add_argument("--wine", type=Path,
                    help="Path to 'wine' built separately from giang17/wine D2D1-DComp fork")
-    p.add_argument("--cabinet", type=Path, required=True,
+    p.add_argument("--cabinet", type=Path,
                    help="Owned 64-bit Microsoft Windows System32/cabinet.dll")
     p.add_argument("--manager-windows", choices=("win10", "win11"), default="win11")
     p.add_argument("--approve-vendor-execution", action="store_true")
@@ -315,10 +406,15 @@ def main() -> int:
     p.add_argument("--timeout", type=int, default=1800)
     args = p.parse_args()
     try:
-        report = run(args.wine,args.cabinet,
-                     approved=args.approve_vendor_execution,
-                     acknowledge_host_access=args.acknowledge_host_access,
-                     timeout=args.timeout,manager_windows=args.manager_windows)
+        if args.inspect:
+            report = inspect_clone()
+        else:
+            if args.wine is None or args.cabinet is None:
+                p.error("Normal launch requires both --wine and --cabinet.")
+            report = run(args.wine,args.cabinet,
+                         approved=args.approve_vendor_execution,
+                         acknowledge_host_access=args.acknowledge_host_access,
+                         timeout=args.timeout,manager_windows=args.manager_windows)
     except KeyboardInterrupt:
         # A GUI run normally blocks until the window closes. Ctrl+C is
         # intentional user cancellation, not evidence that the manager
@@ -331,7 +427,9 @@ def main() -> int:
     except (ValueError, OSError, json.JSONDecodeError) as error:
         report={"status":"dcomp_wine_error","error":str(error)}
     print(json.dumps(report,ensure_ascii=False))
-    return 0 if report.get("status") == "dcomp_vendor_manager_exited" else 1
+    return 0 if report.get("status") in (
+        "dcomp_manager_exit_unverified",
+        "dcomp_clone_read_only_diagnostics") else 1
 
 
 if __name__ == "__main__":
