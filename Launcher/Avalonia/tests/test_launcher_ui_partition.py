@@ -1,0 +1,51 @@
+"""Regression guards for the split Linux runtime-family UI.
+
+These source-contract checks complement the Avalonia build and backend safety
+tests. They catch accidental reintroduction of newer versions in the legacy
+selector or coupling optional add-on operations to bridge installation.
+"""
+import unittest
+from pathlib import Path
+
+
+WINDOW = Path(__file__).resolve().parents[1] / "MainWindow.cs"
+
+
+class RuntimeFamilyUiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.ui = WINDOW.read_text(encoding="utf-8")
+
+    def test_legacy_selector_does_not_append_neuralhub_versions(self):
+        self.assertIn('new Version(0, 6, 0)', self.ui)
+        self.assertIn('Version.TryParse(x, out var parsed)', self.ui)
+        self.assertNotIn('newerRuntimeChoices', self.ui)
+        self.assertIn('LEGACY NEURAL RUNTIME  /  0.6.0 AND OLDER', self.ui)
+
+    def test_neuralhub_has_independent_selector_and_controls(self):
+        self.assertIn('new[] { "0.8.0", "0.9.0" }', self.ui)
+        self.assertIn('neuralVersionPicker.SelectionChanged', self.ui)
+        self.assertIn('neuralHubCard.IsVisible = is09;', self.ui)
+        self.assertIn('neuralHubAdvancedExpander.IsVisible = is09;', self.ui)
+        self.assertIn('In-game NeuralHub rendering: NOT VERIFIED', self.ui)
+
+    def test_shared_addons_do_not_implicitly_install_legacy_bridge(self):
+        self.assertIn('SHARED GAME ADD-ONS  /  LEGACY + NEURALHUB', self.ui)
+        self.assertIn('RunInstall(addonsOnly: true)', self.ui)
+        self.assertIn('if (!addonsOnly && !bridgeInstalled)', self.ui)
+        self.assertIn('if (!addonsOnly && !RuntimeAvailable())', self.ui)
+        self.assertIn('PreviewComponentAsync(', self.ui)
+        self.assertIn('InstallComponentAsync(', self.ui)
+        self.assertIn('RemoveComponentAsync(', self.ui)
+        self.assertIn('backupModifiedApproval.IsChecked', self.ui)
+
+    def test_shared_catalog_is_still_the_existing_component_catalog(self):
+        self.assertIn('await _backend.ComponentsAsync()', self.ui)
+        self.assertIn('await _backend.InstalledComponentsAsync(gameExe)', self.ui)
+        self.assertIn('addonHasBlockedConflicts', self.ui)
+        self.assertIn('replaceAddonNow.Click +=', self.ui)
+        self.assertIn('ShowExtensions()', self.ui)
+
+
+if __name__ == "__main__":
+    unittest.main()
