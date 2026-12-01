@@ -2869,6 +2869,8 @@ def main() -> int:
                         help="Use a user-owned x64 Windows cabinet.dll only for the isolated NeuralHub manager, to bypass missing Wine CreateDecompressor; removed after exit")
     parser.add_argument("--neuralhub-manager-x11", action="store_true",
                         help="Run the original NeuralHub manager through Wine's X11 display backend to avoid a blank WebView2 window; requires DISPLAY")
+    parser.add_argument("--neuralhub-fresh-webview-profile", action="store_true",
+                        help="Back up and refresh only the isolated manager's EBWebView browser profile before launching it")
     parser.add_argument("--neuralhub-webview-software", action="store_true",
                         help="Disable WebView2 Chromium GPU compositing for a blank white NeuralHub manager window, in isolated lab only")
     parser.add_argument("--neuralhub-webview-debug-port", type=int, metavar="PORT",
@@ -2983,6 +2985,7 @@ def main() -> int:
                     acknowledge_host_access=args.neuralhub_acknowledge_host_access,
                     native_cabinet=args.neuralhub_native_cabinet,
                     force_x11=args.neuralhub_manager_x11,
+                    fresh_webview_profile=args.neuralhub_fresh_webview_profile,
                     software_webview=args.neuralhub_webview_software,
                     webview_debug_port=args.neuralhub_webview_debug_port,
                     webview_win7=args.neuralhub_webview_win7)
