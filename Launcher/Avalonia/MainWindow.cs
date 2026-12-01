@@ -3581,11 +3581,11 @@ public sealed class MainWindow : Window
                 neuralHubReadiness.Text =
                     "Official setup: " + (Verified("official_setup_verified") ? "verified" : "missing") +
                     " · host: " + (Verified("staged_host_available") ? "staged" : "missing") +
-                    "\\nImported NR model: " + (Verified("vendor_model_import_verified") ?
+                    "\nImported NR model: " + (Verified("vendor_model_import_verified") ?
                         "verified" : "not verified") +
                     " · HIP7 package: " +
                     (Verified("experimental_hip7_package_verified") ? "verified files" : "missing") +
-                    "\\nIn-game NeuralHub rendering: NOT VERIFIED (installation blocked).";
+                    "\nIn-game NeuralHub rendering: NOT VERIFIED (installation blocked).";
             }
             catch (Exception ex)
             {
