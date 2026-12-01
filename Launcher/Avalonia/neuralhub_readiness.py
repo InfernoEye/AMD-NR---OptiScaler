@@ -16,6 +16,7 @@ import community_bridge
 import neuralhub_nr_input as nr
 import neuralhub_runtime_source as hub
 from tools import neuralhub_hip_bundle_inventory as bundles
+from tools import neuralhub09_hip7_bridge as dedicated_hip7
 
 MAX_ITEMS = 128
 MAX_RECEIPT_BYTES = 64 * 1024
@@ -152,6 +153,8 @@ def inspect(cache: Path | None = None) -> dict:
         and community_bridge.package_is_ready(
             package, "lmxxf", community_bridge.DEFAULT_HOST_VERSION)
     )
+    dedicated_report = dedicated_hip7.status(cache=root)
+    dedicated_verified = dedicated_report["ready"]
     steps = [
         {"id": "official_setup", "available": official_verified or staged_setup,
          "description": "Original publisher NeuralHub 0.9 setup, pinned by SHA-256"},
@@ -162,8 +165,10 @@ def inspect(cache: Path | None = None) -> dict:
          "description": "Host contains original AMD HIP code objects for listed targets; not executed"},
         {"id": "owned_nr_input", "available": model is not None,
          "description": "User-owned, x64, versioned nvngx_dlssnr.dll, not yet imported"},
-        {"id": "experimental_hip7_bridge", "available": bridge_verified,
-         "description": "Verified experimental bridge files, hardware functionality unverified"},
+        {"id": "experimental_hip7_bridge",
+         "available": bridge_verified or dedicated_verified,
+         "description": ("Original dedicated NeuralHub 0.9 experimental PE/Unix HIP7 bridge; "
+                         "actual HIP GPU execution unverified")},
         {"id": "vendor_model_import", "available": False,
          "description": "NeuralHub vendor's actual model import and data index not validated"},
         {"id": "gpu_rendering", "available": False,
@@ -183,6 +188,9 @@ def inspect(cache: Path | None = None) -> dict:
         "owned_nr_model_file_version": model["file_version"] if model else None,
         "cc_model_source_eligible": model["cc_model_eligible"] if model else False,
         "experimental_hip7_package_verified": bridge_verified,
+        "neuralhub_dedicated_hip7_bridge_verified": dedicated_verified,
+        "neuralhub_dedicated_hip7_bridge_location": (
+            dedicated_report.get("location") if dedicated_verified else None),
         "real_gpu_execution_verified": False,
         "neuralhub_09_rendering_verified": False,
         "steps": steps,
@@ -193,6 +201,6 @@ def inspect(cache: Path | None = None) -> dict:
             else "Find a compatible NR DLL in owned games through the launcher"
             if model is None
             else "Prepare and validate the experimental HIP7 bridge in the launcher"
-            if not bridge_verified
+            if not (bridge_verified or dedicated_verified)
             else "NeuralHub model import and live GPU rendering remain unsupported"),
     }
