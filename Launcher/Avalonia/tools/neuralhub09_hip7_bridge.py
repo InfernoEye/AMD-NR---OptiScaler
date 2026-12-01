@@ -106,7 +106,7 @@ def build(*, approved: bool = False) -> dict:
     if dest.exists():
         existing = status()
         if existing["ready"]:
-            return {"status": "already_verified", **existing}
+            return {**existing, "status": "already_verified"}
         raise ValueError("Unverified HIP7 output exists; refusing overwrite. Inspect it manually.")
     base = bridge.cache_dir()
     base.mkdir(parents=True, exist_ok=True)
@@ -157,7 +157,7 @@ def build(*, approved: bool = False) -> dict:
     if not validated["ready"]:
         raise ValueError("Locally compiled HIP7 binary failed post-build verification: " +
                          str(validated.get("error", validated["status"])))
-    return {"status": "dedicated_hip7_compiled", **validated}
+    return {**validated, "status": "dedicated_hip7_compiled"}
 
 
 def main() -> int:
