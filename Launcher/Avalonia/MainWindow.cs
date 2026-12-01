@@ -2272,15 +2272,12 @@ public sealed class MainWindow : Window
         neuralPanel.Children.Add(neuralVersionPicker);
         var neural08Notice = Text(
             "NeuralHub 0.8.0 is not yet validated on Linux. No automatic game " +
-            "installation is available. Shared add-ons are managed below.",
+            "installation is available. Shared add-ons are managed in the Add-ons section above.",
             13, MutedBrush);
         neuralPanel.Children.Add(neural08Notice);
         neuralPanel.Children.Add(neuralHubReadiness);
         neuralPanel.Children.Add(neuralHubCard);
         neuralPanel.Children.Add(neuralHubAdvancedExpander);
-        var neuralExtensions = Button("OTHER ADD-ONS / EXTENSIONS");
-        neuralExtensions.Click += (_, _) => ShowExtensions();
-        neuralPanel.Children.Add(neuralExtensions);
 
         var columns = new Grid
         {
