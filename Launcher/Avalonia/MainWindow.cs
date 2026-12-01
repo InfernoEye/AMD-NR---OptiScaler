@@ -169,7 +169,7 @@ public sealed class MainWindow : Window
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Content = scrollBody,
-            Margin = new Thickness(0, 0, 50, 0),
+            Margin = new Thickness(0, 0, 25, 0),
             Padding = new Thickness(28, 10, 78, 12),
         };
         // Constrain the scroll body to the actual viewport so WrapPanel
