@@ -49,11 +49,21 @@ class RuntimeFamilyUiTests(unittest.TestCase):
         self.assertIn('RemoveComponentAsync(', self.ui)
         self.assertIn('backupModifiedApproval.IsChecked', self.ui)
 
+    def test_addon_apply_is_single_stable_action(self):
+        page = self.ui.split("private void AddGameInstallPanel", 1)[1]
+        page = page.split("private void ShowLegacyInstall", 1)[0]
+        self.assertEqual(page.count('Button("APPLY CHANGES", true)'), 1)
+        self.assertNotIn("replaceAddonNow", page)
+        self.assertNotIn("ReviewPendingAddons", page)
+        self.assertIn("toggle.IsCheckedChanged += (_, _) => Buttons();", page)
+        self.assertIn("backupModified: previous.Modified.Count > 0", page)
+        self.assertIn("replaceConflicts: replacement", page)
+
     def test_shared_catalog_is_still_the_existing_component_catalog(self):
         self.assertIn('await _backend.ComponentsAsync()', self.ui)
         self.assertIn('await _backend.InstalledComponentsAsync(gameExe)', self.ui)
-        self.assertIn('addonHasBlockedConflicts', self.ui)
-        self.assertIn('replaceAddonNow.Click +=', self.ui)
+        self.assertIn('preview.ManagedConflicts.Count > 0', self.ui)
+        self.assertIn('replaceConflicts: replacement', self.ui)
         self.assertIn('ShowExtensions()', self.ui)
 
 
