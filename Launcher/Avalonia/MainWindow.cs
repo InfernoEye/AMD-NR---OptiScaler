@@ -2024,9 +2024,15 @@ public sealed class MainWindow : Window
         var neuralHubRunSetup = Button("RUN OFFICIAL SETUP IN ISOLATED PROTON");
         neuralHubRunSetup.IsVisible = false;
         panel.Children.Add(neuralHubRunSetup);
-        var neuralHubRunManager = Button("OPEN OFFICIAL NEURALHUB 0.9 TO IMPORT MODEL");
-        neuralHubRunManager.IsVisible = false;
+        var neuralHubRunManager = Button("OPEN NEURALHUB 0.9 (ISOLATED PROTON)");
         panel.Children.Add(neuralHubRunManager);
+        var neuralHubManagerConsent = new CheckBox
+        {
+            Content = "I approve running the original NeuralHub manager under Proton. " +
+                      "Wine is not a security sandbox and can access host files.",
+            Foreground = ForegroundBrush, IsChecked = false,
+        };
+        panel.Children.Add(neuralHubManagerConsent);
         var neuralHubInteropConsent = new CheckBox
         {
             Content = "I approve disposable D3D12/HIP texture and automatically selected AMD GPU kernel tests. " +
@@ -3021,38 +3027,60 @@ public sealed class MainWindow : Window
         neuralHubRunManager.Click += async (_, _) =>
         {
             if (busy || _backend is null) return;
-            if (neuralHubLabConsent.IsChecked != true)
+            if (neuralHubManagerConsent.IsChecked != true)
             {
+                neuralHubSourceStatus.IsVisible = true;
                 neuralHubSourceStatus.Text =
-                    "Approve original publisher execution and Wine host-file access above " +
-                    "before opening NeuralHub in its isolated Proton prefix.";
+                    "Approve original NeuralHub execution and Wine host-file access above first.";
                 return;
             }
+            // This is the combination that displayed the genuine Tauri/WebView2 UI
+            // and allowed the publisher's NR DLL import on Linux: owned cabinet.dll
+            // plus Wine's X11/XWayland presentation. Do not silently drop either.
+            if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DISPLAY")))
+            {
+                neuralHubSourceStatus.IsVisible = true;
+                neuralHubSourceStatus.Text =
+                    "NeuralHub's verified Linux UI path needs an X11/XWayland DISPLAY.";
+                return;
+            }
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            var usualCabinet = Path.Combine(home, "Pobrane", "cabinet.dll");
+            var cabinet = File.Exists(usualCabinet)
+                ? usualCabinet
+                : await PickFileAsync(
+                    "Select your own x64 Windows cabinet.dll (required for NeuralHub 0.9)",
+                    new FilePickerFileType("Windows cabinet.dll")
+                    { Patterns = new[] { "cabinet.dll" } });
+            if (string.IsNullOrWhiteSpace(cabinet)) return;
             busy = true;
             neuralHubRunManager.IsEnabled = false;
+            neuralHubSourceStatus.IsVisible = true;
             neuralHubSourceStatus.Text =
-                "Opening the original NeuralHub manager in its isolated Proton prefix. " +
-                "Use its own Import action with an owned nvngx_dlssnr.dll; do not install into a game.";
+                "Opening the original NeuralHub 0.9 through isolated Proton and X11. " +
+                "Use its built-in NVIDIA DLL importer; the manager session ends when its window closes.";
             try
             {
                 var (exit, raw) = await _backend.RunAsync(new[]
                 {
                     "--neuralhub-lab-manager",
+                    "--neuralhub-native-cabinet", cabinet,
+                    "--neuralhub-manager-x11",
                     "--neuralhub-approve-vendor-execution",
                     "--neuralhub-acknowledge-host-access",
                 });
                 if (exit != 0) throw new InvalidOperationException(raw);
                 using var result = JsonDocument.Parse(raw);
                 neuralHubSourceStatus.Text =
-                    "The original NeuralHub manager session finished in the separate Proton " +
-                    "lab. The vendor import/model index has NOT been independently verified; " +
-                    "in-game rendering remains unverified. Report: " +
-                    result.RootElement.GetProperty("status").GetString();
+                    "NeuralHub 0.9 manager session ended. Imported models remain in the " +
+                    "isolated NeuralHub/data store; game files and Daniel 0.6 were not " +
+                    "modified by this launcher action. Rendering still needs validation. " +
+                    "Session: " + result.RootElement.GetProperty("status").GetString();
             }
             catch (Exception ex)
             {
                 neuralHubSourceStatus.Text =
-                    "NeuralHub manager did not complete successfully in isolated Proton: " + ex.Message;
+                    "Isolated NeuralHub manager launch failed: " + ex.Message;
             }
             finally
             {
@@ -3220,7 +3248,6 @@ public sealed class MainWindow : Window
             neuralHubOfficial.IsVisible = isNeuralHub09;
             neuralHubLabConsent.IsVisible = isNeuralHub09;
             neuralHubRunSetup.IsVisible = isNeuralHub09;
-            neuralHubRunManager.IsVisible = isNeuralHub09;
             neuralHubLabImport.IsVisible = isNeuralHub09;
             neuralHubRestoreHip.IsVisible = isNeuralHub09;
             neuralHubInteropConsent.IsVisible = isNeuralHub09;
