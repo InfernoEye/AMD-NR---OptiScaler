@@ -34,21 +34,22 @@ MAX_RECEIPT = 16000
 EXPECTED = tuple(name for name, _, _ in bridge.NEURALHUB_HIP_EXPORTS)
 
 
-def destination() -> Path:
-    return bridge.cache_dir() / NAME
+def destination(cache: Path | None = None) -> Path:
+    return Path(cache) / NAME if cache is not None else bridge.cache_dir() / NAME
 
 
-def _safe_destination(path: Path) -> None:
+def _safe_destination(path: Path, cache: Path | None = None) -> None:
     if path.is_symlink() or path.parent.is_symlink():
         raise ValueError("Refusing symlinked destination or parent.")
-    if not path.absolute().is_relative_to(bridge.cache_dir().absolute()):
+    expected = Path(cache) if cache is not None else bridge.cache_dir()
+    if not path.absolute().is_relative_to(expected.absolute()):
         raise ValueError("Refusing output outside the NeuralHub experimental cache.")
 
 
-def status() -> dict:
+def status(cache: Path | None = None) -> dict:
     """Verify all bytes and seven actual PE exports; no code execution."""
-    dest = destination()
-    _safe_destination(dest)
+    dest = destination(cache)
+    _safe_destination(dest, cache)
     marker = dest / RECEIPT
     if (dest.is_symlink() or not dest.is_dir() or marker.is_symlink()
             or not marker.is_file() or marker.stat().st_size > MAX_RECEIPT):
