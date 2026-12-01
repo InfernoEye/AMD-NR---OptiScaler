@@ -26,6 +26,18 @@ It does not delete the vendor's distinct
 `Danielblnc/NeuralHub/data` model store, host DLL, or any game files.
 The standalone CLI remains opt-in: add
 `--neuralhub-fresh-webview-profile` to an existing manager command.
+
+**WebView2 graphics flag diagnostic (opt-in):** add
+`--neuralhub-host-webview-disable-gpu` to a terminal manager launch to
+append `--edge-webview-switches=--disable-gpu` *after* the real
+`neuralhub.exe` argument to Proton's `run` command. This tests a
+WebView2 host-command-line mechanism rather than the environment-variable
+mechanism that did not produce visible Chromium flags in the reported lab.
+Confirm with `/proc/<pid>/cmdline` that `msedgewebview2.exe` actually
+contains `--disable-gpu`: the vendor app or WebView2 may ignore this
+option, and passing it is not proof of software rendering. No vendor
+binary, Wine runner, model files or game prefix are changed.
+
 Browser-profile clearing fixed a manual launch once but did not yet
 reliably fix the Avalonia white window; do not treat it as a guaranteed
 WebView2 graphics workaround.
