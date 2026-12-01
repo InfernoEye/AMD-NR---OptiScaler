@@ -3094,8 +3094,9 @@ public sealed class MainWindow : Window
             neuralHubRunManager.IsEnabled = false;
             neuralHubSourceStatus.IsVisible = true;
             neuralHubSourceStatus.Text =
-                "Clearing only the isolated WebView2 browser profile (no backup) and opening " +
-                "NeuralHub 0.9 through Proton/X11. Imported NR model and index remain untouched.";
+                "Opening NeuralHub 0.9 through Proton/X11 with the verified WebView2 " +
+                "disable-GPU switch and a fresh browser profile (no backup). " +
+                "Imported NR model and index remain untouched.";
             try
             {
                 var (exit, raw) = await _backend.RunAsync(new[]
@@ -3104,6 +3105,7 @@ public sealed class MainWindow : Window
                     "--neuralhub-native-cabinet", cabinet,
                     "--neuralhub-manager-x11",
                     "--neuralhub-fresh-webview-profile",
+                    "--neuralhub-host-webview-disable-gpu",
                     "--neuralhub-approve-vendor-execution",
                     "--neuralhub-acknowledge-host-access",
                 });
