@@ -414,7 +414,7 @@ class PersistentNeuralHubLabTests(unittest.TestCase):
         self.assertEqual(report["installer_or_neuralhub_success"], "not_inferred")
 
 
-    def test_webview_refresh_only_moves_isolated_browser_profile(self):
+    def test_webview_refresh_deletes_only_isolated_browser_profile(self):
         root = lab.lab_location()
         profile = (root / "compatdata/pfx/drive_c/users/steamuser/AppData/Local" /
                    "com.danielblnc.neuralhub/EBWebView")
@@ -426,17 +426,14 @@ class PersistentNeuralHubLabTests(unittest.TestCase):
         (vendor_data / "index.ini").write_text("Models=HT, CC")
         (vendor_data / "nr-source.dll").write_bytes(b"model-unchanged")
         (root / lab.MARKER_NAME).write_text(json.dumps({"lab": lab.LAB_NAME}))
-        backup = lab.refresh_webview_profile(root)
-        self.assertIsNotNone(backup)
-        self.assertTrue(backup.name.startswith("EBWebView.backup-"))
-        self.assertEqual((backup / "browser-state").read_bytes(),
-                         b"old-browser-state")
+        self.assertTrue(lab.refresh_webview_profile(root))
         self.assertFalse(profile.exists())
+        self.assertEqual(list(profile.parent.glob("EBWebView.backup-*")), [])
         self.assertEqual((vendor_data / "index.ini").read_text(),
                          "Models=HT, CC")
         self.assertEqual((vendor_data / "nr-source.dll").read_bytes(),
                          b"model-unchanged")
-        self.assertIsNone(lab.refresh_webview_profile(root))
+        self.assertFalse(lab.refresh_webview_profile(root))
 
     def test_webview_refresh_rejects_symlinked_profile(self):
         root = lab.lab_location()
