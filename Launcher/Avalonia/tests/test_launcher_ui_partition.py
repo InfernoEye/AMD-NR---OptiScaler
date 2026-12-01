@@ -20,7 +20,10 @@ class RuntimeFamilyUiTests(unittest.TestCase):
         self.assertIn('new Version(0, 6, 0)', self.ui)
         self.assertIn('Version.TryParse(x, out var parsed)', self.ui)
         self.assertNotIn('newerRuntimeChoices', self.ui)
-        self.assertIn('LEGACY NEURAL RUNTIME  /  0.6.0 AND OLDER', self.ui)
+        self.assertIn('LEGACY DANIEL  /  0.6.0 AND OLDER', self.ui)
+        self.assertIn('AMDNR / OPTISCALER  ·  SHARED GAME HOST', self.ui)
+        self.assertIn('USE NATIVE AMDNR (lmxxf)', self.ui)
+        self.assertIn('.Where(x => x != "lmxxf" && x != "latest")', self.ui)
 
     def test_neuralhub_has_independent_selector_and_controls(self):
         self.assertIn('new[] { "0.8.0", "0.9.0" }', self.ui)
@@ -28,6 +31,13 @@ class RuntimeFamilyUiTests(unittest.TestCase):
         self.assertIn('neuralHubCard.IsVisible = is09;', self.ui)
         self.assertIn('neuralHubAdvancedExpander.IsVisible = is09;', self.ui)
         self.assertIn('In-game NeuralHub rendering: NOT VERIFIED', self.ui)
+
+    def test_shared_steam_options_are_preloadable_and_not_legacy_only(self):
+        self.assertIn('STEAM LAUNCH OPTIONS  /  SHARED GAME INTEGRATION', self.ui)
+        self.assertIn('_ = PreviewSteam();', self.ui)
+        self.assertIn('string steamReadStatus = "unavailable";', self.ui)
+        self.assertIn('copy.IsEnabled = bridgeInstalled', self.ui)
+        self.assertIn('composeStatus == "already_configured"', self.ui)
 
     def test_shared_addons_do_not_implicitly_install_legacy_bridge(self):
         self.assertIn('SHARED GAME ADD-ONS  /  LEGACY + NEURALHUB', self.ui)
