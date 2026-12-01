@@ -60,24 +60,40 @@ publisher's `data/index.ini` with `Models=HT, CC`, and copied the
 source into the vendor store under its SHA-256 filename. The copied DLL
 and original file both hashed
 `2bc19bc09a7b89dd44f73e2ac0108fcc586e2154bdd0830f242f4f040e28789f`.
-**Simplified NeuralHub UI:** The Install page now has a dedicated guided
-NeuralHub 0.9 card, independently of the currently selected legacy runtime:
-**1 CHECK MODEL STATUS** verifies only the official imported model;
-**2 VERIFY MODEL + CONFIGURE HIP** requests separate consent for the
-journaled isolated settings change; **3 OPEN NEURALHUB 0.9** requests
-separate consent to run the original manager through the verified
-Proton/X11 software-WebView path. Live status and next action stay visible.
-Source downloads, local model selection, recovery, model-store folder and
-GPU experiments are grouped in a collapsed **Advanced NeuralHub tools**
-section; select runtime 0.9.0 to expose its gated preparation controls.
-None of these guided steps enables an unverified game installation.
+**Split runtime-family UI (2026-12-01):** The per-game Linux setup
+is presented in two columns:
+
+- **Legacy AMDNR (left):** reviewed AMDNR/OptiScaler host and Daniel
+  `lmxxf`, `latest` (where the reviewed catalogue permits it), and
+  versioned Daniel runtimes up to and including **0.6.0**. The Linux
+  bridge's prepare/install/update/uninstall, recovery, Steam option review,
+  and compiler approvals retain their existing gates.
+- **NeuralHub (right):** a *separate* version selector for 0.8.0 and
+  0.9.0. Version 0.9.0 offers **1 CHECK MODEL STATUS**,
+  **2 VERIFY MODEL + CONFIGURE HIP**, and **3 OPEN NEURALHUB 0.9**,
+  with the existing explicit consents and a collapsed Advanced section.
+  Version 0.8.0 is informational until its isolated Linux workflow is
+  implemented and tested. Neither version can be installed into a game
+  through the unvalidated GPU path.
+
+The original per-game optional-component catalog is now in a
+**Shared game add-ons — Legacy + NeuralHub** section below both columns.
+It continues to use the exact same managed component registry, release
+verification, conflict previews, ownership checks, and recovery-backup
+approvals. Its independent **APPLY SHARED ADD-ON CHANGES** action does
+**not** call the legacy Linux bridge install or alter either runtime.
+Components may be managed for a NeuralHub-targeted game without
+selecting or installing legacy Daniel; this does **not** establish that a
+particular add-on will work with NeuralHub's unvalidated rendering
+backend. The separate Extensions page remains reachable from both sides,
+including its own model preparation and additional components.
 
 **Controlled model/config automation:** The Linux readiness report now
 checks the *original vendor-generated* `data/index.ini` and verifies
 the entire imported `nr-<sha256>.dll` against its declared SHA-256,
 file name, models and file version. This is read-only and skips unnecessary
 model downloads or imports when the vendor's existing data is valid.
-The always-visible **VERIFY IMPORT + CONFIGURE ISOLATED HIP** action
+The NeuralHub 0.9 **VERIFY MODEL + CONFIGURE HIP** action
 requires a separate explicit configuration approval. It first verifies
 the vendor index and imported DLL, then uses the existing journaled,
 reversible `[Compute] Backend=HIP` editor in the isolated Proton
