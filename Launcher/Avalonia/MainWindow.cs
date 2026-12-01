@@ -161,7 +161,14 @@ public sealed class MainWindow : Window
         Grid.SetColumn(main, 1);
         // The trailing spacer is real scroll content, not ScrollViewer padding.
         // It guarantees the final controls can scroll well above the window edge.
-        var scrollBody = new StackPanel { Spacing = 0 };
+        // Insets belong to the content, not the scroll viewer: keep the
+        // vertical scrollbar at the workspace's right edge.
+        const double leftInset = 28, rightInset = 103, scrollbarReserve = 16;
+        var scrollBody = new StackPanel
+        {
+            Spacing = 0,
+            Margin = new Thickness(leftInset, 10, rightInset, 12),
+        };
         scrollBody.Children.Add(_content);
         scrollBody.Children.Add(new Border { Height = 40, IsHitTestVisible = false });
         _pageScroller = new ScrollViewer
@@ -169,14 +176,13 @@ public sealed class MainWindow : Window
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Content = scrollBody,
-            Margin = new Thickness(0, 0, 25, 0),
-            Padding = new Thickness(28, 10, 78, 12),
+            Padding = new Thickness(0),
         };
         // Constrain the scroll body to the actual viewport so WrapPanel
         // reflows cards instead of arranging them outside the clipped area.
         _pageScroller.SizeChanged += (_, e) =>
         {
-            scrollBody.MaxWidth = Math.Max(0, e.NewSize.Width - 28 - 78 - 16);
+            scrollBody.MaxWidth = Math.Max(0, e.NewSize.Width - leftInset - rightInset - scrollbarReserve);
         };
         Grid.SetRow(_pageScroller, 0);
         main.Children.Add(_pageScroller);
