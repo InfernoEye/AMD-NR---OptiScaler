@@ -85,6 +85,38 @@ HOST_SPECS = {
                    "lmxxf": (LMXXF_VERSION, LMXXF_SHA256)},
 }
 DEFAULT_HOST_VERSION = HOST_VERSION
+BRIDGE_PROXIES = ("auto", "winmm.dll", "version.dll", "dbghelp.dll", "wininet.dll", "winhttp.dll")
+
+
+def validate_proxy(proxy: str) -> str:
+    if proxy not in BRIDGE_PROXIES:
+        raise ValueError("Unsupported Linux bridge proxy: " + repr(proxy))
+    return proxy
+
+
+def installed_proxy(exe: Path) -> str | None:
+    record = exe.parent / OWN_RECORD
+    config = exe.parent / "amdnr-linux/proxy.json"
+    try:
+        if record.is_symlink() or not record.is_file() or record.stat().st_size > 4 * 1024 * 1024:
+            return None
+        data = json.loads(record.read_text(encoding="utf-8"))
+        proxy = data.get("launcher", {}).get("proxy_name", "winmm.dll")
+        if proxy not in BRIDGE_PROXIES[1:] or proxy not in data.get("installed", []):
+            return None
+        if config.is_symlink():
+            return None
+        if config.exists():
+            if not config.is_file() or config.stat().st_size > 4096 or json.loads(config.read_text(encoding="utf-8")) != {"proxy": proxy}:
+                return None
+        elif proxy != "winmm.dll":
+            return None
+        if not (exe.parent / proxy).is_file() or (exe.parent / proxy).is_symlink():
+            return None
+        return proxy
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+
 
 
 def validate_host(host: str) -> str:
@@ -357,6 +389,8 @@ def status(exe: Path | None = None, runtime: str = "lmxxf",
         report["migration_snapshot"] = str(pending) if pending else None
         report["exe"] = str(exe)
         report["community_installed"] = (exe.parent / "amdnr-linux/run.sh").is_file()
+        report["installed_proxy"] = installed_proxy(exe) if report["community_installed"] else None
+        report["proxy_choices"] = BRIDGE_PROXIES
         report["installed_runtime"] = None
         report["installed_host_version"] = None
         installed_source = exe.parent / "amdnr-linux/SOURCE.txt"
@@ -863,7 +897,8 @@ def prepare(compiler: Path, runtime: str = "lmxxf",
 
 def install(exe: Path, approved: bool, runtime: str = "lmxxf", *,
             replace_existing: bool = False, host: str = DEFAULT_HOST_VERSION,
-            experimental_hip7: bool = False) -> dict:
+            experimental_hip7: bool = False, proxy: str = "auto") -> dict:
+    proxy = validate_proxy(proxy)
     host, runtime = validate_pair(host, runtime)
     if not approved:
         raise ValueError("Bridge installation requires explicit user approval.")
@@ -897,7 +932,7 @@ def install(exe: Path, approved: bool, runtime: str = "lmxxf", *,
         from bridge_migration import snapshot_existing
         snapshot = snapshot_existing(exe).get("snapshot")
     command = [sys.executable, str(manager), "install", str(package),
-               str(folder), "--exe", str(exe.resolve()), "--proxy", "auto"]
+               str(folder), "--exe", str(exe.resolve()), "--proxy", proxy]
     try:
         finished = subprocess.run(command, cwd=source_path(), text=True,
                                   capture_output=True, timeout=300, check=False)
@@ -919,7 +954,7 @@ def install(exe: Path, approved: bool, runtime: str = "lmxxf", *,
         from bridge_migration import mark_installed
         mark_installed(Path(snapshot))
     wrapper = folder / "amdnr-linux/run.sh"
-    return {"installed": True, "exe": str(exe), "manager": PROJECT, "host_version": host,
+    return {"installed": True, "installed_proxy": installed_proxy(exe), "exe": str(exe), "manager": PROJECT, "host_version": host,
             "selected_runtime": runtime,
             "experimental_hip7": experimental_hip7,
             "migration_snapshot": snapshot,
@@ -969,6 +1004,9 @@ def switch_version(exe: Path, approved: bool, runtime: str,
     data = json.loads(record.read_text(encoding="utf-8"))
     if data.get("version") != 1 or not isinstance(data.get("launcher"), dict):
         raise ValueError("Bridge installation record cannot be verified for an update.")
+    old_proxy = installed_proxy(exe)
+    if old_proxy is None:
+        raise ValueError("Cannot verify installed proxy; recover the managed installation before updating.")
     manager = source_path() / "linux/manage.py"
     if not manager.is_file() or manager.is_symlink():
         raise ValueError("Reviewed bridge manager is missing.")
@@ -1013,7 +1051,7 @@ def switch_version(exe: Path, approved: bool, runtime: str,
     def stage_install(package: Path):
         return subprocess.run(
             [sys.executable, str(manager), "install", str(package), str(folder),
-             "--exe", str(exe.resolve()), "--proxy", "auto"],
+             "--exe", str(exe.resolve()), "--proxy", old_proxy],
             cwd=source_path(), text=True, capture_output=True, timeout=300)
     try:
         finished = stage_install(requested)
@@ -1042,6 +1080,43 @@ def switch_version(exe: Path, approved: bool, runtime: str,
             "preserved_modified": preserved, "steam_modified": False,
             "note": "The current Steam launch option remains unchanged; only the managed "
                     "AMDNR host/runtime was replaced. Proton compatibility is not guaranteed."}
+
+
+def switch_proxy(exe: Path, approved: bool, proxy: str) -> dict:
+    proxy = validate_proxy(proxy)
+    if proxy == "auto":
+        raise ValueError("Choose a specific proxy for an installed game.")
+    if not approved:
+        raise ValueError("Proxy changes require explicit approval.")
+    folder = _game_directory(exe)
+    from bridge_migration import pending_snapshot
+    from launcher_maintenance import _ensure_not_running
+    if pending_snapshot(exe) is not None:
+        raise ValueError("Recover the interrupted migration before changing the proxy.")
+    _ensure_not_running(exe)
+    old = installed_proxy(exe)
+    if old is None:
+        raise ValueError("Cannot verify the current managed proxy.")
+    if old == proxy:
+        return {"updated": False, "installed_proxy": old, "steam_modified": False}
+    manager = source_path() / "linux/manage.py"
+    if not manager.is_file() or manager.is_symlink():
+        raise ValueError("Reviewed bridge manager is missing.")
+    from amdnr_launcher import _component_records
+    for entry in _component_records(exe).values():
+        if isinstance(entry, dict):
+            owned = set(entry.get("files", {})) | set(entry.get("replaced", {}))
+            if any(name.casefold() in (old, proxy, "amdnr-linux/proxy.json") for name in owned):
+                raise ValueError("The proxy or its configuration overlaps a separately managed component.")
+    result = subprocess.run(
+        [sys.executable, str(manager), "switch-proxy", str(folder),
+         "--exe", str(exe.resolve()), "--proxy", proxy],
+        cwd=source_path(), text=True, capture_output=True, timeout=300, check=False)
+    if result.returncode:
+        raise ValueError("Upstream proxy switch stopped: " + (result.stdout + result.stderr)[-3000:])
+    if installed_proxy(exe) != proxy:
+        raise ValueError("Proxy switch completed without a matching managed receipt; inspect recovery status.")
+    return {"updated": True, "installed_proxy": proxy, "steam_modified": False}
 
 
 def steam_launch_preview(exe: Path, *, steam_report: dict | None = None,
