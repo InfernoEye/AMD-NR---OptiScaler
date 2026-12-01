@@ -170,5 +170,63 @@ class NeuralHubReadinessTests(unittest.TestCase):
         self.assertFalse(data["installable"])
 
 
+    def test_vendor_model_import_verified_without_downloading_or_running_vendor(self):
+        from tools import neuralhub09_persistent_proton_lab as lab
+        root = self.root / "isolated_lab"
+        data = (root / "compatdata/pfx/drive_c/users/steamuser/AppData/Local" /
+                "Danielblnc/NeuralHub/data")
+        data.mkdir(parents=True)
+        (root / lab.MARKER_NAME).write_text(json.dumps({
+            "lab": lab.LAB_NAME,
+            "installer_sha256": hub.OFFICIAL_SETUP_SHA256}))
+        content = b"MZ" + b"owned-vendor-import" * 100
+        sha = hashlib.sha256(content).hexdigest()
+        filename = f"nr-{sha}.dll"
+        (data / filename).write_bytes(content)
+        (data / "index.ini").write_text(
+            "[nr]\\nFile=" + filename + "\\nSha256=" + sha +
+            "\\nFileVersion=310.9.16.0\\nModels=HT, CC\\n")
+        with (patch.object(lab, "lab_location", return_value=root),
+              patch.object(lab, "_safe_lab"),
+              patch.object(hub, "fetch_official_setup") as download):
+            report = readiness.inspect(self.cache)
+            download.assert_not_called()
+        self.assertTrue(report["vendor_model_import_verified"])
+        self.assertEqual(report["vendor_model_import_models"], ["HT", "CC"])
+        self.assertEqual(report["vendor_model_import_file_version"],
+                         "310.9.16.0")
+        self.assertNotIn("vendor_model_import", report["missing"])
+        self.assertFalse(report["installable"])
+        self.assertFalse(report["real_gpu_execution_verified"])
+        # Tampering with the proprietary import never enables installation.
+        (data / filename).write_bytes(b"tampered")
+        with (patch.object(lab, "lab_location", return_value=root),
+              patch.object(lab, "_safe_lab")):
+            tampered = readiness.inspect(self.cache)
+        self.assertFalse(tampered["vendor_model_import_verified"])
+
+    def test_vendor_index_path_escape_and_symlinks_are_rejected(self):
+        from tools import neuralhub09_persistent_proton_lab as lab
+        root = self.root / "isolated_lab"
+        data = (root / "compatdata/pfx/drive_c/users/steamuser/AppData/Local" /
+                "Danielblnc/NeuralHub/data")
+        data.mkdir(parents=True)
+        (root / lab.MARKER_NAME).write_text(json.dumps({
+            "lab": lab.LAB_NAME,
+            "installer_sha256": hub.OFFICIAL_SETUP_SHA256}))
+        (data / "index.ini").write_text(
+            "[nr]\\nFile=../../other.dll\\nSha256=" + "a" * 64 +
+            "\\nFileVersion=310.9.16.0\\nModels=HT, CC\\n")
+        with (patch.object(lab, "lab_location", return_value=root),
+              patch.object(lab, "_safe_lab")):
+            self.assertFalse(readiness.inspect_vendor_model_import()["verified"])
+        (data / "index.ini").unlink()
+        (data / "index.ini").symlink_to(self.model)
+        with (patch.object(lab, "lab_location", return_value=root),
+              patch.object(lab, "_safe_lab")):
+            self.assertFalse(readiness.inspect_vendor_model_import()["verified"])
+
+
+
 if __name__ == "__main__":
     unittest.main()
