@@ -1,5 +1,36 @@
 # Avalonia launcher
 
+## Open genuine NeuralHub 0.9 manager and imported model store on Linux
+
+The Linux Avalonia Install page exposes **OPEN NEURALHUB 0.9 (ISOLATED PROTON)**
+and **OPEN NEURALHUB 0.9 MODEL STORE**, independently of the selected
+AMDNR runtime. The former uses the original manager installed in the
+`neuralhub09-webview-lab-v1` Proton prefix, with X11/XWayland presentation
+and a user-owned x64 Windows `cabinet.dll` — the combination that
+successfully displayed the genuine Tauri 2.11.6/WebView2 manager on Linux.
+The manager action requires explicit vendor-execution and Wine host-access
+consent. It auto-detects the previously used `~/Pobrane/cabinet.dll` when
+present, otherwise asks for the DLL; the existing backend verifies its
+PE architecture and required decompression exports. No Wine rebuild or
+system-wide overrides are involved. The process stays active until the user
+closes NeuralHub; the UI remains responsive.
+
+The model-store shortcut opens only the existing
+`~/.cache/amdnr-linux/neuralhub09-webview-lab-v1/compatdata/pfx/drive_c/users/steamuser/AppData/Local/Danielblnc/NeuralHub/data`
+directory; it does not fabricate a model index, change model contents,
+or automatically copy them to any game.
+
+On 2026-12-01 a user confirmed the official 0.9 manager had imported
+user-owned `nvngx_dlssnr.dll` version `310.9.16.0`, created the
+publisher's `data/index.ini` with `Models=HT, CC`, and copied the
+source into the vendor store under its SHA-256 filename. The copied DLL
+and original file both hashed
+`2bc19bc09a7b89dd44f73e2ac0108fcc586e2154bdd0830f242f4f040e28789f`.
+**The publisher states neural weights are extracted on first game start**:
+this verified import is not a GPU execution or neural-rendered-frame test.
+Working Daniel 0.6 installations and game folders are not changed by
+either of these launcher controls.
+
 > **Community ROCm bridge (experimental):** The optional **Experimental Linux ROCm Bridge**
 > screen can now download and verify AMDNR-Linux v0.3.7 by hassanm0301 and
 > invoke its original GPL setup/installation scripts after separate approvals.
