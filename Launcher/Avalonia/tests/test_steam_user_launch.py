@@ -19,6 +19,29 @@ def localconfig(options: str, appid: str = "1422450") -> str:
 
 
 class SteamUserLaunchTests(unittest.TestCase):
+    def test_matching_installed_bridge_launch_options_are_idempotent(self):
+        wrapper = "/mnt/Games/Test/Binaries/Win64/amdnr-linux/run.sh"
+        current = ('VKD3D_DISABLE_EXTENSIONS=VK_EXT_mesh_shader '
+                   'gamemoderun "' + wrapper + '" %command% -novid')
+        result = launch.preview_bridge_launch(current, wrapper)
+        self.assertEqual(result["compose_status"], "already_configured")
+        self.assertEqual(result["preview"], current)
+        self.assertEqual(result["removed"], [])
+
+    def test_different_bridge_wrapper_requires_review(self):
+        wrapper = "/mnt/Games/Test/Binaries/Win64/amdnr-linux/run.sh"
+        current = '"/mnt/Games/Other/amdnr-linux/run.sh" %command%'
+        result = launch.preview_bridge_launch(current, wrapper)
+        self.assertEqual(result["compose_status"], "needs_review")
+        self.assertIsNone(result["preview"])
+
+    def test_duplicate_matching_bridge_wrapper_requires_review(self):
+        wrapper = "/mnt/Games/Test/Binaries/Win64/amdnr-linux/run.sh"
+        current = '"' + wrapper + '" "' + wrapper + '" %command%'
+        result = launch.preview_bridge_launch(current, wrapper)
+        self.assertEqual(result["compose_status"], "needs_review")
+        self.assertIsNone(result["preview"])
+
     def test_exact_appid_and_nested_keyvalues(self):
         value = "PROTON_ENABLE_NVAPI=1 gamemoderun %command% -novid"
         self.assertEqual(launch._launch_option_from_vdf(localconfig(value), "1422450"),
