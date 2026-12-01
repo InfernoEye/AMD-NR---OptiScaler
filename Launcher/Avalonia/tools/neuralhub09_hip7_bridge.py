@@ -2,7 +2,7 @@
 """Build a dedicated experimental HIP7 PE/Unix bridge for NeuralHub 0.9.
 
 Uses the SHA-256-reviewed AMDNR-Linux source (GPL-3.0-or-later) and its
-existing seven NeuralHub HIP forwards. Runs the exact upstream bridge build
+existing eight NeuralHub HIP forwards. Runs the exact upstream bridge build
 in a disposable extraction, NEVER staging legacy hosts, Steam game files,
 Wine installations or Daniel 0.6 packages. This is only an ABI prerequisite:
 it does not import neural weights or prove actual gfx1030 neural rendering.
@@ -23,7 +23,7 @@ sys.path.insert(0, str(ROOT))
 import community_bridge as bridge
 from tools.neuralhub_pe_imports import inspect_pe, PeFormatError
 
-NAME = "neuralhub09-hip7-bridge-v1"
+NAME = "neuralhub09-hip7-bridge-v2"
 RECEIPT = "NEURALHUB-090-HIP7-BRIDGE.json"
 BINARIES = {
     "amdhip64_7.dll": "linux/build/x86_64-windows/amdhip64_7.dll",
@@ -47,7 +47,7 @@ def _safe_destination(path: Path, cache: Path | None = None) -> None:
 
 
 def status(cache: Path | None = None) -> dict:
-    """Verify all bytes and seven actual PE exports; no code execution."""
+    """Verify all bytes and eight actual PE exports; no code execution."""
     dest = destination(cache)
     _safe_destination(dest, cache)
     marker = dest / RECEIPT
