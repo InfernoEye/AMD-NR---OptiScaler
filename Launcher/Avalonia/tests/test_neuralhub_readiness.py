@@ -83,6 +83,21 @@ class NeuralHubReadinessTests(unittest.TestCase):
         self.assertEqual(report["hip_fat_inventory_error"], "corrupt bundle")
         self.assertFalse(report["installable"])
 
+    def test_dedicated_neuralhub_09_bridge_is_separate_from_legacy_hip_package(self):
+        with patch.object(readiness.dedicated_hip7, "status", return_value={
+                "ready": True, "location": str(self.cache / "neuralhub09-hip7-bridge-v1")
+                }) as validated:
+            report = readiness.inspect(self.cache)
+        validated.assert_called_once_with(cache=self.cache)
+        self.assertTrue(report["neuralhub_dedicated_hip7_bridge_verified"])
+        self.assertFalse(report["experimental_hip7_package_verified"])
+        self.assertNotIn("experimental_hip7_bridge", report["missing"])
+        self.assertIn("vendor_model_import", report["missing"])
+        self.assertIn("gpu_rendering", report["missing"])
+        self.assertFalse(report["real_gpu_execution_verified"])
+        self.assertFalse(report["neuralhub_09_rendering_verified"])
+        self.assertFalse(report["installable"])
+
     def test_tampered_model_is_not_reported_ready(self):
         staged = nr.prepare(self.model, self.cache / "neuralhub-nr-input")
         (Path(staged["location"]) / nr.MODEL_NAME).write_bytes(b"tampered")
