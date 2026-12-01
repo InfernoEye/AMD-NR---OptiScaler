@@ -1108,12 +1108,43 @@ def switch_proxy(exe: Path, approved: bool, proxy: str) -> dict:
             owned = set(entry.get("files", {})) | set(entry.get("replaced", {}))
             if any(name.casefold() in (old, proxy, "amdnr-linux/proxy.json") for name in owned):
                 raise ValueError("The proxy or its configuration overlaps a separately managed component.")
+    # Use the pinned controller under its normal global operation lock. The
+    # manage.py CLI rejects pending operations before the controller can recover.
+    # This adapter intentionally never changes Steam launch settings.
+    script = """
+import fcntl
+import json
+from pathlib import Path
+import sys
+from native_launcher.controller import Controller
+from native_launcher.steam import SteamGame
+
+root, directory, executable, proxy = sys.argv[1:]
+folder = Path(directory).resolve()
+controller = Controller(Path(root))
+game = SteamGame("", folder.name, folder, Path(), folder, folder)
+controller.data_dir.mkdir(parents=True, exist_ok=True)
+with (controller.data_dir / "operation.lock").open("a") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    if controller.pending_operation(game):
+        marker = controller.operation_path(game)
+        if marker.is_symlink() or marker.stat().st_size > 65536:
+            raise ValueError("Unsafe interrupted-operation marker.")
+        operation = json.loads(marker.read_text())
+        if operation.get("action") != "switch_proxy":
+            raise ValueError("A non-proxy upstream operation needs recovery in the original launcher.")
+        if any((controller.data_dir / "steam").glob("*/*.transaction.json")):
+            raise ValueError("A pending Steam transaction needs recovery in the original launcher; no Steam files were changed.")
+        controller.recover_operation(game)
+    controller.backend.recover(folder)
+    controller.backend.switch_proxy(folder, proxy=proxy, executable=Path(executable))
+"""
     result = subprocess.run(
-        [sys.executable, str(manager), "switch-proxy", str(folder),
-         "--exe", str(exe.resolve()), "--proxy", proxy],
-        cwd=source_path(), text=True, capture_output=True, timeout=300, check=False)
+        [sys.executable, "-c", script, str(source_path()), str(folder),
+         str(exe.resolve()), proxy],
+        cwd=manager.parent, text=True, capture_output=True, timeout=300, check=False)
     if result.returncode:
-        raise ValueError("Upstream proxy switch stopped: " + (result.stdout + result.stderr)[-3000:])
+        raise ValueError("Upstream proxy switch/recovery stopped: " + (result.stdout + result.stderr)[-3000:])
     if installed_proxy(exe) != proxy:
         raise ValueError("Proxy switch completed without a matching managed receipt; inspect recovery status.")
     return {"updated": True, "installed_proxy": proxy, "steam_modified": False}
