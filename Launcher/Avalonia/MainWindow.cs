@@ -2002,72 +2002,100 @@ public sealed class MainWindow : Window
         var neuralHubReadiness = Text("", 12, MutedBrush);
         neuralHubReadiness.IsVisible = false;
         panel.Children.Add(neuralHubReadiness);
+        // Keep the 0.9 manager workflow distinct from normal AMDNR installs.
+        // Real game installation remains blocked until its GPU path is verified.
+        var neuralHubQuick = new StackPanel { Spacing = 10 };
+        neuralHubQuick.Children.Add(Text("NEURALHUB 0.9  /  LINUX SETUP",
+            17, AccentBrush, FontWeight.Bold));
+        neuralHubQuick.Children.Add(Text(
+            "Your imported NR model stays in the isolated Proton profile. " +
+            "This setup does not install NeuralHub into a game or change Daniel 0.6.",
+            12, MutedBrush));
+        var neuralHubQuickStatus = Text(
+            "1. Check your model  →  2. Configure HIP  →  3. Open NeuralHub",
+            13, ForegroundBrush);
+        neuralHubQuick.Children.Add(neuralHubQuickStatus);
+        var neuralHubCheckModel = Button("1  CHECK MODEL STATUS", true);
+        neuralHubQuick.Children.Add(neuralHubCheckModel);
         // NeuralHub's official runtime is user-owned and must be prepared from
         // a real host DLL, never silently replaced by Daniel's 0.6 pass DLLs.
         // This is preparation only; install remains gated by Linux GPU support.
         var neuralHubModelAuto = Button("FIND OWNED DLSS 5 NR MODEL");
         neuralHubModelAuto.IsVisible = false;
-        panel.Children.Add(neuralHubModelAuto);
+        // Advanced preparation is optional when the vendor model is already imported.
+        var neuralHubAdvanced = new StackPanel { Spacing = 9 };
+        neuralHubAdvanced.Children.Add(neuralHubModelAuto);
         var neuralHubModelLocal = Button("SELECT OWNED DLSS NR DLL");
         neuralHubModelLocal.IsVisible = false;
-        panel.Children.Add(neuralHubModelLocal);
+        neuralHubAdvanced.Children.Add(neuralHubModelLocal);
         var neuralHubOfficial = Button("PREPARE NEURALHUB 0.9 SOURCES");
         neuralHubOfficial.IsVisible = false;
-        panel.Children.Add(neuralHubOfficial);
+        neuralHubAdvanced.Children.Add(neuralHubOfficial);
         var neuralHubLabConsent = new CheckBox
         {
             Content = "I approve original setup execution and HIP configuration in an isolated Proton prefix. " +
                       "Wine is NOT a security sandbox; vendor code may access my host files.",
             Foreground = ForegroundBrush, IsChecked = false, IsVisible = false,
         };
-        panel.Children.Add(neuralHubLabConsent);
+        neuralHubAdvanced.Children.Add(neuralHubLabConsent);
         var neuralHubRunSetup = Button("RUN OFFICIAL SETUP IN ISOLATED PROTON");
         neuralHubRunSetup.IsVisible = false;
-        panel.Children.Add(neuralHubRunSetup);
-        var neuralHubRunManager = Button("OPEN NEURALHUB 0.9 (ISOLATED PROTON)");
-        panel.Children.Add(neuralHubRunManager);
-        var neuralHubManagerConsent = new CheckBox
-        {
-            Content = "I approve running the original NeuralHub manager under Proton. " +
-                      "Wine is not a security sandbox and can access host files.",
-            Foreground = ForegroundBrush, IsChecked = false,
-        };
-        panel.Children.Add(neuralHubManagerConsent);
-        var neuralHubVerifyAndHip = Button("VERIFY IMPORT + CONFIGURE ISOLATED HIP");
-        panel.Children.Add(neuralHubVerifyAndHip);
+        neuralHubAdvanced.Children.Add(neuralHubRunSetup);
+        neuralHubQuick.Children.Add(Text("STEP 2  /  CONFIGURE HIP",
+            12, AccentBrush, FontWeight.Bold));
         var neuralHubHipConsent = new CheckBox
         {
-            Content = "I approve a journaled [Compute] Backend=HIP change in the isolated " +
-                      "NeuralHub 0.9 prefix only. No game or Daniel 0.6 settings are changed.",
+            Content = "Allow changes to the isolated NeuralHub 0.9 HIP setting " +
+                      "(reversible; never changes game files).",
             Foreground = ForegroundBrush, IsChecked = false,
         };
-        panel.Children.Add(neuralHubHipConsent);
-        var neuralHubOpenStore = Button("OPEN NEURALHUB 0.9 MODEL STORE");
-        panel.Children.Add(neuralHubOpenStore);
+        neuralHubQuick.Children.Add(neuralHubHipConsent);
+        var neuralHubVerifyAndHip = Button("2  VERIFY MODEL + CONFIGURE HIP");
+        neuralHubQuick.Children.Add(neuralHubVerifyAndHip);
+        neuralHubQuick.Children.Add(Text("STEP 3  /  OPEN THE ORIGINAL MANAGER",
+            12, AccentBrush, FontWeight.Bold));
+        var neuralHubManagerConsent = new CheckBox
+        {
+            Content = "Allow running the official NeuralHub manager under Proton. " +
+                      "Wine can access files on this computer.",
+            Foreground = ForegroundBrush, IsChecked = false,
+        };
+        neuralHubQuick.Children.Add(neuralHubManagerConsent);
+        var neuralHubRunManager = Button("3  OPEN NEURALHUB 0.9", true);
+        neuralHubQuick.Children.Add(neuralHubRunManager);
+        var neuralHubOpenStore = Button("OPEN IMPORTED MODEL FOLDER");
+        neuralHubAdvanced.Children.Add(neuralHubOpenStore);
         var neuralHubInteropConsent = new CheckBox
         {
             Content = "I approve disposable D3D12/HIP texture and automatically selected AMD GPU kernel tests. " +
                       "They can exercise and potentially hang the GPU; the game is not touched.",
             Foreground = ForegroundBrush, IsChecked = false, IsVisible = false,
         };
-        panel.Children.Add(neuralHubInteropConsent);
+        neuralHubAdvanced.Children.Add(neuralHubInteropConsent);
         var neuralHubInterop = Button("CHECK HIP7 TEXTURE + DETECTED GPU");
         neuralHubInterop.IsVisible = false;
-        panel.Children.Add(neuralHubInterop);
+        neuralHubAdvanced.Children.Add(neuralHubInterop);
         var neuralHubRestoreHip = Button("RESTORE ISOLATED HIP SETTINGS");
         neuralHubRestoreHip.IsVisible = false;
-        panel.Children.Add(neuralHubRestoreHip);
+        neuralHubAdvanced.Children.Add(neuralHubRestoreHip);
         var neuralHubLabImport = Button("IMPORT HOST FROM ISOLATED PROTON INSTALL");
         neuralHubLabImport.IsVisible = false;
-        panel.Children.Add(neuralHubLabImport);
+        neuralHubAdvanced.Children.Add(neuralHubLabImport);
         var neuralHubSource = Button("USE LOCAL SETUP / HOST INSTEAD");
         neuralHubSource.IsVisible = false;
-        panel.Children.Add(neuralHubSource);
+        neuralHubAdvanced.Children.Add(neuralHubSource);
         var neuralHubSourceStatus = Text(
-            "The launcher downloads and checksum-verifies the official 0.9 setup " +
-            "without executing it. You can also choose a local setup or host.", 12, MutedBrush);
+            "No action taken yet. Start with CHECK MODEL STATUS above.",
+            12, MutedBrush);
         neuralHubSourceStatus.IsVisible = false;
-        panel.Children.Add(neuralHubSourceStatus);
+        neuralHubQuick.Children.Add(neuralHubSourceStatus);
+        panel.Children.Add(Panel(neuralHubQuick, new Thickness(14)));
+        panel.Children.Add(new Expander
+        {
+            Header = "Advanced NeuralHub tools  /  source setup, model folder, recovery and GPU tests",
+            IsExpanded = false,
+            Content = Panel(neuralHubAdvanced, new Thickness(12)),
+        });
         var compilerSource = Text("", 12, MutedBrush);
         var compilerApproval = new CheckBox
         {
@@ -3073,6 +3101,8 @@ public sealed class MainWindow : Window
                 if (configExit != 0) throw new InvalidOperationException(configRaw);
                 using var configured = JsonDocument.Parse(configRaw);
                 var outcome = configured.RootElement.GetProperty("changed").GetBoolean();
+                neuralHubQuickStatus.Text =
+                    "MODEL VERIFIED  /  isolated HIP configured. You can now open NeuralHub.";
                 neuralHubSourceStatus.Text =
                     "Verified publisher-imported NR model and index. Isolated [Compute] Backend=HIP " +
                     (outcome ? "configured with a recovery journal." :
@@ -3088,6 +3118,46 @@ public sealed class MainWindow : Window
             {
                 busy = false;
                 neuralHubVerifyAndHip.IsEnabled = true;
+            }
+        };
+        neuralHubCheckModel.Click += async (_, _) =>
+        {
+            if (busy || _backend is null) return;
+            busy = true;
+            neuralHubCheckModel.IsEnabled = false;
+            neuralHubSourceStatus.IsVisible = true;
+            neuralHubQuickStatus.Text = "Checking the isolated official model index and file hash…";
+            try
+            {
+                var (exit, raw) = await _backend.RunAsync(
+                    new[] { "--neuralhub-readiness-json" });
+                if (exit != 0) throw new InvalidOperationException(raw);
+                using var result = JsonDocument.Parse(raw);
+                var status = result.RootElement;
+                if (status.GetProperty("vendor_model_import_verified").GetBoolean())
+                {
+                    var modelVersion = status.GetProperty("vendor_model_import_file_version").GetString();
+                    neuralHubQuickStatus.Text = "MODEL READY  /  imported NR " + modelVersion +
+                        " verified. Next: approve Step 2 and configure HIP.";
+                    neuralHubSourceStatus.Text = "The original index.ini and NR DLL hashes match. " +
+                        "No model download or re-import is needed. GPU rendering in a game is not yet verified.";
+                }
+                else
+                {
+                    neuralHubQuickStatus.Text = "MODEL NOT VERIFIED  /  import an owned NR DLL in the original manager.";
+                    neuralHubSourceStatus.Text = "Approve Step 3 and open the NeuralHub manager to import your " +
+                        "owned NVIDIA NR DLL. Then return to Step 1.";
+                }
+            }
+            catch (Exception ex)
+            {
+                neuralHubQuickStatus.Text = "MODEL STATUS UNAVAILABLE";
+                neuralHubSourceStatus.Text = "Couldn't verify the model: " + ex.Message;
+            }
+            finally
+            {
+                busy = false;
+                neuralHubCheckModel.IsEnabled = true;
             }
         };
         neuralHubOpenStore.Click += (_, _) =>
@@ -3177,6 +3247,8 @@ public sealed class MainWindow : Window
                 // The manager reports progress on stderr while running; Backend.RunAsync
                 // combines that with JSON stdout. Do not parse the combined stream
                 // as one JSON document after closing the vendor window.
+                neuralHubQuickStatus.Text =
+                    "NEURALHUB OPENED  /  model ready; actual in-game rendering still unverified.";
                 neuralHubSourceStatus.Text =
                     "NeuralHub 0.9 manager session finished. The original model files " +
                     "remain in the isolated NeuralHub/data store. No game installation " +
