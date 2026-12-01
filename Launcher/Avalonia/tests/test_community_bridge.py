@@ -381,8 +381,12 @@ class BridgeTests(unittest.TestCase):
         (installed / "SOURCE.txt").write_text(
             (bridge.prepared_path("lmxxf", old_host) / "amdnr-linux/SOURCE.txt").read_text())
         (installed / "components.json").write_text(json.dumps({"neural_runtime": "lmxxf"}))
+        (game / "version.dll").write_bytes(b"host proxy")
+        (installed / "proxy.json").write_text(json.dumps({"proxy": "version.dll"}))
         (game / bridge.OWN_RECORD).write_text(json.dumps({
-            "version": 1, "launcher": {"proxy_name": "winmm.dll"}, "files": [], "installed": []
+            "version": 1, "launcher": {"proxy_name": "version.dll"},
+            "files": [{"path": "version.dll", "sha256": bridge.file_hash(game / "version.dll"), "existed": False}],
+            "installed": ["version.dll"]
         }))
         manager = self.root / "source/linux/manage.py"
         manager.parent.mkdir(parents=True)
@@ -401,6 +405,7 @@ class BridgeTests(unittest.TestCase):
             self.assertIn("--force", runner.call_args_list[0].args[0])
             self.assertIn(str(bridge.prepared_path("lmxxf", target_host)),
                           runner.call_args_list[1].args[0])
+            self.assertEqual(runner.call_args_list[1].args[0][-2:], ["--proxy", "version.dll"])
             preserved.assert_called_once()
         with (patch.object(bridge, "source_path", return_value=manager.parent.parent),
               patch("launcher_maintenance._ensure_not_running"),
@@ -413,6 +418,25 @@ class BridgeTests(unittest.TestCase):
             self.assertEqual(runner.call_count, 3)
             self.assertIn(str(bridge.prepared_path("lmxxf", old_host)),
                           runner.call_args_list[2].args[0])
+            self.assertEqual(runner.call_args_list[2].args[0][-2:], ["--proxy", "version.dll"])
+
+    def test_installed_proxy_requires_matching_config_and_owned_path(self):
+        exe = self.exe()
+        game = exe.parent
+        bundle = game / "amdnr-linux"
+        bundle.mkdir()
+        (game / "version.dll").write_bytes(b"proxy")
+        (bundle / "proxy.json").write_text(json.dumps({"proxy": "version.dll"}))
+        record = {"version": 1, "launcher": {"proxy_name": "version.dll"},
+                  "installed": ["version.dll"]}
+        (game / bridge.OWN_RECORD).write_text(json.dumps(record))
+        self.assertEqual(bridge.installed_proxy(exe), "version.dll")
+        (bundle / "proxy.json").write_text(json.dumps({"proxy": "winmm.dll"}))
+        self.assertIsNone(bridge.installed_proxy(exe))
+        (bundle / "proxy.json").write_text(json.dumps({"proxy": "version.dll"}))
+        record["installed"] = []
+        (game / bridge.OWN_RECORD).write_text(json.dumps(record))
+        self.assertIsNone(bridge.installed_proxy(exe))
 
 
     def test_host_catalog_cli_exposes_reviewed_choices_without_download(self):
