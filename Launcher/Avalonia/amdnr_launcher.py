@@ -13,6 +13,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import zipfile
@@ -599,12 +600,13 @@ MAX_COMPONENT_FILES = 10000
 
 
 def _component_entries(archive: Path, *, inspect_only: bool = False) -> list:
-    if _daniel_version(archive.name) == "0.8.0":
+    if ((version := _daniel_version(archive.name)) is not None and
+            _daniel_sort(version) >= (0, 8, 0)):
         # 0.8 uses the NeuralHub host and AMDNR-NeuralHub-080 setup/data
         # rather than Daniel 0.6's three pass DLLs. Never flatten its ZIP
         # into the game root or interpret it as an empty/corrupt archive.
         raise ValueError(
-            "Daniel 0.8.0 uses NeuralHub, not the legacy pass-DLL layout. "
+            f"Daniel {version} uses NeuralHub, not the legacy pass-DLL layout. "
             "Its host, settings, and data-index preparation require a separate "
             "installer; this version is listed but installation is not supported yet.")
     with zipfile.ZipFile(archive) as source:
@@ -681,9 +683,10 @@ def component_preview(executable: Path, tag: str, asset: str) -> dict:
     # Select the installation backend before network I/O. NeuralHub requires
     # a different, currently unavailable Linux GPU/driver integration; never
     # download its ZIP and pretend it is a legacy pass-DLL component.
-    if _daniel_version(asset) == "0.8.0":
+    if ((version := _daniel_version(asset)) is not None and
+            _daniel_sort(version) >= (0, 8, 0)):
         raise ValueError(
-            "Daniel 0.8.0 uses NeuralHub and requires Windows AMD GPU driver "
+            f"Daniel {version} uses NeuralHub and requires Windows AMD GPU driver "
             "interfaces not implemented by this Proton launcher. No files changed.")
     if not executable.is_file() or executable.is_symlink() or executable.suffix.lower() != ".exe":
         raise ValueError("Select a Windows game executable")
@@ -2588,6 +2591,84 @@ def uninstall(executable: Path) -> tuple[int, list[str]]:
     return restored, warnings
 
 
+def _community_installation_report(executable: Path, state: dict) -> dict[str, object]:
+    """Inventory the separate upstream community manager's version-1 journal.
+
+    Unlike the legacy launcher format=1 record, upstream uses version=1
+    and tracks installed paths and originals in .amdnr-linux-backup.
+    This is informational only: it never authorizes recovery or removal.
+    """
+    import community_bridge
+    root = executable.resolve().parent
+    entries = state.get("files")
+    installed = state.get("installed")
+    launcher = state.get("launcher")
+    if (state.get("version") != 1 or not isinstance(entries, list) or
+            not isinstance(installed, list) or not isinstance(launcher, dict)):
+        raise ValueError("Invalid community installation record")
+    by_path = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise ValueError("Invalid community installation entry")
+        name, digest, existed = (entry.get("path"), entry.get("sha256"),
+                                 entry.get("existed"))
+        if (not isinstance(name, str) or not _safe_member(name) or
+                name in by_path or not isinstance(digest, str) or
+                not re.fullmatch(r"[a-fA-F0-9]{64}", digest) or
+                type(existed) is not bool):
+            raise ValueError("Invalid community installation path, digest or backup flag")
+        by_path[name] = entry
+    if (any(not isinstance(name, str) or name not in by_path for name in installed)
+            or len(installed) != len(set(installed))):
+        raise ValueError("Invalid community installation journal")
+    verified = missing = modified = backup_missing = 0
+    missing_paths = []
+    modified_paths = []
+    backup_missing_paths = []
+    backup = root / ".amdnr-linux-backup"
+    for name in installed:
+        entry = by_path[name]
+        target = root / name
+        _check_destination(target, root)
+        if not target.is_file() or target.is_symlink():
+            missing += 1
+            missing_paths.append(name)
+        elif _digest(target).lower() != entry["sha256"].lower():
+            modified += 1
+            modified_paths.append(name)
+        else:
+            verified += 1
+        if entry["existed"]:
+            previous = backup / name
+            _check_destination(previous, backup)
+            if not previous.is_file() or previous.is_symlink():
+                backup_missing += 1
+                backup_missing_paths.append(name)
+    bridge = community_bridge.status(executable)
+    return {
+        "installed": True,
+        "status": ("community_managed" if not (missing or modified or backup_missing)
+                   and len(installed) == len(entries) else "needs_attention"),
+        "record_kind": "community_bridge",
+        "record_version": 1,
+        "files": len(entries),
+        "journal_entries": len(installed),
+        "verified": verified,
+        "missing": missing,
+        "modified": modified,
+        "backups_missing": backup_missing,
+        "missing_paths": missing_paths,
+        "modified_paths": modified_paths,
+        "backup_missing_paths": backup_missing_paths,
+        "installed_runtime": bridge.get("installed_runtime"),
+        "installed_host_version": bridge.get("installed_host_version"),
+        "migration_pending": bridge.get("migration_pending"),
+        "rollback_prepared": bridge.get("rollback_prepared"),
+        "removal": "Use the managed --bridge-remove flow; never legacy --uninstall",
+        "note": "Inventory is read-only and does not guarantee game or GPU compatibility.",
+    }
+
+
 def installation_report(executable: Path) -> dict[str, object]:
     """Read-only file and backup inventory. Compatible with older v1 records."""
     if not executable.is_file() or executable.suffix.lower() != ".exe":
@@ -2597,7 +2678,13 @@ def installation_report(executable: Path) -> dict[str, object]:
     if not path.exists():
         return {"installed": False, "status": "not_installed", "files": 0}
     try:
+        if path.is_symlink() or path.stat().st_size > 2 * 1024 * 1024:
+            raise ValueError("Unsafe or oversized installation record")
         state = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(state, dict):
+            raise ValueError("Invalid installation record object")
+        if state.get("version") == 1 and "launcher" in state and "format" not in state:
+            return _community_installation_report(executable, state)
         if state.get("format") != 1 or not isinstance(state.get("files"), list):
             raise ValueError("Invalid installation format")
         alias = state.get("alias")
@@ -2762,6 +2849,52 @@ def main() -> int:
     parser.add_argument("--recover-transaction", action="store_true", help="Restore crash-recovery snapshot with strict hash checks")
     parser.add_argument("--try-next-proxy", action="store_true", help="Switch clean managed proxy to next unoccupied DLL alias")
     parser.add_argument("--uninstall", action="store_true", help="Uninstall and restore backups")
+    parser.add_argument("--neuralhub-gpu-interop-proton", type=Path, metavar="PROTON",
+                        help="Test verified experimental D3D12/HIP cross-API shared buffers in a disposable prefix")
+    parser.add_argument("--neuralhub-approve-gpu-interop", action="store_true",
+                        help="Approve experimental Proton/HIP GPU cross-API test; no game files are modified")
+    parser.add_argument("--neuralhub-lab-hip-config", action="store_true",
+                        help="Set HIP compute in original NeuralHub's isolated Proton lab, journaling prior INI")
+    parser.add_argument("--neuralhub-lab-hip-restore", action="store_true",
+                        help="Restore the exact previous original NeuralHub HIP setting in isolated Proton lab")
+    parser.add_argument("--neuralhub-lab-setup-proton", type=Path, metavar="PROTON",
+                        help="Run pinned original NeuralHub 0.9 setup in a separate Proton prefix, never in the game")
+    parser.add_argument("--neuralhub-approve-vendor-execution", action="store_true",
+                        help="Approve executing original publisher setup in the isolated Proton environment")
+    parser.add_argument("--neuralhub-acknowledge-host-access", action="store_true",
+                        help="Acknowledge Wine is not a security sandbox and vendor code can access host files")
+    parser.add_argument("--neuralhub-lab-manager", action="store_true",
+                        help="Run the real official NeuralHub GUI in the isolated Proton lab to import owned models; requires vendor execution approvals")
+    parser.add_argument("--neuralhub-native-cabinet", type=Path, metavar="DLL",
+                        help="Use a user-owned x64 Windows cabinet.dll only for the isolated NeuralHub manager, to bypass missing Wine CreateDecompressor; removed after exit")
+    parser.add_argument("--neuralhub-manager-x11", action="store_true",
+                        help="Run the original NeuralHub manager through Wine's X11 display backend to avoid a blank WebView2 window; requires DISPLAY")
+    parser.add_argument("--neuralhub-fresh-webview-profile", action="store_true",
+                        help="Delete only the isolated manager's EBWebView browser profile without backup; never touches imported model data")
+    parser.add_argument("--neuralhub-webview-software", action="store_true",
+                        help="Disable WebView2 Chromium GPU compositing for a blank white NeuralHub manager window, in isolated lab only")
+    parser.add_argument("--neuralhub-host-webview-disable-gpu", action="store_true",
+                        help="Experimental: pass --edge-webview-switches=--disable-gpu directly to original NeuralHub manager; verify Chromium process flags")
+    parser.add_argument("--neuralhub-webview-debug-port", type=int, metavar="PORT",
+                        help="Opt-in localhost WebView2 DevTools for the real NeuralHub UI; sensitive, can control manager process")
+    parser.add_argument("--neuralhub-webview-win7", action="store_true",
+                        help="Temporarily use Windows 7 compatibility for isolated WebView2.exe only; restore original Win8 setting on manager exit")
+    parser.add_argument("--neuralhub-lab-import", action="store_true",
+                        help="Stage the official host already installed in the isolated Proton NeuralHub lab")
+    parser.add_argument("--neuralhub-embedded-host-prepare", action="store_true",
+                        help="Extract host PE from checksum-pinned official NeuralHub 0.9 manager, without running vendor code")
+    parser.add_argument("--neuralhub-official-prepare", action="store_true",
+                        help="Download and SHA256-verify the publisher's NeuralHub v0.9 setup into private source cache; does not execute or install")
+    parser.add_argument("--neuralhub-readiness-json", action="store_true",
+                        help="Read-only staged NeuralHub 0.9 source/model/bridge readiness (never installs)")
+    parser.add_argument("--neuralhub-nr-auto-prepare", action="store_true",
+                        help="Find a compatible user-owned DLSS 5 NR DLL in installed Steam games and stage it privately")
+    parser.add_argument("--neuralhub-nr-local-prepare", type=Path, metavar="DLL",
+                        help="Stage a user-owned nvngx_dlssnr.dll version 310.8+ without modifying a game")
+    parser.add_argument("--neuralhub-host-inventory", type=Path, metavar="DLL",
+                        help="Read-only inspection of a user-owned NeuralHub host and local FFX companions")
+    parser.add_argument("--neuralhub-host-prepare", type=Path, metavar="DLL",
+                        help="Stage a verified user-owned NeuralHub 0.9 runtime source in private cache; does not install in game")
     parser.add_argument("--bridge-discover-json", action="store_true",
                         help="Read-only bounded discovery of GPU/Proton and local x64 compiler candidates")
     parser.add_argument("--bridge-status-json", action="store_true",
@@ -2770,6 +2903,8 @@ def main() -> int:
                         help="Show reviewed AMDNR host versions and allowed runtime combinations")
     parser.add_argument("--bridge-host-version", type=str, default=None,
                         help="Choose a reviewed AMDNR host version for prepare, install or update")
+    parser.add_argument("--bridge-proxy", choices=("auto", "winmm.dll", "version.dll", "dbghelp.dll", "wininet.dll", "winhttp.dll"), default="auto", help="Choose the reviewed Linux bridge proxy")
+    parser.add_argument("--bridge-switch-proxy", action="store_true", help="Switch the managed proxy without reinstalling the runtime")
     parser.add_argument("--bridge-update", action="store_true",
                         help="Update or downgrade an existing managed bridge to a prepared reviewed host")
     parser.add_argument("--bridge-steam-preview-json", action="store_true",
@@ -2778,10 +2913,12 @@ def main() -> int:
                         help="Optional explicitly provided current Steam launch options for a manual preview")
     parser.add_argument("--bridge-check-updates-json", action="store_true",
                         help="Check upstream bridge releases; unknown versions require manual review")
-    parser.add_argument("--bridge-runtime", choices=("lmxxf", "0.6.0", "0.5.1", "0.5.0", "0.4.3", "0.4.1", "0.4.0"),
-                        default="lmxxf", help="Native lmxxf or an explicitly pinned Daniel runtime up to 0.6.0")
+    parser.add_argument("--bridge-runtime", choices=("lmxxf", "latest", "0.9.0", "0.8.0", "0.6.0", "0.5.1", "0.5.0", "0.4.3", "0.4.1", "0.4.0"),
+                        default="lmxxf", help="Select neural runtime; latest resolves to the newest verified Daniel runtime for this host; 0.8/0.9 remain blocked")
     parser.add_argument("--bridge-prepare", type=Path, metavar="COMPILER",
                         help="Download pinned GPL community source and prepare bridge using your own shader compiler")
+    parser.add_argument("--bridge-experimental-hip7", action="store_true",
+                        help="Explicit experimental local HIP7 PE/Unix bridge build; requires ROCm, Wine build tools and GPU testing")
     parser.add_argument("--bridge-install", action="store_true",
                         help="Install separately managed bridge beside --exe, with explicit approval")
     parser.add_argument("--approve-bridge-install", action="store_true",
@@ -2801,7 +2938,96 @@ def main() -> int:
     parser.add_argument("--exe", type=Path, help="Full path to Windows game executable")
     parser.add_argument("--alias", default="dxgi.dll", choices=ALIASES)
     args = parser.parse_args()
-    if args.bridge_discover_json or args.bridge_status_json or args.bridge_hosts_json or args.bridge_steam_preview_json or args.bridge_check_updates_json or args.bridge_prepare is not None or args.bridge_install or args.bridge_update or args.bridge_remove or args.bridge_recover_migration:
+    if args.neuralhub_readiness_json:
+        import neuralhub_readiness
+        print(json.dumps(neuralhub_readiness.inspect(), ensure_ascii=False))
+        return 0
+    if (args.neuralhub_nr_auto_prepare or args.neuralhub_nr_local_prepare is not None
+            or args.neuralhub_embedded_host_prepare
+            or args.neuralhub_official_prepare or args.neuralhub_lab_import
+            or args.neuralhub_lab_manager
+            or args.neuralhub_lab_hip_config or args.neuralhub_lab_hip_restore
+            or args.neuralhub_gpu_interop_proton is not None
+            or args.neuralhub_lab_setup_proton is not None
+            or args.neuralhub_host_inventory is not None
+            or args.neuralhub_host_prepare is not None):
+        if sum((bool(args.neuralhub_nr_auto_prepare),
+                args.neuralhub_nr_local_prepare is not None,
+                bool(args.neuralhub_embedded_host_prepare),
+                bool(args.neuralhub_official_prepare),
+                bool(args.neuralhub_lab_import),
+                bool(args.neuralhub_lab_manager),
+                bool(args.neuralhub_lab_hip_config),
+                bool(args.neuralhub_lab_hip_restore),
+                args.neuralhub_gpu_interop_proton is not None,
+                args.neuralhub_lab_setup_proton is not None,
+                args.neuralhub_host_inventory is not None,
+                args.neuralhub_host_prepare is not None)) != 1:
+            parser.error("Choose one NeuralHub source preparation or inventory action")
+        try:
+            import neuralhub_runtime_source as neuralhub
+            if args.neuralhub_nr_auto_prepare or args.neuralhub_nr_local_prepare is not None:
+                import neuralhub_nr_input as nr_input
+                import community_bridge
+                model_cache = community_bridge.cache_dir() / "neuralhub-nr-input"
+                if args.neuralhub_nr_auto_prepare:
+                    result = nr_input.prepare_best_installed(model_cache)
+                else:
+                    result = nr_input.prepare(args.neuralhub_nr_local_prepare, model_cache)
+            elif args.neuralhub_embedded_host_prepare:
+                import community_bridge
+                import neuralhub_host_extract
+                result = neuralhub_host_extract.prepare_official_embedded_host(
+                    community_bridge.cache_dir())
+            elif args.neuralhub_official_prepare:
+                import community_bridge
+                result = neuralhub.prepare_official_setup(community_bridge.cache_dir())
+            elif args.neuralhub_lab_manager:
+                from tools import neuralhub09_persistent_proton_lab as lab
+                result = lab.run_installed_manager(
+                    approved=args.neuralhub_approve_vendor_execution,
+                    acknowledge_host_access=args.neuralhub_acknowledge_host_access,
+                    native_cabinet=args.neuralhub_native_cabinet,
+                    force_x11=args.neuralhub_manager_x11,
+                    fresh_webview_profile=args.neuralhub_fresh_webview_profile,
+                    software_webview=args.neuralhub_webview_software,
+                    host_webview_software_switch=args.neuralhub_host_webview_disable_gpu,
+                    webview_debug_port=args.neuralhub_webview_debug_port,
+                    webview_win7=args.neuralhub_webview_win7)
+            elif args.neuralhub_lab_import:
+                import community_bridge
+                result = neuralhub.prepare_host_from_proton_lab(community_bridge.cache_dir())
+            elif args.neuralhub_gpu_interop_proton is not None:
+                result = neuralhub.verify_experimental_gpu_interop(
+                    args.neuralhub_gpu_interop_proton,
+                    approved=args.neuralhub_approve_gpu_interop,
+                    gpu_arch="auto")
+            elif args.neuralhub_lab_hip_config:
+                result = neuralhub.configure_isolated_lab_hip(
+                    approved=args.neuralhub_approve_vendor_execution)
+            elif args.neuralhub_lab_hip_restore:
+                result = neuralhub.restore_isolated_lab_hip()
+            elif args.neuralhub_lab_setup_proton is not None:
+                import community_bridge
+                result = neuralhub.execute_official_setup_in_lab(
+                    community_bridge.cache_dir(), args.neuralhub_lab_setup_proton,
+                    approved=args.neuralhub_approve_vendor_execution,
+                    acknowledge_host_access=args.neuralhub_acknowledge_host_access)
+            elif args.neuralhub_host_inventory is not None:
+                result = neuralhub.inventory(args.neuralhub_host_inventory)
+            else:
+                import community_bridge
+                result = neuralhub.prepare(args.neuralhub_host_prepare,
+                    community_bridge.cache_dir() / "neuralhub-runtime-source")
+            print(json.dumps(result, ensure_ascii=False))
+            return 1 if result.get("status") in ("vendor_manager_failed", "vendor_manager_timeout") else 0
+        except (ValueError, OSError, subprocess.TimeoutExpired) as error:
+            print(json.dumps({"status": "neuralhub_source_error", "error": str(error)}))
+            return 1
+    if args.bridge_experimental_hip7 and args.bridge_prepare is None and not (
+            args.bridge_status_json or args.bridge_install):
+        parser.error("--bridge-experimental-hip7 requires --bridge-prepare, --bridge-status-json or --bridge-install")
+    if args.bridge_discover_json or args.bridge_status_json or args.bridge_hosts_json or args.bridge_steam_preview_json or args.bridge_check_updates_json or args.bridge_prepare is not None or args.bridge_install or args.bridge_update or args.bridge_switch_proxy or args.bridge_remove or args.bridge_recover_migration:
         try:
             import community_bridge
             if args.bridge_discover_json:
@@ -2811,7 +3037,8 @@ def main() -> int:
                 result = bridge_discovery.discover(args.exe)
             elif args.bridge_status_json:
                 result = community_bridge.status(args.exe, args.bridge_runtime,
-                    args.bridge_host_version or community_bridge.DEFAULT_HOST_VERSION)
+                    args.bridge_host_version or community_bridge.DEFAULT_HOST_VERSION,
+                    experimental_hip7=args.bridge_experimental_hip7)
             elif args.bridge_hosts_json:
                 result = community_bridge.hosts_catalog()
             elif args.bridge_check_updates_json:
@@ -2826,14 +3053,18 @@ def main() -> int:
                     manual_options=args.bridge_existing_options)
             elif args.bridge_prepare is not None:
                 result = community_bridge.prepare(args.bridge_prepare, args.bridge_runtime,
-                    args.bridge_host_version or community_bridge.DEFAULT_HOST_VERSION)
+                    args.bridge_host_version or community_bridge.DEFAULT_HOST_VERSION,
+                    experimental_hip7=args.bridge_experimental_hip7)
             else:
                 if args.exe is None:
                     parser.error("--bridge-install/--bridge-remove require --exe")
                 if args.bridge_install:
                     result = community_bridge.install(args.exe, args.approve_bridge_install, args.bridge_runtime,
                                                       replace_existing=args.bridge_backup_and_replace,
-                                                      host=args.bridge_host_version or community_bridge.DEFAULT_HOST_VERSION)
+                                                      host=args.bridge_host_version or community_bridge.DEFAULT_HOST_VERSION,
+                                                      experimental_hip7=args.bridge_experimental_hip7, proxy=args.bridge_proxy)
+                elif args.bridge_switch_proxy:
+                    result = community_bridge.switch_proxy(args.exe, args.approve_bridge_install, args.bridge_proxy)
                 elif args.bridge_update:
                     result = community_bridge.switch_version(
                         args.exe, args.approve_bridge_install, args.bridge_runtime,

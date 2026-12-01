@@ -188,10 +188,9 @@ def preview_bridge_launch(existing: str | None, wrapper: str,
     review: list[str] = []
     old_aliases = {name.casefold().removesuffix(".dll") for name in managed_aliases}
     old_aliases &= _OLD_OVERRIDE_ALIASES
-    # AMDNR-Linux's installed wrapper itself appends dxgi=n. An earlier
-    # dxgi=n,b in Steam is redundant and can interfere with the bridge;
-    # remove that alias even if its old installation record was uninstalled.
-    old_aliases.add("dxgi")
+    # The wrapper manages DXGI, but an existing Steam DXGI override could
+    # belong to ReShade or another mod. Remove it only when a verified old
+    # installation record identifies it as ours; otherwise require review.
 
     if any(ch in current for ch in "\x00\r\n"):
         return {"compose_status": "needs_review", "preview": None, "removed": [],
@@ -219,10 +218,32 @@ def preview_bridge_launch(existing: str | None, wrapper: str,
         return {"compose_status": "needs_review", "preview": None,
                 "removed": [], "kept": [], "review": [
                     "Shell chaining or substitution makes automatic merging ambiguous."]}
+    # A wrapper installed by the current reviewed game path is already the
+    # desired command. Review it idempotently; never ask the user to remove
+    # their active, matching wrapper merely because it exists.
+    expected = quoted_wrapper + " %command%"
+    if expected in current and current.count(expected) == 1:
+        if current.count("%command%") != 1 or current.count(quoted_wrapper) != 1:
+            return {"compose_status": "needs_review", "preview": None,
+                    "removed": [], "kept": [], "review": [
+                        "Multiple or ambiguous AMDNR wrapper references require manual review."]}
+        if any(token in current for token in ("AMDNR-Linux",)):
+            return {"compose_status": "needs_review", "preview": None,
+                    "removed": [], "kept": [], "review": [
+                        "A second legacy AMDNR wrapper marker requires manual review."]}
+        # Keep the existing command byte-for-byte, including unrelated mods.
+        warnings = [variable[:-1] + " may disable D3D12; review in Steam."
+                    for variable in _BRIDGE_CONFLICTS if variable in current]
+        return {"compose_status": "already_configured", "preview": current,
+                "removed": [], "kept": [
+                    "Existing reviewed AMDNR wrapper (unchanged)",
+                    "Existing Steam flags and game arguments (unchanged)"],
+                "review": warnings}
     if "amdnr-linux/run.sh" in current or "AMDNR-Linux" in current:
         return {"compose_status": "needs_review", "preview": None,
                 "removed": [], "kept": [], "review": [
-                    "An older bridge wrapper is already in Steam options; remove it before replacing."]}
+                    "An unknown or different AMDNR bridge wrapper is present; "
+                    "do not replace it automatically. Check the real Steam command."]}
 
     matches = list(_ASSIGN.finditer(current))
     if len(matches) > 1 or ("WINEDLLOVERRIDES=" in current and not matches):
@@ -244,6 +265,11 @@ def preview_bridge_launch(existing: str | None, wrapper: str,
                 return {"compose_status": "needs_review", "preview": None,
                         "removed": [], "kept": [], "review": ["Complex DLL override syntax."]}
             names = aliases.split(",")
+            if any(name.casefold() == "dxgi" for name in names) and "dxgi" not in old_aliases:
+                return {"compose_status": "needs_review", "preview": None,
+                        "removed": [], "kept": [], "review": [
+                            "Untracked DXGI override may belong to another mod; "
+                            "review its owner and remove it manually before adding the bridge."]}
             old_names = [name for name in names if name.casefold() in old_aliases]
             for name in old_names:
                 removed.append(("Bridge-controlled DXGI override: " if name.casefold() == "dxgi"

@@ -1,0 +1,651 @@
+#!/usr/bin/env python3
+"""Persistent disposable *test* Proton environment for the original NeuralHub 0.9 setup.
+
+Unlike the earlier smoke test this preserves an isolated test prefix,
+process logs and installed-file inventory after setup exits.
+Applies Wine's per-process Windows 8 workaround ONLY to
+msedgewebview2.exe; never changes the general prefix Windows version.
+
+WARNING: Wine is NOT a security sandbox. Vendor code can access host
+user files through mapped drives. Do not select real Steam/game paths
+in the setup GUI. Do not run with elevated privileges.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+KNOWN_LOCAL_SHA256 = "a8923446226db558c1c4662e0308b37ec9bf17f0c89a6fd70703e0b67f4d8df4"
+KNOWN_LOCAL_SIZE = 30925039
+LAB_NAME = "neuralhub09-webview-lab-v1"
+MARKER_NAME = ".neuralhub09-lab.json"
+WEBVIEW_REG_KEY = r"HKCU\Software\Wine\AppDefaults\msedgewebview2.exe"
+INTERESTING = ("neuralhub", "danielblnc", "dlssnr", "dlss-nr")
+WEBVIEW_FILES = ("msedgewebview2.exe", "webview2loader.dll")
+MAX_INVENTORY = 150
+
+
+def checksum(path: Path) -> str:
+    sha = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            sha.update(chunk)
+    return sha.hexdigest()
+
+
+def lab_location() -> Path:
+    return Path.home() / ".cache" / "amdnr-linux" / LAB_NAME
+
+
+def _safe_lab(root: Path) -> None:
+    base = Path.home() / ".cache" / "amdnr-linux"
+    if root != base / LAB_NAME:
+        raise ValueError("Unexpected lab directory.")
+    for candidate in (base, root, root / "compatdata", root / "home"):
+        if candidate.is_symlink():
+            raise ValueError("Refusing symlinked lab path.")
+
+
+def _environment(root: Path) -> dict:
+    env = os.environ.copy()
+    env.update({
+        "HOME": str(root / "home"),
+        "XDG_CACHE_HOME": str(root / "home" / ".cache"),
+        "XDG_CONFIG_HOME": str(root / "home" / ".config"),
+        "STEAM_COMPAT_DATA_PATH": str(root / "compatdata"),
+        "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(Path.home() / ".steam" / "root"),
+        "WINEPREFIX": str(root / "compatdata" / "pfx"),
+        "WINEARCH": "win64",
+        "SteamAppId": "0", "SteamGameId": "0",
+        "WINEDEBUG": "-all,+err,+warn,+process",
+        # WebView2 rendering diagnostics. Avoid adding Chromium switches
+        # that could override publisher choices or mask the crash.
+        "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS":
+            "--enable-logging --v=0 --log-file=C:\\neuralhub09-webview.log",
+    })
+    return env
+
+
+def _read_marker(root: Path) -> dict:
+    marker = root / MARKER_NAME
+    if not marker.is_file() or marker.is_symlink():
+        raise ValueError("Missing or unsafe lab marker; do not operate on unknown prefix.")
+    data = json.loads(marker.read_text(encoding="utf-8"))
+    if data.get("lab") != LAB_NAME:
+        raise ValueError("Unexpected lab marker.")
+    return data
+
+
+def prepare(installer: Path, proton: Path) -> tuple[Path, dict]:
+    if os.geteuid() == 0:
+        raise ValueError("Refusing to run as root.")
+    installer = installer.expanduser()
+    proton = proton.expanduser()
+    if (installer.is_symlink() or not installer.is_file() or
+            installer.name != "NeuralHub_v0.9.0_setup.exe" or
+            installer.stat().st_size != KNOWN_LOCAL_SIZE):
+        raise ValueError("Installer is not the expected existing regular setup file.")
+    with installer.open("rb") as source:
+        if source.read(2) != b"MZ":
+            raise ValueError("Installer is not Windows PE-format.")
+    if checksum(installer) != KNOWN_LOCAL_SHA256:
+        raise ValueError("Installer differs from the specific previously inventoried file.")
+    if (proton.is_symlink() or not proton.is_file() or
+            proton.name != "proton" or not os.access(proton, os.X_OK)):
+        raise ValueError("Select an existing, executable Proton runner named proton.")
+    root = lab_location()
+    _safe_lab(root)
+    if root.exists():
+        metadata = _read_marker(root)
+        if metadata.get("installer_sha256") != KNOWN_LOCAL_SHA256 or metadata.get("proton") != str(proton.resolve()):
+            raise ValueError("Lab already belongs to a different setup/Proton; inspect it first.")
+        # Markers are local user-writable JSON: a reused lab must never be
+        # able to redirect a consented vendor execution to another .exe.
+        expected = root / "input" / installer.name
+        if (installer.name != "NeuralHub_v0.9.0_setup.exe" or
+                metadata.get("staged_installer") != str(expected) or
+                expected.is_symlink() or not expected.is_file() or
+                expected.stat().st_size != KNOWN_LOCAL_SIZE or
+                checksum(expected) != KNOWN_LOCAL_SHA256):
+            raise ValueError("Existing isolated lab installer is missing, modified, or redirected.")
+        return root, metadata
+    root.mkdir(mode=0o700, parents=True, exist_ok=False)
+    (root / "home").mkdir(mode=0o700)
+    (root / "compatdata").mkdir(mode=0o700)
+    (root / "logs").mkdir(mode=0o700)
+    (root / "input").mkdir(mode=0o700)
+    staged = root / "input" / installer.name
+    shutil.copy2(installer, staged)
+    if checksum(staged) != KNOWN_LOCAL_SHA256:
+        raise ValueError("Staged installer SHA-256 mismatch.")
+    metadata = {
+        "lab": LAB_NAME,
+        "proton": str(proton.resolve()), "installer_sha256": KNOWN_LOCAL_SHA256,
+        "staged_installer": str(staged),
+        "created_unix": int(time.time()),
+        "game_directory": None,
+        "real_steam_prefix": None,
+    }
+    (root / MARKER_NAME).write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+    return root, metadata
+
+
+def _run_logged(command: list[str], env: dict, root: Path,
+                log_name: str, timeout: int) -> dict:
+    log_file = root / "logs" / log_name
+    # Bound output on disk only by available space; Wine may be very chatty.
+    with log_file.open("w", encoding="utf-8", errors="replace") as log:
+        try:
+            finished = subprocess.run(
+                command, cwd=root, env=env, stdout=log,
+                stderr=subprocess.STDOUT, timeout=timeout, check=False)
+            rc = finished.returncode
+            status = "exited"
+        except subprocess.TimeoutExpired:
+            rc = None
+            status = "timed_out"
+    try:
+        # Logs can contain paths and other environment detail; remain local.
+        with log_file.open("rb") as log:
+            log.seek(max(0, log_file.stat().st_size - 10000))
+            tail = log.read().decode("utf-8", errors="replace")
+    except OSError:
+        tail = ""
+    alerts = [line[:420] for line in tail.splitlines()
+              if any(x in line.lower() for x in
+                     ("unimplemented function", "err:", "failed", "error", "exception"))]
+    # The installer can spawn children which fail and exit before the
+    # last few kilobytes of the parent log. Scan *all* lines for
+    # unimplemented-function aborts; keep only a bounded sample.
+    missing_calls = []
+    loader_errors = []
+    # Keep the loader's first and last relevant diagnostic lines: the exact
+    # missing DLL can occur well before the process-exit tail. Only return
+    # bounded excerpts, not a massive Wine trace.
+    loader_markers = (
+        "err:module:", "err:loaddll:", "library ", " not found",
+        "failed to load", "failed to import", "import_dll",
+        "status_dll_not_found", "c0000135",
+    )
+    with log_file.open("r", encoding="utf-8", errors="replace") as log:
+        for line in log:
+            folded = line.casefold()
+            if "unimplemented function" in folded and len(missing_calls) < 20:
+                missing_calls.append(line.strip()[:420])
+            if any(marker in folded for marker in loader_markers):
+                if len(loader_errors) < 40:
+                    loader_errors.append(line.strip()[:480])
+                elif len(loader_errors) < 60:
+                    loader_errors.append(line.strip()[:480])
+                else:
+                    # Preserve the final 20 matches without losing initial
+                    # dependency failures that show the root cause.
+                    loader_errors.pop(40)
+                    loader_errors.append(line.strip()[:480])
+    return {"status": status, "returncode": rc, "log": str(log_file),
+            "log_size_bytes": log_file.stat().st_size,
+            "wine_unimplemented_function_errors": missing_calls,
+            "wine_loader_errors": loader_errors,
+            "alerts_tail": alerts[-15:], "output_tail": tail[-2500:]}
+
+
+def inventory(root: Path) -> dict:
+    _safe_lab(root)
+    metadata = _read_marker(root)
+    drive = root / "compatdata" / "pfx" / "drive_c"
+    matches: list[str] = []
+    if drive.is_dir() and not drive.is_symlink():
+        # User/AppData and the vendor's app come first; WebView2 has
+        # hundreds of runtime files and must not hide NeuralHub results.
+        webview_hits = 0
+        for base in ("users", "Program Files", "Program Files (x86)"):
+            folder = drive / base
+            if not folder.is_dir() or folder.is_symlink():
+                continue
+            for current, dirs, files in os.walk(folder, followlinks=False):
+                # Prevent following symlinked directories and excessive scans.
+                dirs[:] = [d for d in dirs if not (Path(current) / d).is_symlink()]
+                for name in files:
+                    p = Path(current) / name
+                    if p.is_symlink():
+                        continue
+                    relative = p.relative_to(drive).as_posix()
+                    lower = relative.lower()
+                    if any(token in lower for token in INTERESTING):
+                        matches.append(relative)
+                    elif name.lower() in WEBVIEW_FILES and webview_hits < 8:
+                        matches.append(relative)
+                        webview_hits += 1
+                    if len(matches) >= MAX_INVENTORY:
+                        break
+                if len(matches) >= MAX_INVENTORY:
+                    break
+            if len(matches) >= MAX_INVENTORY:
+                break
+    logs = sorted(str(x) for x in (root / "logs").glob("*.log")
+                  if x.is_file() and not x.is_symlink())
+    return {
+        "status": "lab_inventory", "lab_path": str(root),
+        "proton": metadata["proton"],
+        "installed_candidate_paths": sorted(matches),
+        "inventory_truncated": len(matches) >= MAX_INVENTORY,
+        "log_paths": logs, "prefix_exists": drive.is_dir(),
+        "game_files_modified_by_script": False,
+        "steam_prefix_modified_by_script": False,
+        "installer_or_neuralhub_success": "not_inferred",
+        "warning": "Wine isn't sandboxed; the test's vendor code might have host access.",
+    }
+
+
+def installed_manager(root: Path) -> Path:
+    """Find exactly one real manager executable in the marked vendor lab."""
+    _safe_lab(root)
+    metadata = _read_marker(root)
+    if metadata.get("installer_sha256") != KNOWN_LOCAL_SHA256:
+        raise ValueError("Lab does not belong to the pinned NeuralHub 0.9 setup.")
+    drive = root / "compatdata/pfx/drive_c"
+    if not drive.is_dir() or drive.is_symlink():
+        raise ValueError("The isolated NeuralHub Proton prefix has not been installed.")
+    matches = []
+    visited = 0
+    for dirname in ("Program Files", "Program Files (x86)", "users"):
+        base = drive / dirname
+        if not base.is_dir() or base.is_symlink():
+            continue
+        for current, dirs, filenames in os.walk(base, followlinks=False):
+            visited += 1
+            if visited > 6000:
+                raise ValueError("NeuralHub manager lookup exceeded the traversal limit.")
+            dirs[:] = [name for name in dirs if not (Path(current) / name).is_symlink()]
+            for name in filenames:
+                if name.casefold() != "neuralhub.exe":
+                    continue
+                candidate = Path(current) / name
+                if candidate.is_symlink() or not candidate.is_file() or candidate.stat().st_size > 256 * 1024 * 1024:
+                    raise ValueError("NeuralHub manager executable is unsafe.")
+                with candidate.open("rb") as stream:
+                    if stream.read(2) != b"MZ":
+                        raise ValueError("NeuralHub manager executable is not a PE file.")
+                matches.append(candidate)
+                if len(matches) > 1:
+                    raise ValueError("Ambiguous NeuralHub manager executables in isolated lab.")
+    if not matches:
+        raise ValueError("No NeuralHub.exe installed in isolated lab; run original setup first.")
+    return matches[0]
+
+
+def _native_cabinet(candidate: Path) -> dict:
+    """Validate a user-owned Windows cabinet DLL without executing it."""
+    from tools.neuralhub_pe_imports import inspect_pe
+    candidate = Path(candidate).expanduser().absolute()
+    if (candidate.is_symlink() or not candidate.is_file()
+            or candidate.name.casefold() != "cabinet.dll"):
+        raise ValueError("Select an existing, regular Windows cabinet.dll.")
+    info = inspect_pe(candidate)
+    if info["architecture"] != "x86_64":
+        raise ValueError("NeuralHub requires a 64-bit Windows cabinet.dll.")
+    required = {"CreateDecompressor", "Decompress", "CloseDecompressor"}
+    if not required.issubset(set(info["exports"])):
+        raise ValueError("Selected cabinet.dll lacks the real Windows compression API exports.")
+    return info
+
+
+def refresh_webview_profile(root: Path) -> bool:
+    """Remove only isolated NeuralHub WebView2 cache, never model/runtime files.
+
+    Explicitly destructive: browser-local preferences/session data may be lost.
+    The original publisher's imported NeuralHub/data store is elsewhere.
+    """
+    _safe_lab(root)
+    _read_marker(root)
+    prefix = root / "compatdata" / "pfx"
+    profile = (prefix / "drive_c/users/steamuser/AppData/Local" /
+               "com.danielblnc.neuralhub" / "EBWebView")
+    # Reject redirected directory components, even if the final path is absent.
+    relative = profile.relative_to(prefix)
+    parent = prefix
+    if prefix.is_symlink():
+        raise ValueError("Refusing symlinked NeuralHub Proton prefix.")
+    for component in relative.parts[:-1]:
+        parent = parent / component
+        if parent.is_symlink():
+            raise ValueError("Refusing symlinked WebView profile parent.")
+    if profile.is_symlink():
+        raise ValueError("Refusing symlinked WebView profile.")
+    # Do not remove browser state when NeuralHub or its WebView2 children are
+    # running. Do not terminate vendor processes or alter unrelated prefixes.
+    proc = Path("/proc")
+    for entry in proc.iterdir():
+        if not entry.name.isdecimal():
+            continue
+        try:
+            cmd = (entry / "cmdline").read_bytes().lower()
+        except (OSError, PermissionError):
+            continue
+        if (b"neuralhub.exe" in cmd or
+            (b"msedgewebview2.exe" in cmd and b"com.danielblnc.neuralhub" in cmd)):
+            raise ValueError("NeuralHub/WebView2 is still running; close it "
+                             "before clearing its browser profile.")
+    if not profile.exists():
+        return False
+    if not profile.is_dir():
+        raise ValueError("Unexpected NeuralHub browser profile type.")
+    shutil.rmtree(profile)
+    if profile.exists():
+        raise ValueError("NeuralHub WebView2 profile still exists after cleanup.")
+    return True
+
+
+def run_installed_manager(*, approved: bool = False,
+                          acknowledge_host_access: bool = False,
+                          timeout: int = 1800,
+                          native_cabinet: Path | None = None,
+                          force_x11: bool = False,
+                          fresh_webview_profile: bool = False,
+                          software_webview: bool = False,
+                          host_webview_software_switch: bool = False,
+                          webview_debug_port: int | None = None,
+                          webview_win7: bool = False) -> dict:
+    """Run the real >0.6 NeuralHub vendor manager in its isolated Proton lab.
+
+    Optional *user-owned genuine* Windows cabinet.dll works around Wine's
+    missing CreateDecompressor. It is staged ONLY next to the isolated
+    NeuralHub manager, used with a process-scoped DLL override, then removed.
+    No fake decompression implementation or in-game override is installed.
+    """
+    if not approved or not acknowledge_host_access:
+        raise ValueError("Running the vendor NeuralHub manager requires explicit "
+                         "approval and acknowledgement of Wine host-file access.")
+    if not 30 <= timeout <= 3600:
+        raise ValueError("NeuralHub manager timeout must be 30-3600 seconds.")
+    if os.geteuid() == 0:
+        raise ValueError("Refusing to run vendor manager as root.")
+    root = lab_location()
+    manager = installed_manager(root)
+    metadata = _read_marker(root)
+    proton = Path(metadata.get("proton", ""))
+    if (proton.name != "proton" or proton.is_symlink() or
+            not proton.is_file() or not os.access(proton, os.X_OK)):
+        raise ValueError("Original lab Proton runner is no longer available.")
+    env = _environment(root)
+    # The observed exit 53 / NTSTATUS 0xc0000135 indicates a missing DLL.
+    # Trace the actual Wine loader for this original manager run only; the
+    # installer and all real Steam prefixes keep their existing diagnostics.
+    # Only errors/warnings: module traces obscure the real Chromium errors
+    # and generated megabytes of irrelevant loader output in the user's log.
+    env["WINEDEBUG"] = "-all,+err,+warn"
+    if webview_debug_port is not None:
+        if not (1024 <= webview_debug_port <= 65535):
+            raise ValueError("WebView debugging port must be 1024-65535.")
+        # DevTools remote debugging can inspect and control the vendor app,
+        # including its private data. Never listen beyond loopback or enable
+        # without an explicit user-requested CLI flag.
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            try:
+                probe.bind(("127.0.0.1", webview_debug_port))
+            except OSError as error:
+                raise ValueError("WebView debugging port is already in use.") from error
+        env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] += (
+            f" --remote-debugging-address=127.0.0.1"
+            f" --remote-debugging-port={webview_debug_port}"
+        )
+    if software_webview:
+        env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] += (
+            " --disable-gpu --disable-gpu-compositing --disable-gpu-rasterization"
+            " --disable-accelerated-2d-canvas"
+        )
+    # WebView2 can remain blank when Wine uses native Wayland surfaces.
+    # This is opt-in and affects only the isolated manager's child process.
+    if force_x11:
+        if not env.get("DISPLAY"):
+            raise ValueError("X11 mode requires DISPLAY (Xorg or XWayland); none was available.")
+        env.pop("WAYLAND_DISPLAY", None)
+        env.pop("WAYLAND_SOCKET", None)
+        env["XDG_SESSION_TYPE"] = "x11"
+    # The Avalonia GUI explicitly requests disposable browser-profile clearing.
+    # This never touches NeuralHub/data, its imported DLL or runtime files.
+    webview_cleared = False
+    if fresh_webview_profile:
+        webview_cleared = refresh_webview_profile(root)
+        print("WebView2 browser profile: " +
+              ("cleared without backup" if webview_cleared else
+               "was already absent"), file=sys.stderr, flush=True)
+    destination = manager.parent / "cabinet.dll"
+    staged = False
+    source_report = None
+    if native_cabinet is not None:
+        source_report = _native_cabinet(native_cabinet)
+        if destination.exists() or destination.is_symlink():
+            raise ValueError("Isolated manager already has cabinet.dll; refusing overwrite.")
+        if source_report["path"] == str(destination):
+            raise ValueError("Native cabinet source must be outside the isolated manager.")
+        # Copy atomically into the isolated vendor directory, never Proton
+        # system32 or the user's live Steam/game prefix. Reject tampered copies.
+        fd, scratch = tempfile.mkstemp(prefix=".cabinet-", suffix=".dll",
+                                      dir=manager.parent)
+        try:
+            with os.fdopen(fd, "wb") as target, open(source_report["path"], "rb") as source:
+                shutil.copyfileobj(source, target, 1024 * 1024)
+            if checksum(Path(scratch)) != source_report["sha256"]:
+                raise ValueError("Native cabinet changed during isolated staging.")
+            if destination.exists() or destination.is_symlink():
+                raise ValueError("Isolated cabinet path became occupied.")
+            # link(2) fails if another file appears; rename(2) would
+            # silently replace it despite the existence check above.
+            os.link(scratch, destination)
+            staged = True
+        finally:
+            if os.path.exists(scratch):
+                os.unlink(scratch)
+        # Proton starts Wine's steam.exe bootstrap before NeuralHub.
+        # Native-only cabinet=n breaks that bootstrap: steam.exe loads
+        # msi.dll which requires cabinet.dll, but cannot see the DLL staged
+        # next to NeuralHub.exe. Native-first, builtin-fallback lets the
+        # bootstrap load Wine's builtin cabinet and NeuralHub attempt its
+        # own adjacent Windows cabinet once the manager starts.
+        # The override is process-environment-only; no registry changes.
+        existing = env.get("WINEDLLOVERRIDES", "")
+        env["WINEDLLOVERRIDES"] = existing + (";" if existing else "") + "cabinet=n,b"
+    version_changed = False
+    try:
+        if webview_win7:
+            # The setup established Win8 for msedgewebview2.exe only.
+            # Require that exact baseline before an opt-in Win7 experiment.
+            regfile = root / "compatdata/pfx/user.reg"
+            if regfile.is_symlink() or not regfile.is_file():
+                raise ValueError("Isolated WebView2 registry baseline is missing.")
+            text = regfile.read_text(encoding="utf-8", errors="replace")
+            in_webview = False
+            baseline = False
+            for line in text.splitlines():
+                if line.startswith("["):
+                    in_webview = "AppDefaults" in line and "msedgewebview2.exe" in line
+                elif in_webview and line.strip() == '"Version"="win8"':
+                    baseline = True
+                    break
+            if not baseline:
+                raise ValueError("Isolated WebView2 Win8 baseline not verified; refusing registry change.")
+            reg = _run_logged(
+                [str(proton), "run", "reg.exe", "add", WEBVIEW_REG_KEY,
+                 "/v", "Version", "/t", "REG_SZ", "/d", "win7", "/f"],
+                env, root, "neuralhub-webview-win7-add.log", 120)
+            if reg["returncode"] != 0:
+                raise ValueError("Failed to set WebView2 app-only Win7 compatibility.")
+            version_changed = True
+        # The manager is a GUI application; the child process normally stays
+        # running while the window is open. Do not silently block JSON pipes.
+        print("NeuralHub 0.9 manager running in isolated Proton lab; "
+              "the command exits when the GUI closes or the timeout is reached. "
+              "Live log: " + str(root / "logs/neuralhub09-manager.log"),
+              file=sys.stderr, flush=True)
+        if webview_debug_port is not None:
+            print("Sensitive local Chromium DevTools endpoint requested: "
+                  f"http://127.0.0.1:{webview_debug_port}/json . "
+                  "Use a local Chrome/Chromium chrome://inspect/#devices "
+                  "and close the manager when finished; inspect access "
+                  "can control the vendor process.", file=sys.stderr, flush=True)
+        # Experimental WebView2 host-command-line route. This is passed to the
+        # original NeuralHub executable, NOT to the Proton runner. Tauri may
+        # ignore the switch; verify its presence on msedgewebview2.exe before
+        # concluding anything about GPU composition.
+        manager_command = [str(proton), "run", str(manager)]
+        if host_webview_software_switch:
+            manager_command.append("--edge-webview-switches=--disable-gpu")
+        print("NeuralHub WebView2 host switch: " +
+              ("enabled (experimental; verify in Chromium processes)" if
+               host_webview_software_switch else "disabled"),
+              file=sys.stderr, flush=True)
+        run = _run_logged(
+            manager_command, env, root,
+            "neuralhub09-manager.log", timeout)
+    finally:
+        try:
+            if version_changed:
+                # Restore isolated lab's original per-EXE Win8 value even
+                # on manager failure, timeout or keyboard interruption.
+                restored = _run_logged(
+                    [str(proton), "run", "reg.exe", "add", WEBVIEW_REG_KEY,
+                     "/v", "Version", "/t", "REG_SZ", "/d", "win8", "/f"],
+                    env, root, "neuralhub-webview-win8-restore.log", 120)
+                if restored["returncode"] != 0:
+                    print("WARNING: isolated WebView2 Win8 registry restore failed; "
+                          "inspect logs before further use.", file=sys.stderr, flush=True)
+        finally:
+            # Even a failed registry restoration must not leave the downloaded
+            # Windows DLL staged in the isolated manager directory.
+            if staged:
+                destination.unlink()
+    passed = run["status"] == "exited" and run["returncode"] == 0
+    return {
+        "status": ("vendor_manager_exited" if passed else
+                   "vendor_manager_failed" if run["status"] == "exited" else
+                   "vendor_manager_timeout"),
+        "vendor_manager_exit_code": run["returncode"],
+        "manager": str(manager),
+        "forced_x11": force_x11,
+        "fresh_webview_profile": fresh_webview_profile,
+        "webview_profile_cleared": webview_cleared,
+        "software_webview": software_webview,
+        "host_webview_software_switch": host_webview_software_switch,
+        "webview_win7_attempted": webview_win7,
+        "webview_debug_port": webview_debug_port,
+        "webview_debugging_is_local_and_privileged": webview_debug_port is not None,
+        "gui_window_verified": False,
+        "run": run,
+        "likely_missing_dll": (run.get("returncode") in (53, -1073741515)
+                               and not run.get("wine_unimplemented_function_errors", [])),
+        "inventory": inventory(root),
+        "native_cabinet_used": bool(source_report),
+        "native_cabinet_sha256": (source_report["sha256"] if source_report else None),
+        "native_cabinet_removed_after_run": not destination.exists() if staged else None,
+        "vendor_model_import_verified": False,
+        "neuralhub_rendering_verified": False,
+        "game_files_modified_by_launcher": False,
+        "steam_prefix_modified_by_launcher": False,
+        "notice": ("The publisher GUI can import an owned nvngx_dlssnr.dll "
+                   "into this isolated prefix. A completed GUI session is not "
+                   "proof of a usable model or actual rendering. Do not select "
+                   "a Steam game as install destination."),
+    }
+
+
+def execute(installer: Path, proton: Path, timeout: int) -> dict:
+    if not 30 <= timeout <= 600:
+        raise ValueError("Timeout must be between 30 and 600 seconds.")
+    root, metadata = prepare(installer, proton)
+    env = _environment(root)
+    proton_exe = metadata["proton"]
+    # Windows 8 override scoped to msedgewebview2.exe, not NeuralHub.
+    registry = _run_logged(
+        [proton_exe, "run", "reg.exe", "add", WEBVIEW_REG_KEY,
+         "/v", "Version", "/t", "REG_SZ", "/d", "win8", "/f"],
+        env, root, "webview-reg-add.log", 120)
+    if registry["returncode"] != 0:
+        return {"status": "webview_override_failed", "registry": registry,
+                "inventory": inventory(root)}
+    query = _run_logged(
+        [proton_exe, "run", "reg.exe", "query", WEBVIEW_REG_KEY, "/v", "Version"],
+        env, root, "webview-reg-query.log", 120)
+    user_reg = root / "compatdata" / "pfx" / "user.reg"
+    user_reg_text = (user_reg.read_text(encoding="utf-8", errors="replace")
+                     if user_reg.is_file() and not user_reg.is_symlink() else "")
+    # Proton sometimes suppresses the console stdout of reg.exe. Wine's
+    # standard user.reg file remains a separate confirmation channel.
+    override_in_registry = (
+        "win8" in query["output_tail"].lower() or
+        (
+            'AppDefaults\\\\msedgewebview2.exe' in user_reg_text and
+            '"Version"="win8"' in user_reg_text
+        )
+    )
+    if query["returncode"] != 0 or not override_in_registry:
+        return {"status": "webview_override_unverified", "registry": registry,
+                "query": query, "inventory": inventory(root)}
+    run = _run_logged(
+        [proton_exe, "run", metadata["staged_installer"]],
+        env, root, "neuralhub09-setup.log", timeout)
+    return {
+        "status": ("setup_test_timeout" if run["status"] != "exited" else
+                   "setup_exited_nonzero" if run["returncode"] != 0 else
+                   "setup_exited_with_wine_errors"
+                   if run["wine_unimplemented_function_errors"] else
+                   "setup_test_completed"),
+        "webview_override": "msedgewebview2.exe only: win8",
+        "registry": registry, "registry_query": query,
+        "installer_result": run, "inventory": inventory(root),
+        "important": ("Installer exit 0 does not establish install completion. "
+                      "Do not select game folders in the GUI."),
+    }
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--phase", choices=("preview", "install", "inspect"),
+                   default="preview")
+    p.add_argument("--installer", type=Path)
+    p.add_argument("--proton", type=Path)
+    p.add_argument("--approve-vendor-execution", action="store_true")
+    p.add_argument("--acknowledge-host-access", action="store_true")
+    p.add_argument("--timeout", type=int, default=300)
+    args = p.parse_args()
+    try:
+        if args.phase == "inspect":
+            report = inventory(lab_location())
+        else:
+            if not args.installer or not args.proton:
+                raise ValueError("--installer and --proton are required for preview/install.")
+            if args.phase == "preview":
+                if args.installer.is_symlink() or not args.installer.is_file():
+                    raise ValueError("Installer missing or a symlink.")
+                report = {
+                    "status": "preview_only", "installer": str(args.installer),
+                    "proton": str(args.proton),
+                    "existing_lab": lab_location().exists(),
+                    "would_run": "reg.exe add/query then original NeuralHub setup",
+                    "registry_override": "msedgewebview2.exe only: win8",
+                    "lab_path": str(lab_location()),
+                    "vendor_code_executed": False,
+                    "warning": "Wine is not a security sandbox.",
+                }
+            else:
+                if not args.approve_vendor_execution or not args.acknowledge_host_access:
+                    raise ValueError("Install requires --approve-vendor-execution and --acknowledge-host-access.")
+                report = execute(args.installer, args.proton, args.timeout)
+    except (ValueError, OSError, json.JSONDecodeError) as err:
+        report = {"status": "error", "error": str(err)}
+    print(json.dumps(report, indent=2))
+    return 0 if report["status"] not in ("error", "webview_override_failed",
+                                       "webview_override_unverified") else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

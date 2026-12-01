@@ -144,6 +144,14 @@ class EnvironmentTests(unittest.TestCase):
             info = environment.compatibility(self.exe, [])
         self.assertEqual(info["verdict"], "untested")
         self.assertIn("not supported", info["daniel_080"])
+        readiness = info["neuralhub_proton"]
+        self.assertEqual(readiness["status"], "blocked")
+        self.assertFalse(readiness["install_supported"])
+        self.assertFalse(readiness["runtime_verified"])
+        self.assertEqual(readiness["versions"], ["0.8.0", "0.9.0"])
+        self.assertTrue(any("HIP" in reason for reason in readiness["reasons"]))
+        self.assertTrue(any("amdxc64.dll" in reason for reason in readiness["reasons"]))
+
 
 
 if __name__ == "__main__":

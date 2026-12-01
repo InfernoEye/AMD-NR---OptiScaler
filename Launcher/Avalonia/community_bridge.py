@@ -10,6 +10,8 @@ without a separate --approve-bridge-install / --approve-bridge-remove action.
 """
 from __future__ import annotations
 
+import daniel_strategy
+
 import hashlib
 import json
 import os
@@ -56,7 +58,10 @@ HOST_RELEASE_URL = f"https://github.com/3zwr1/AMD-NR---OptiScaler/releases/downl
 # Published/pinned by AMDNR-Linux v0.3.7. Every selected runtime is
 # verified again by manage.stage against the actual host's pass DLL hashes.
 DANIEL_VERSIONS = ("0.6.0", "0.5.1", "0.5.0", "0.4.3", "0.4.1", "0.4.0")
-RUNTIME_CHOICES = ("lmxxf", *DANIEL_VERSIONS)
+RUNTIME_CHOICES = ("lmxxf", "latest", *DANIEL_VERSIONS)
+# These newer NeuralHub distributions use a different installation model.
+# They are discoverable to the UI but NOT treated as installable packages.
+NEURALHUB_PREVIEW_VERSIONS = ("0.9.0", "0.8.0")
 
 # Reviewed host archives from AMDNR-Linux v0.3.7's manage.RELEASES.
 # The additional 0.3.5.8.28 pin is supplied by our narrowly reviewed source
@@ -80,6 +85,38 @@ HOST_SPECS = {
                    "lmxxf": (LMXXF_VERSION, LMXXF_SHA256)},
 }
 DEFAULT_HOST_VERSION = HOST_VERSION
+BRIDGE_PROXIES = ("auto", "winmm.dll", "version.dll", "dbghelp.dll", "wininet.dll", "winhttp.dll")
+
+
+def validate_proxy(proxy: str) -> str:
+    if proxy not in BRIDGE_PROXIES:
+        raise ValueError("Unsupported Linux bridge proxy: " + repr(proxy))
+    return proxy
+
+
+def installed_proxy(exe: Path) -> str | None:
+    record = exe.parent / OWN_RECORD
+    config = exe.parent / "amdnr-linux/proxy.json"
+    try:
+        if record.is_symlink() or not record.is_file() or record.stat().st_size > 4 * 1024 * 1024:
+            return None
+        data = json.loads(record.read_text(encoding="utf-8"))
+        proxy = data.get("launcher", {}).get("proxy_name", "winmm.dll")
+        if proxy not in BRIDGE_PROXIES[1:] or proxy not in data.get("installed", []):
+            return None
+        if config.is_symlink():
+            return None
+        if config.exists():
+            if not config.is_file() or config.stat().st_size > 4096 or json.loads(config.read_text(encoding="utf-8")) != {"proxy": proxy}:
+                return None
+        elif proxy != "winmm.dll":
+            return None
+        if not (exe.parent / proxy).is_file() or (exe.parent / proxy).is_symlink():
+            return None
+        return proxy
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+
 
 
 def validate_host(host: str) -> str:
@@ -90,11 +127,13 @@ def validate_host(host: str) -> str:
 
 def compatible_runtimes(host: str) -> tuple[str, ...]:
     host = validate_host(host)
-    return ("lmxxf", *HOST_SPECS[host]["daniel"])
+    spec = HOST_SPECS[host]
+    return (("lmxxf",) if spec["lmxxf"] is not None else ()) + tuple(spec["daniel"]) + ("latest",)
 
 
 def validate_pair(host: str, runtime: str) -> tuple[str, str]:
     host = validate_host(host)
+    runtime, _strategy = daniel_strategy.resolve(runtime, ("lmxxf", *HOST_SPECS[host]["daniel"]))
     if runtime not in compatible_runtimes(host):
         raise ValueError(f"Unsupported neural runtime {runtime} for AMDNR {host}. "
                          "Select a runtime compatible with this host.")
@@ -109,10 +148,15 @@ def hosts_catalog() -> dict:
             "bridge_version": VERSION, "hosts": [
                 {"version": version, "sha256": HOST_SPECS[version]["sha256"],
                  "runtime_choices": compatible_runtimes(version),
-                 "default_runtime": "lmxxf",
+                 "default_runtime": compatible_runtimes(version)[0],
                  "status": "reviewed_archive_compatibility",
                  "runtime_verified_during_staging": True}
-                for version in versions]}
+                for version in versions],
+            "newer_runtime_options": [
+                {"version": version, "name": "Daniel NeuralHub " + version,
+                 "installable": False, "reason": "A compatible Linux GPU backend "
+                 "is not available for this runtime yet."}
+                for version in NEURALHUB_PREVIEW_VERSIONS]}
 
 
 
@@ -205,21 +249,55 @@ def source_path() -> Path:
     return cache_dir() / "source" / SOURCE_ROOT
 
 
-def prepared_path(runtime: str = "lmxxf", host: str = DEFAULT_HOST_VERSION) -> Path:
+def prepared_path(runtime: str = "lmxxf", host: str = DEFAULT_HOST_VERSION,
+                  *, experimental_hip7: bool = False) -> Path:
+    """Use a separate cache entry for a locally compiled experimental bridge."""
     host, runtime = validate_pair(host, runtime)
-    return cache_dir() / f"package-amdnr-{host}-{runtime}"
+    suffix = "-experimental-hip7" if experimental_hip7 else ""
+    return cache_dir() / f"package-amdnr-{host}-{runtime}{suffix}"
+
+
+def experimental_hip7_receipt(package: Path) -> dict | None:
+    """Verify that a prepared package actually contains the rebuilt HIP pair."""
+    marker = package / "amdnr-linux/EXPERIMENTAL-HIP7.json"
+    if not marker.is_file() or marker.is_symlink() or marker.stat().st_size > 8192:
+        return None
+    try:
+        data = json.loads(marker.read_text(encoding="utf-8"))
+        if data.get("schema") != 1 or data.get("kind") != "locally_compiled_hip7":
+            return None
+        checksums = data.get("binary_sha256")
+        if not isinstance(checksums, dict) or set(checksums) != set(_HIP_BRIDGE_BINARIES):
+            return None
+        for name, checksum in checksums.items():
+            relative = Path(name).relative_to("linux/build")
+            path = package / "amdnr-linux" / relative
+            if (not path.is_file() or path.is_symlink() or
+                    not re.fullmatch(r"[0-9a-f]{64}", checksum) or
+                    file_hash(path) != checksum):
+                return None
+        return data
+    except (OSError, ValueError, UnicodeError, TypeError):
+        return None
 
 
 def package_is_ready(package: Path, runtime: str = "lmxxf",
                      host: str = DEFAULT_HOST_VERSION) -> bool:
     """Require the selected reviewed host and runtime in the staged receipt."""
-    host, runtime = validate_pair(host, runtime)
+    try:
+        host, runtime = validate_pair(host, runtime)
+    except ValueError:
+        return False
     marker = package / "amdnr-linux/SOURCE.txt"
     components = package / "amdnr-linux/components.json"
     try:
         if not (package / "amdnr-linux/run.sh").is_file() or not (package / "d3d12.dll").is_file():
             return False
         if not marker.is_file() or marker.is_symlink() or not components.is_file():
+            return False
+        experimental_marker = package / "amdnr-linux/EXPERIMENTAL-HIP7.json"
+        if (experimental_marker.exists() or experimental_marker.is_symlink()) and (
+                experimental_hip7_receipt(package) is None):
             return False
         description = marker.read_text(encoding="utf-8")
         config = json.loads(components.read_text(encoding="utf-8"))
@@ -228,7 +306,9 @@ def package_is_ready(package: Path, runtime: str = "lmxxf",
                 f"Archive SHA-256: {HOST_SPECS[host]['sha256']}" in description and
                 (runtime_archive is None or f"SHA-256 {runtime_archive[1]}" in description) and
                 config.get("neural_runtime") == ("lmxxf" if runtime == "lmxxf" else "daniel") and
-                (runtime == "lmxxf" or config.get("daniel", {}).get("version") == runtime))
+                (runtime == "lmxxf" or (
+                    isinstance(config.get("daniel"), dict)
+                    and config["daniel"].get("version") == runtime)))
     except (OSError, ValueError, UnicodeError):
         return False
 
@@ -268,10 +348,11 @@ def game_conflicts(exe: Path) -> list[str]:
 
 
 def status(exe: Path | None = None, runtime: str = "lmxxf",
-           host: str = DEFAULT_HOST_VERSION) -> dict:
+           host: str = DEFAULT_HOST_VERSION, *,
+           experimental_hip7: bool = False) -> dict:
     host, runtime = validate_pair(host, runtime)
     src = source_path()
-    package = prepared_path(runtime, host)
+    package = prepared_path(runtime, host, experimental_hip7=experimental_hip7)
     archive = cache_dir() / ARCHIVE
     report = {
         "provider": "hassanm0301/AMDNR-Linux",
@@ -287,6 +368,9 @@ def status(exe: Path | None = None, runtime: str = "lmxxf",
         "source_ready": (src / "RELEASE-MANIFEST.json").is_file()
             and (src / "linux/setup.py").is_file(),
         "prepared": package_is_ready(package, runtime, host),
+        "experimental_hip7": experimental_hip7_receipt(package) is not None,
+        "package_variant": "experimental_hip7" if experimental_hip7 else "reviewed",
+        "prepared_package": str(package),
         "selected_runtime": runtime,
         "runtime_choices": compatible_runtimes(host),
         "host_version": host,
@@ -305,6 +389,8 @@ def status(exe: Path | None = None, runtime: str = "lmxxf",
         report["migration_snapshot"] = str(pending) if pending else None
         report["exe"] = str(exe)
         report["community_installed"] = (exe.parent / "amdnr-linux/run.sh").is_file()
+        report["installed_proxy"] = installed_proxy(exe) if report["community_installed"] else None
+        report["proxy_choices"] = BRIDGE_PROXIES
         report["installed_runtime"] = None
         report["installed_host_version"] = None
         installed_source = exe.parent / "amdnr-linux/SOURCE.txt"
@@ -517,6 +603,202 @@ def apply_current_amdnr_pin(src: Path, host: str = DEFAULT_HOST_VERSION) -> bool
     return True
 
 
+# NeuralHub's HIP compute path requires these eight additional public HIP 7
+# entrypoints. The reviewed upstream generator already creates a typed Windows
+# export, a Wine unix-call descriptor, and a native dlsym forward for every API
+# entry. Extend that generator in our private extracted v0.3.7 copy only.
+# This is not a D3D12 amdxc64.dll emulation or proof that NeuralHub can render.
+NEURALHUB_HIP_EXPORTS = (
+    ('hipCreateTextureObject', 'hipTextureObject_t *object, const hipResourceDesc *resource, '
+     'const hipTextureDesc *texture, const struct hipResourceViewDesc *view', 'ptr ptr ptr ptr'),
+    ('hipDestroyTextureObject', 'hipTextureObject_t object', 'int64'),
+    ('hipMallocPitch', 'void **pointer, size_t *pitch, size_t width, size_t height',
+     'ptr ptr int64 int64'),
+    ('hipMemcpy2D', 'void *dst, size_t dpitch, const void *src, size_t spitch, '
+     'size_t width, size_t height, hipMemcpyKind kind', 'ptr int64 ptr int64 int64 int64 long'),
+    ('hipMemset2D', 'void *dst, size_t pitch, int value, size_t width, size_t height',
+     'ptr int64 long int64 int64'),
+    ('hipMemset2DAsync', 'void *dst, size_t pitch, int value, size_t width, '
+     'size_t height, hipStream_t stream', 'ptr int64 long int64 int64 ptr'),
+    ('hipMemsetD16Async', 'hipDeviceptr_t dst, unsigned short value, size_t count, '
+     'hipStream_t stream', 'ptr long int64 ptr'),
+    ('hipModuleOccupancyMaxActiveBlocksPerMultiprocessor',
+     'int *numBlocks, hipFunction_t f, int blockSize, size_t dynSharedMemPerBlk',
+     'ptr ptr long int64'),
+)
+# Exact v0.3.7 line: reject changed generator interfaces rather than injecting
+# an unreviewed API layout into a newer HIP or Wine implementation.
+_HIP_GENERATOR_ANCHOR = (
+    '    ("hipMemcpy2DAsync", "void *dst, size_t dpitch, const void *src, '
+    'size_t spitch, size_t width, size_t height, hipMemcpyKind kind, '
+    'hipStream_t stream", "ptr int64 ptr int64 int64 int64 long ptr"),'
+)
+_HIP_GENERATOR_SENTINEL = '    # AMDNR launcher reviewed NeuralHub HIP 7 forwards (not D3D12 support).'
+
+
+def apply_neuralhub_hip_exports(src: Path) -> bool:
+    """Add the eight audited HIP call-throughs; never patch unknown bridge code.
+
+    Forwarding directly to Linux HIP uses existing upstream typed Wine
+    boundaries. The user's installed HIP runtime determines whether exports
+    exist. Does not install NeuralHub or change a game/Steam/Proton prefix.
+    """
+    if VERSION != "0.3.7":
+        raise ValueError("NeuralHub HIP forwarding reviewed only for linux-v0.3.7")
+    script = src / "linux/bridge/generate.py"
+    if not script.is_file() or script.is_symlink():
+        raise ValueError("Verified upstream HIP generator is missing or unsafe.")
+    content = script.read_text(encoding="utf-8")
+    entries = [
+        f'    ("{name}", "{args}", "{spec}"),'
+        for name, args, spec in NEURALHUB_HIP_EXPORTS
+    ]
+    if _HIP_GENERATOR_SENTINEL in content:
+        if content.count(_HIP_GENERATOR_SENTINEL) != 1 or any(
+                content.count(entry) != 1 for entry in entries):
+            raise ValueError("HIP forwarding patch is incomplete or modified.")
+        return False
+    if content.count(_HIP_GENERATOR_ANCHOR) != 1 or any(
+            f'("{name}",' in content for name, _, _ in NEURALHUB_HIP_EXPORTS):
+        raise ValueError("Unexpected HIP generator layout; refusing source patch.")
+    patched = content.replace(
+        _HIP_GENERATOR_ANCHOR,
+        _HIP_GENERATOR_ANCHOR + "\n" + _HIP_GENERATOR_SENTINEL + "\n" +
+        "\n".join(entries), 1)
+    # Verify well-formed Python before replacing this executable generator.
+    compile(patched, str(script), "exec")
+    script.write_text(patched, encoding="utf-8")
+    return True
+
+
+# Native PE/Unix HIP binaries from the reviewed v0.3.7 release. Unlike a
+# source-only generator patch, these are what manage.stage actually installs.
+_HIP_BRIDGE_BINARIES = (
+    "linux/build/x86_64-windows/amdhip64_7.dll",
+    "linux/build/x86_64-unix/amdhip64_7.so",
+    "linux/build/x86_64-unix/libamdnr_signal_guard.so",
+)
+_ALL_RELEASE_BINARIES = (
+    "linux/build/d3d12.dll", "linux/build/d3d12core.dll",
+    *_HIP_BRIDGE_BINARIES,
+)
+
+
+def rebuild_private_hip7_bridge(src: Path) -> dict:
+    """Explicit experimental build of both bridge halves, with recovery.
+
+    Upstream v0.3.7 setup verifies *precompiled* files, so only patching its
+    Python generator does nothing. First verify the published five binary
+    hashes, compile an isolated PE/Unix pair, and update the extracted private
+    manifest for exactly the locally compiled three files. Preserve the two
+    published D3D12 binaries. Never modify a game, system library or Steam.
+    """
+    if VERSION != "0.3.7":
+        raise ValueError("HIP7 rebuild is only reviewed for linux-v0.3.7")
+    root = src.resolve()
+    sums = root / "BINARY-SHA256SUMS"
+    build = root / "linux/build.sh"
+    if not sums.is_file() or sums.is_symlink() or not build.is_file() or build.is_symlink():
+        raise ValueError("Expected reviewed bridge build script or checksum manifest is missing.")
+    entries = {}
+    for line in sums.read_text(encoding="ascii").splitlines():
+        match = re.fullmatch(r"([0-9a-f]{64})  (linux/build/[^\n]+)", line)
+        if not match or match.group(2) in entries:
+            raise ValueError("Unexpected bridge binary checksum manifest.")
+        entries[match.group(2)] = match.group(1)
+    if set(entries) != set(_ALL_RELEASE_BINARIES):
+        raise ValueError("Unexpected binary set; refusing experimental HIP rebuild.")
+    for name, digest in entries.items():
+        binary = root / name
+        if not binary.is_file() or binary.is_symlink() or file_hash(binary) != digest:
+            raise ValueError(f"Local bridge binary changed or failed checksum: {name}")
+    import tempfile
+    cache_dir().mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="amdnr-hip7-", dir=cache_dir()) as workspace:
+        temp = Path(workspace)
+        # A fresh isolated output prevents a failed build from touching the
+        # reviewed prebuilt PE/Unix files or their manifest.
+        # Build-time generator customization must not survive a failed build,
+        # or contaminate another requested runtime. Restore it even on success;
+        # only validated compiled outputs and their checksums are retained.
+        generator = root / "linux/bridge/generate.py"
+        if not generator.is_file() or generator.is_symlink():
+            raise ValueError("Verified upstream HIP generator is missing or unsafe.")
+        original_generator = generator.read_bytes()
+        try:
+            apply_neuralhub_hip_exports(root)
+            output = temp / "build"
+            env = os.environ.copy()
+            env["AMDNR_BUILD_DIR"] = str(output)
+            try:
+                completed = subprocess.run(
+                    ["bash", str(build)], cwd=root / "linux", env=env,
+                    capture_output=True, text=True, timeout=1200, check=False)
+            except (OSError, subprocess.TimeoutExpired) as error:
+                raise ValueError(f"HIP7 bridge toolchain/build unavailable: {error}") from error
+            if completed.returncode:
+                raise ValueError("HIP7 bridge build failed; reviewed binaries preserved: " +
+                                 (completed.stdout + "\n" + completed.stderr)[-3000:])
+            produced = {}
+            for name in _HIP_BRIDGE_BINARIES:
+                relative = Path(name).relative_to("linux/build")
+                path = output / relative
+                if not path.is_file() or path.is_symlink():
+                    raise ValueError("HIP7 build did not produce: " + name)
+                with path.open("rb") as stream:
+                    magic = stream.read(4)
+                expected = b"MZ" if name.endswith(".dll") else b"\x7fELF"
+                if not magic.startswith(expected):
+                    raise ValueError("HIP7 build produced invalid PE/ELF binary: " + name)
+                produced[name] = file_hash(path)
+            # A PE signature alone does not establish that the generated
+            # HIP7 Windows bridge exposes the required ABI. Inspect the
+            # actual compiled export directory before replacing any reviewed
+            # binary. A missing function would otherwise fail only at runtime.
+            from tools.neuralhub_pe_imports import inspect_pe, PeFormatError
+            windows_dll = output / "x86_64-windows/amdhip64_7.dll"
+            try:
+                pe = inspect_pe(windows_dll)
+            except PeFormatError as error:
+                raise ValueError("HIP7 build has an invalid PE export table: " +
+                                 str(error)) from error
+            required_exports = {name for name, _, _ in NEURALHUB_HIP_EXPORTS}
+            actual_exports = set(pe["exports"])
+            missing_exports = sorted(required_exports - actual_exports)
+            if pe["architecture"] != "x86_64" or missing_exports:
+                raise ValueError(
+                    "HIP7 Windows DLL is not x64 or is missing required exports: " +
+                    ", ".join(missing_exports))
+            # Keep a reversible copy of the exact old three binaries and manifest.
+            backup = temp / "original"
+            backup.mkdir()
+            shutil.copy2(sums, backup / "BINARY-SHA256SUMS")
+            for index, name in enumerate(_HIP_BRIDGE_BINARIES):
+                shutil.copy2(root / name, backup / str(index))
+            try:
+                for name in _HIP_BRIDGE_BINARIES:
+                    shutil.copy2(output / Path(name).relative_to("linux/build"), root / name)
+                lines = [f"{produced.get(name, entries[name])}  {name}"
+                         for name in _ALL_RELEASE_BINARIES]
+                sums.write_text("\n".join(lines) + "\n", encoding="ascii")
+                if any(file_hash(root / name) != (produced.get(name) or entries[name])
+                       for name in _ALL_RELEASE_BINARIES):
+                    raise ValueError("Post-build checksum verification failed.")
+            except Exception:
+                for index, name in enumerate(_HIP_BRIDGE_BINARIES):
+                    shutil.copy2(backup / str(index), root / name)
+                shutil.copy2(backup / "BINARY-SHA256SUMS", sums)
+                raise
+            return {"source": "locally_compiled_experimental", "exports": [
+                        name for name, _, _ in NEURALHUB_HIP_EXPORTS],
+                    "binary_sha256": produced,
+                    "warning": "HIP7 exports compiled; NeuralHub D3D12 AMD driver APIs and in-game "
+                               "neural rendering remain unimplemented/unverified."}
+        finally:
+            if generator.read_bytes() != original_generator:
+                generator.write_bytes(original_generator)
+
+
 def preparer_python() -> str:
     """Find an existing Python 3.12+ with zstd support, without installing packages."""
     candidates = [sys.executable, shutil.which("python3.14"), shutil.which("python3.13"),
@@ -544,15 +826,17 @@ def preparer_python() -> str:
 
 
 def prepare(compiler: Path, runtime: str = "lmxxf",
-            host: str = DEFAULT_HOST_VERSION) -> dict:
+            host: str = DEFAULT_HOST_VERSION, *,
+            experimental_hip7: bool = False) -> dict:
     host, runtime = validate_pair(host, runtime)
     interpreter = preparer_python()
     from bridge_discovery import compiler_is_candidate
     if not compiler_is_candidate(compiler):
         raise ValueError("The chosen d3dcompiler_47.dll is not a regular x64 PE file. "
                          "Choose a native x64 compiler from software you own.")
-    if prepared_path(runtime, host).exists():
-        raise ValueError("Community package already exists. Review it instead of overwriting.")
+    output_package = prepared_path(runtime, host, experimental_hip7=experimental_hip7)
+    if output_package.exists() or output_package.is_symlink():
+        raise ValueError("Selected bridge package already exists. Review this variant instead of overwriting.")
     archive = fetch_verified()
     src = source_path()
     if not src.exists():
@@ -572,34 +856,60 @@ def prepare(compiler: Path, runtime: str = "lmxxf",
         dependency_actions.append("Applied reviewed libelf1 0.188 pin to private upstream fetch script")
     if apply_current_amdnr_pin(src, host):
         dependency_actions.append(f"Configured reviewed AMDNR {host} host profile")
-    command = [interpreter, str(src / "linux/setup.py"), "prepare",
-               "--compiler", str(compiler.resolve()),
-               "--output", str(prepared_path(runtime, host)),
-               "--cache", str(cache_dir() / "upstream-cache")]
-    if runtime != "lmxxf":
-        command.extend(["--daniel-runtime", runtime])
-    # Running third-party GPL setup code requires the user's separate Prepare
-    # click. It fetches pinned upstream AMDNR/ROCm assets into our private cache.
-    finished = subprocess.run(command, cwd=src, text=True, capture_output=True,
-                              timeout=2400, check=False)
+    # Build experimental HIP7 in an isolated copy. The normal trusted release
+    # source and its prebuilt checksum manifest must remain unchanged.
+    with tempfile.TemporaryDirectory(prefix="amdnr-stage-", dir=cache_dir()) as work:
+        staging_source = src
+        if experimental_hip7:
+            staging_source = Path(work) / SOURCE_ROOT
+            shutil.copytree(src, staging_source, symlinks=False)
+            rebuilt = rebuild_private_hip7_bridge(staging_source)
+            dependency_actions.append(
+                "Locally compiled experimental HIP7 PE/Unix bridge; "
+                "NeuralHub D3D12 interop remains unavailable")
+        command = [interpreter, str(staging_source / "linux/setup.py"), "prepare",
+                   "--compiler", str(compiler.resolve()),
+                   "--output", str(output_package),
+                   "--cache", str(cache_dir() / "upstream-cache")]
+        if runtime != "lmxxf":
+            command.extend(["--daniel-runtime", runtime])
+        # Running reviewed third-party GPL setup requires explicit Prepare.
+        finished = subprocess.run(command, cwd=staging_source, text=True,
+                                  capture_output=True, timeout=2400, check=False)
     if finished.returncode:
         raise ValueError("Community setup failed (exit %d): %s" %
                          (finished.returncode, (finished.stdout + "\n" + finished.stderr)[-5000:]))
-    if not package_is_ready(prepared_path(runtime, host), runtime, host):
+    if not package_is_ready(output_package, runtime, host):
         raise ValueError("Community setup did not stage the requested AMDNR host/runtime package.")
-    return {"prepared": True, "package": str(prepared_path(runtime, host)), "host_version": host,
+    if experimental_hip7:
+        package = output_package
+        receipt_path = package / "amdnr-linux/EXPERIMENTAL-HIP7.json"
+        receipt = {"schema": 1, "kind": "locally_compiled_hip7",
+                   "binary_sha256": rebuilt["binary_sha256"],
+                   "warning": "Additional HIP entrypoints only; NeuralHub rendering not verified"}
+        receipt_path.write_text(json.dumps(receipt, sort_keys=True) + "\n", encoding="utf-8")
+        if experimental_hip7_receipt(package) is None:
+            receipt_path.unlink(missing_ok=True)
+            raise ValueError("Experimental PE/Unix bridge was not staged with its rebuilt SHA-256 files.")
+    return {"prepared": True, "package": str(output_package), "host_version": host,
             "selected_runtime": runtime,
             "provider": PROJECT, "dependency_actions": dependency_actions,
+            "experimental_hip7": experimental_hip7,
             "output": finished.stdout[-1500:]}
 
 
 def install(exe: Path, approved: bool, runtime: str = "lmxxf", *,
-            replace_existing: bool = False, host: str = DEFAULT_HOST_VERSION) -> dict:
+            replace_existing: bool = False, host: str = DEFAULT_HOST_VERSION,
+            experimental_hip7: bool = False, proxy: str = "auto") -> dict:
+    proxy = validate_proxy(proxy)
     host, runtime = validate_pair(host, runtime)
     if not approved:
         raise ValueError("Bridge installation requires explicit user approval.")
     folder = _game_directory(exe)
-    report = status(exe, runtime, host)
+    package = prepared_path(runtime, host, experimental_hip7=experimental_hip7)
+    report = status(exe, runtime, host, experimental_hip7=experimental_hip7)
+    if experimental_hip7 and experimental_hip7_receipt(package) is None:
+        raise ValueError("Experimental HIP7 bridge package has no verified local build receipt.")
     if not report["prepared"]:
         raise ValueError("Prepare the checksum-verified community package first.")
     if report.get("community_installed"):
@@ -624,8 +934,8 @@ def install(exe: Path, approved: bool, runtime: str = "lmxxf", *,
         _ensure_not_running(exe)
         from bridge_migration import snapshot_existing
         snapshot = snapshot_existing(exe).get("snapshot")
-    command = [sys.executable, str(manager), "install", str(prepared_path(runtime, host)),
-               str(folder), "--exe", str(exe.resolve()), "--proxy", "auto"]
+    command = [sys.executable, str(manager), "install", str(package),
+               str(folder), "--exe", str(exe.resolve()), "--proxy", proxy]
     try:
         finished = subprocess.run(command, cwd=source_path(), text=True,
                                   capture_output=True, timeout=300, check=False)
@@ -647,8 +957,9 @@ def install(exe: Path, approved: bool, runtime: str = "lmxxf", *,
         from bridge_migration import mark_installed
         mark_installed(Path(snapshot))
     wrapper = folder / "amdnr-linux/run.sh"
-    return {"installed": True, "exe": str(exe), "manager": PROJECT, "host_version": host,
+    return {"installed": True, "installed_proxy": installed_proxy(exe), "exe": str(exe), "manager": PROJECT, "host_version": host,
             "selected_runtime": runtime,
+            "experimental_hip7": experimental_hip7,
             "migration_snapshot": snapshot,
             "launch_option_preview": f'"{wrapper}" %command%',
             "steam_modified": False,
@@ -696,6 +1007,9 @@ def switch_version(exe: Path, approved: bool, runtime: str,
     data = json.loads(record.read_text(encoding="utf-8"))
     if data.get("version") != 1 or not isinstance(data.get("launcher"), dict):
         raise ValueError("Bridge installation record cannot be verified for an update.")
+    old_proxy = installed_proxy(exe)
+    if old_proxy is None:
+        raise ValueError("Cannot verify installed proxy; recover the managed installation before updating.")
     manager = source_path() / "linux/manage.py"
     if not manager.is_file() or manager.is_symlink():
         raise ValueError("Reviewed bridge manager is missing.")
@@ -740,7 +1054,7 @@ def switch_version(exe: Path, approved: bool, runtime: str,
     def stage_install(package: Path):
         return subprocess.run(
             [sys.executable, str(manager), "install", str(package), str(folder),
-             "--exe", str(exe.resolve()), "--proxy", "auto"],
+             "--exe", str(exe.resolve()), "--proxy", old_proxy],
             cwd=source_path(), text=True, capture_output=True, timeout=300)
     try:
         finished = stage_install(requested)
@@ -769,6 +1083,97 @@ def switch_version(exe: Path, approved: bool, runtime: str,
             "preserved_modified": preserved, "steam_modified": False,
             "note": "The current Steam launch option remains unchanged; only the managed "
                     "AMDNR host/runtime was replaced. Proton compatibility is not guaranteed."}
+
+
+def switch_proxy(exe: Path, approved: bool, proxy: str) -> dict:
+    proxy = validate_proxy(proxy)
+    if proxy == "auto":
+        raise ValueError("Choose a specific proxy for an installed game.")
+    if not approved:
+        raise ValueError("Proxy changes require explicit approval.")
+    folder = _game_directory(exe)
+    from bridge_migration import pending_snapshot
+    from launcher_maintenance import _ensure_not_running
+    if pending_snapshot(exe) is not None:
+        raise ValueError("Recover the interrupted migration before changing the proxy.")
+    _ensure_not_running(exe)
+    old = installed_proxy(exe)
+    if old is None:
+        raise ValueError("Cannot verify the current managed proxy.")
+    if old == proxy:
+        return {"updated": False, "installed_proxy": old, "steam_modified": False}
+    manager = source_path() / "linux/manage.py"
+    if not manager.is_file() or manager.is_symlink():
+        raise ValueError("Reviewed bridge manager is missing.")
+    from amdnr_launcher import _component_records
+    for entry in _component_records(exe).values():
+        if isinstance(entry, dict):
+            owned = set(entry.get("files", {})) | set(entry.get("replaced", {}))
+            if any(name.casefold() in (old, proxy, "amdnr-linux/proxy.json") for name in owned):
+                raise ValueError("The proxy or its configuration overlaps a separately managed component.")
+    # Use the pinned controller under its normal global operation lock. The
+    # manage.py CLI rejects pending operations before the controller can recover.
+    # This adapter intentionally never changes Steam launch settings.
+    script = """
+import fcntl
+import json
+import os
+from pathlib import Path
+import sys
+from native_launcher.controller import Controller
+from native_launcher.steam import SteamGame
+
+root, directory, executable, proxy, launcher_path = sys.argv[1:]
+folder = Path(directory).resolve()
+controller = Controller(Path(root))
+game = SteamGame("", folder.name, folder, Path(), folder, folder)
+# The upstream scanner treats every process with a game .exe argument as
+# Wine, including our Python CLI parent. Exclude only that verified parent.
+parent = os.getppid()
+proc = Path("/proc") / str(parent)
+try:
+    args = (proc / "cmdline").read_bytes().split(b"\\0")
+    is_launcher = (
+        (proc / "exe").resolve(strict=True) == Path(sys.executable).resolve(strict=True)
+        and len(args) > 2
+        and Path(os.fsdecode(args[1])).resolve() == Path(launcher_path).resolve()
+        and b"--bridge-switch-proxy" in args[2:]
+        and b"--approve-bridge-install" in args[2:]
+    )
+except (OSError, ValueError):
+    is_launcher = False
+if is_launcher:
+    original_running = controller.backend._running
+    def running_without_launcher(game_dir, *args, **kwargs):
+        return [pid for pid in original_running(game_dir, *args, **kwargs) if pid != parent]
+    controller.backend._running = running_without_launcher
+controller.data_dir.mkdir(parents=True, exist_ok=True)
+with (controller.data_dir / "operation.lock").open("a") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    if controller.pending_operation(game):
+        marker = controller.operation_path(game)
+        if marker.is_symlink() or marker.stat().st_size > 65536:
+            raise ValueError("Unsafe interrupted-operation marker.")
+        operation = json.loads(marker.read_text())
+        if operation.get("action") != "switch_proxy":
+            raise ValueError("A non-proxy upstream operation needs recovery in the original launcher.")
+        if any((controller.data_dir / "steam").glob("*/*.transaction.json")):
+            raise ValueError("A pending Steam transaction needs recovery in the original launcher; no Steam files were changed.")
+        controller.recover_operation(game)
+    controller.backend.recover(folder)
+    controller.backend.switch_proxy(folder, proxy=proxy, executable=Path(executable))
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script, str(source_path()), str(folder),
+         str(exe.resolve()), proxy, str(Path(__file__).with_name("amdnr_launcher.py").resolve())],
+        cwd=manager.parent, text=True, capture_output=True, timeout=300, check=False)
+    if result.returncode:
+        detail = result.stderr.strip().splitlines()
+        reason = detail[-1] if detail else result.stdout.strip()
+        raise ValueError("Upstream proxy switch/recovery stopped: " + reason[-1500:])
+    if installed_proxy(exe) != proxy:
+        raise ValueError("Proxy switch completed without a matching managed receipt; inspect recovery status.")
+    return {"updated": True, "installed_proxy": proxy, "steam_modified": False}
 
 
 def steam_launch_preview(exe: Path, *, steam_report: dict | None = None,

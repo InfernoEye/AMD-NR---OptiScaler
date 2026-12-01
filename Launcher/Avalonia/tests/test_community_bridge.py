@@ -59,6 +59,37 @@ class BridgeTests(unittest.TestCase):
         path.write_bytes(fake)
         return path
 
+    def test_proton_preflight_reports_missing_capabilities_without_guessing(self):
+        failed = discovery.proton_preflight(
+            [], False, False, False, [], [])
+        self.assertEqual(failed["status"], "blocked")
+        self.assertEqual(len(failed["blockers"]), 4)
+        self.assertFalse(failed["active_proton_verified"])
+        self.assertFalse(failed["automatic_changes"])
+
+        restricted = discovery.proton_preflight(
+            [{"amd": True}], True, False, True, ["GE-Proton11-9"],
+            [{"path": "/game/d3dcompiler_47.dll"}])
+        self.assertEqual(restricted["status"], "blocked")
+        self.assertIn("/dev/kfd is not readable", restricted["blockers"][0])
+
+        possible = discovery.proton_preflight(
+            [{"amd": True}], True, True, True, ["GE-Proton11-9"],
+            [{"path": "/game/d3dcompiler_47.dll"}])
+        self.assertEqual(possible["status"], "needs_runtime_test")
+        self.assertEqual(possible["blockers"], [])
+        self.assertFalse(possible["gpu_runtime_verified"])
+        self.assertFalse(possible["game_rendering_verified"])
+        self.assertTrue(any("active runner" in line for line in possible["warnings"]))
+
+    def test_discovery_includes_preflight_without_file_changes(self):
+        exe = self.exe()
+        report = discovery.discover(exe, include_library=False)
+        self.assertIn("proton_preflight", report)
+        self.assertFalse(report["proton_preflight"]["automatic_changes"])
+        self.assertFalse(report["proton_preflight"]["active_proton_verified"])
+        self.assertFalse((self.root / "cache").exists())
+
     def test_compiler_discovery_prefers_selected_game_and_is_read_only(self):
         exe = self.exe()
         game = self.root / "steamapps/common/TestGame"
@@ -248,7 +279,9 @@ class BridgeTests(unittest.TestCase):
             bridge.validate_host("99.0.0")
         with self.assertRaisesRegex(ValueError, "Unsupported neural runtime"):
             bridge.validate_pair("0.3.4.2", "0.6.0")
-        self.assertNotEqual(bridge.prepared_path("lmxxf", "0.3.5.8"),
+        with self.assertRaisesRegex(ValueError, "Unsupported neural runtime"):
+            bridge.prepared_path("lmxxf", "0.3.5.8")
+        self.assertNotEqual(bridge.prepared_path("0.6.0", "0.3.5.8"),
                             bridge.prepared_path("lmxxf", "0.3.5.8R2"))
 
     def test_old_amd_nr_host_receipt_and_source_version_are_detected(self):
@@ -348,8 +381,12 @@ class BridgeTests(unittest.TestCase):
         (installed / "SOURCE.txt").write_text(
             (bridge.prepared_path("lmxxf", old_host) / "amdnr-linux/SOURCE.txt").read_text())
         (installed / "components.json").write_text(json.dumps({"neural_runtime": "lmxxf"}))
+        (game / "version.dll").write_bytes(b"host proxy")
+        (installed / "proxy.json").write_text(json.dumps({"proxy": "version.dll"}))
         (game / bridge.OWN_RECORD).write_text(json.dumps({
-            "version": 1, "launcher": {"proxy_name": "winmm.dll"}, "files": [], "installed": []
+            "version": 1, "launcher": {"proxy_name": "version.dll"},
+            "files": [{"path": "version.dll", "sha256": bridge.file_hash(game / "version.dll"), "existed": False}],
+            "installed": ["version.dll"]
         }))
         manager = self.root / "source/linux/manage.py"
         manager.parent.mkdir(parents=True)
@@ -368,6 +405,7 @@ class BridgeTests(unittest.TestCase):
             self.assertIn("--force", runner.call_args_list[0].args[0])
             self.assertIn(str(bridge.prepared_path("lmxxf", target_host)),
                           runner.call_args_list[1].args[0])
+            self.assertEqual(runner.call_args_list[1].args[0][-2:], ["--proxy", "version.dll"])
             preserved.assert_called_once()
         with (patch.object(bridge, "source_path", return_value=manager.parent.parent),
               patch("launcher_maintenance._ensure_not_running"),
@@ -380,6 +418,25 @@ class BridgeTests(unittest.TestCase):
             self.assertEqual(runner.call_count, 3)
             self.assertIn(str(bridge.prepared_path("lmxxf", old_host)),
                           runner.call_args_list[2].args[0])
+            self.assertEqual(runner.call_args_list[2].args[0][-2:], ["--proxy", "version.dll"])
+
+    def test_installed_proxy_requires_matching_config_and_owned_path(self):
+        exe = self.exe()
+        game = exe.parent
+        bundle = game / "amdnr-linux"
+        bundle.mkdir()
+        (game / "version.dll").write_bytes(b"proxy")
+        (bundle / "proxy.json").write_text(json.dumps({"proxy": "version.dll"}))
+        record = {"version": 1, "launcher": {"proxy_name": "version.dll"},
+                  "installed": ["version.dll"]}
+        (game / bridge.OWN_RECORD).write_text(json.dumps(record))
+        self.assertEqual(bridge.installed_proxy(exe), "version.dll")
+        (bundle / "proxy.json").write_text(json.dumps({"proxy": "winmm.dll"}))
+        self.assertIsNone(bridge.installed_proxy(exe))
+        (bundle / "proxy.json").write_text(json.dumps({"proxy": "version.dll"}))
+        record["installed"] = []
+        (game / bridge.OWN_RECORD).write_text(json.dumps(record))
+        self.assertIsNone(bridge.installed_proxy(exe))
 
 
     def test_host_catalog_cli_exposes_reviewed_choices_without_download(self):
@@ -484,6 +541,257 @@ class BridgeTests(unittest.TestCase):
         marker.write_text("legacy build")
         self.assertFalse(bridge.package_is_ready(package))
 
+    def test_experimental_hip7_cache_is_separate_from_standard_package(self):
+        host = bridge.DEFAULT_HOST_VERSION
+        standard = bridge.prepared_path("lmxxf", host)
+        experimental = bridge.prepared_path("lmxxf", host, experimental_hip7=True)
+        self.assertNotEqual(standard, experimental)
+        self.assertEqual(experimental.name, standard.name + "-experimental-hip7")
+        standard.mkdir(parents=True)
+        (standard / "sentinel").write_text("keep")
+        self.assertFalse(experimental.exists())
+        self.assertEqual((standard / "sentinel").read_text(), "keep")
+        normal = bridge.status(runtime="lmxxf", host=host)
+        preview = bridge.status(runtime="lmxxf", host=host, experimental_hip7=True)
+        self.assertEqual(normal["package_variant"], "reviewed")
+        self.assertEqual(preview["package_variant"], "experimental_hip7")
+        self.assertEqual(preview["prepared_package"], str(experimental))
+        self.assertFalse(preview["prepared"])
+        self.assertFalse(preview["experimental_hip7"])
+
+    def test_experimental_receipt_rejects_modified_bridge_binary(self):
+        host = bridge.DEFAULT_HOST_VERSION
+        package = bridge.prepared_path("lmxxf", host)
+        assets = package / "amdnr-linux"
+        assets.mkdir(parents=True)
+        checksums = {}
+        for name in bridge._HIP_BRIDGE_BINARIES:
+            path = assets / Path(name).relative_to("linux/build")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"verified-bridge")
+            checksums[name] = bridge.file_hash(path)
+        marker = assets / "EXPERIMENTAL-HIP7.json"
+        marker.write_text(json.dumps({
+            "schema": 1, "kind": "locally_compiled_hip7",
+            "binary_sha256": checksums
+        }))
+        self.assertIsNotNone(bridge.experimental_hip7_receipt(package))
+        path.write_bytes(b"modified-bridge")
+        self.assertIsNone(bridge.experimental_hip7_receipt(package))
+
+    def test_malformed_daniel_receipt_is_not_treated_as_prepared(self):
+        host = bridge.DEFAULT_HOST_VERSION
+        pkg = bridge.prepared_path("0.6.0", host)
+        assets = pkg / "amdnr-linux"
+        assets.mkdir(parents=True)
+        (pkg / "d3d12.dll").write_bytes(b"test")
+        (assets / "run.sh").write_text("#!/bin/sh\n")
+        (assets / "SOURCE.txt").write_text(
+            f"Host/runtime: AMDNR {host}, Daniel 0.6.0\n"
+            f"Archive SHA-256: {bridge.HOST_SPECS[host]['sha256']}\n")
+        (assets / "components.json").write_text(
+            '{"neural_runtime":"daniel","daniel":null}')
+        self.assertFalse(bridge.package_is_ready(pkg, "0.6.0", host))
+
+    def _fake_verified_bridge_source(self):
+        src = self.root / "verified-source"
+        hashes = []
+        for name in bridge._ALL_RELEASE_BINARIES:
+            target = src / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            data = (b"MZ" if name.endswith(".dll") else b"\x7fELF") + name.encode()
+            target.write_bytes(data)
+            hashes.append(f"{bridge.file_hash(target)}  {name}")
+        (src / "BINARY-SHA256SUMS").write_text("\n".join(hashes) + "\n")
+        build = src / "linux/build.sh"
+        build.write_text("#!/bin/sh\nexit 0\n")
+        generator = src / "linux/bridge/generate.py"
+        generator.parent.mkdir(parents=True, exist_ok=True)
+        generator.write_text("API = [\n" + bridge._HIP_GENERATOR_ANCHOR + "\n]\n")
+        return src
+
+    def test_experimental_hip7_rebuild_stages_both_halves_and_retains_dx12(self):
+        src = self._fake_verified_bridge_source()
+        original_dx12 = [bridge.file_hash(src / name) for name in
+                         bridge._ALL_RELEASE_BINARIES[:2]]
+        def successful_build(_command, **kwargs):
+            output = Path(kwargs["env"]["AMDNR_BUILD_DIR"])
+            for name in bridge._HIP_BRIDGE_BINARIES:
+                target = output / Path(name).relative_to("linux/build")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes((b"MZ" if name.endswith(".dll")
+                                    else b"\x7fELF") + b"compiled")
+            return subprocess.CompletedProcess(_command, 0, stdout="built", stderr="")
+        with (patch.object(bridge, "apply_neuralhub_hip_exports", return_value=True),
+              patch.object(bridge.subprocess, "run", side_effect=successful_build),
+              patch("tools.neuralhub_pe_imports.inspect_pe",
+                    return_value={"architecture": "x86_64", "exports": [
+                        name for name, _, _ in bridge.NEURALHUB_HIP_EXPORTS]})):
+            result = bridge.rebuild_private_hip7_bridge(src)
+        self.assertEqual(result["source"], "locally_compiled_experimental")
+        self.assertEqual(set(result["exports"]),
+                         {name for name, _, _ in bridge.NEURALHUB_HIP_EXPORTS})
+        self.assertEqual([bridge.file_hash(src / name) for name in
+                          bridge._ALL_RELEASE_BINARIES[:2]], original_dx12)
+        manifest = (src / "BINARY-SHA256SUMS").read_text()
+        for name in bridge._HIP_BRIDGE_BINARIES:
+            self.assertIn(f"{bridge.file_hash(src / name)}  {name}", manifest)
+
+    def test_failed_hip7_compilation_keeps_verified_release_binaries(self):
+        src = self._fake_verified_bridge_source()
+        expected = (src / "BINARY-SHA256SUMS").read_bytes()
+        first = bridge.file_hash(src / bridge._HIP_BRIDGE_BINARIES[0])
+        with (patch.object(bridge, "apply_neuralhub_hip_exports", return_value=True),
+              patch.object(bridge.subprocess, "run",
+                           return_value=subprocess.CompletedProcess(
+                               ["bash"], 1, stdout="", stderr="missing winegcc"))):
+            with self.assertRaisesRegex(ValueError, "build failed"):
+                bridge.rebuild_private_hip7_bridge(src)
+        self.assertEqual((src / "BINARY-SHA256SUMS").read_bytes(), expected)
+        self.assertEqual(bridge.file_hash(src / bridge._HIP_BRIDGE_BINARIES[0]), first)
+
+    def test_failed_hip7_build_restores_private_generator_source(self):
+        src = self._fake_verified_bridge_source()
+        generator = src / "linux/bridge/generate.py"
+        original = generator.read_bytes()
+        with patch.object(bridge.subprocess, "run",
+                          return_value=subprocess.CompletedProcess(
+                              ["bash"], 1, stdout="", stderr="no winegcc")):
+            with self.assertRaisesRegex(ValueError, "build failed"):
+                bridge.rebuild_private_hip7_bridge(src)
+        self.assertEqual(generator.read_bytes(), original)
+        self.assertNotIn(bridge._HIP_GENERATOR_SENTINEL, generator.read_text())
+
+    def test_successful_hip7_build_restores_generator_source(self):
+        src = self._fake_verified_bridge_source()
+        generator = src / "linux/bridge/generate.py"
+        original = generator.read_bytes()
+
+        def build(_command, **kwargs):
+            output = Path(kwargs["env"]["AMDNR_BUILD_DIR"])
+            for name in bridge._HIP_BRIDGE_BINARIES:
+                target = output / Path(name).relative_to("linux/build")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes((b"MZ" if name.endswith(".dll")
+                                    else b"\x7fELF") + b"compiled")
+            self.assertIn(bridge._HIP_GENERATOR_SENTINEL, generator.read_text())
+            return subprocess.CompletedProcess(_command, 0, stdout="ok", stderr="")
+
+        with (patch.object(bridge.subprocess, "run", side_effect=build),
+              patch("tools.neuralhub_pe_imports.inspect_pe",
+                    return_value={"architecture": "x86_64", "exports": [
+                        name for name, _, _ in bridge.NEURALHUB_HIP_EXPORTS]})):
+            result = bridge.rebuild_private_hip7_bridge(src)
+        self.assertEqual(result["source"], "locally_compiled_experimental")
+        self.assertEqual(generator.read_bytes(), original)
+
+    def test_hip7_build_refuses_missing_actual_windows_exports(self):
+        src = self._fake_verified_bridge_source()
+        expected_manifest = (src / "BINARY-SHA256SUMS").read_bytes()
+        original_dll = (src / bridge._HIP_BRIDGE_BINARIES[0]).read_bytes()
+        original_generator = (src / "linux/bridge/generate.py").read_bytes()
+
+        def build(_command, **kwargs):
+            output = Path(kwargs["env"]["AMDNR_BUILD_DIR"])
+            for name in bridge._HIP_BRIDGE_BINARIES:
+                target = output / Path(name).relative_to("linux/build")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes((b"MZ" if name.endswith(".dll")
+                                    else b"\x7fELF") + b"compiled")
+            return subprocess.CompletedProcess(_command, 0, stdout="ok", stderr="")
+
+        with (patch.object(bridge.subprocess, "run", side_effect=build),
+              patch("tools.neuralhub_pe_imports.inspect_pe",
+                    return_value={"architecture": "x86_64", "exports": [
+                        "hipCreateTextureObject", "hipDestroyTextureObject"]})):
+            with self.assertRaisesRegex(ValueError, "missing required exports"):
+                bridge.rebuild_private_hip7_bridge(src)
+        self.assertEqual((src / bridge._HIP_BRIDGE_BINARIES[0]).read_bytes(), original_dll)
+        self.assertEqual((src / "BINARY-SHA256SUMS").read_bytes(), expected_manifest)
+        self.assertEqual((src / "linux/bridge/generate.py").read_bytes(), original_generator)
+
+    def test_hip7_build_refuses_wrong_windows_architecture(self):
+        src = self._fake_verified_bridge_source()
+
+        def build(_command, **kwargs):
+            output = Path(kwargs["env"]["AMDNR_BUILD_DIR"])
+            for name in bridge._HIP_BRIDGE_BINARIES:
+                target = output / Path(name).relative_to("linux/build")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes((b"MZ" if name.endswith(".dll")
+                                    else b"\x7fELF") + b"compiled")
+            return subprocess.CompletedProcess(_command, 0, stdout="ok", stderr="")
+
+        with (patch.object(bridge.subprocess, "run", side_effect=build),
+              patch("tools.neuralhub_pe_imports.inspect_pe",
+                    return_value={"architecture": "x86", "exports": [
+                        name for name, _, _ in bridge.NEURALHUB_HIP_EXPORTS]})):
+            with self.assertRaisesRegex(ValueError, "not x64"):
+                bridge.rebuild_private_hip7_bridge(src)
+
+    def test_neuralhub_hip_generator_patch_is_idempotent_and_guarded(self):
+        src = self.root / "source"
+        script = src / "linux/bridge/generate.py"
+        script.parent.mkdir(parents=True)
+        script.write_text(
+            "API = [\n" + bridge._HIP_GENERATOR_ANCHOR + "\n]\n",
+            encoding="utf-8")
+        self.assertTrue(bridge.apply_neuralhub_hip_exports(src))
+        patched = script.read_text(encoding="utf-8")
+        compile(patched, str(script), "exec")
+        self.assertEqual(len(bridge.NEURALHUB_HIP_EXPORTS), 8)
+        self.assertIn(('hipModuleOccupancyMaxActiveBlocksPerMultiprocessor',
+                       'int *numBlocks, hipFunction_t f, int blockSize, size_t dynSharedMemPerBlk',
+                       'ptr ptr long int64'), bridge.NEURALHUB_HIP_EXPORTS)
+        # ROCm declares a struct tag, not a hipResourceViewDesc typedef.
+        create = next(args for name, args, _ in bridge.NEURALHUB_HIP_EXPORTS
+                      if name == "hipCreateTextureObject")
+        self.assertIn("const struct hipResourceViewDesc *view", create)
+        self.assertNotIn("const hipResourceViewDesc *view", create)
+        self.assertIn("const struct hipResourceViewDesc *view", patched)
+        for name, args, spec in bridge.NEURALHUB_HIP_EXPORTS:
+            self.assertEqual(patched.count(f'("{name}", "{args}", "{spec}")'), 1)
+        self.assertFalse(bridge.apply_neuralhub_hip_exports(src))
+        with patch.object(bridge, "VERSION", "0.3.8"):
+            with self.assertRaisesRegex(ValueError, "reviewed only"):
+                bridge.apply_neuralhub_hip_exports(src)
+        script.write_text("API = []\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Unexpected HIP generator layout"):
+            bridge.apply_neuralhub_hip_exports(src)
+
+    def test_neuralhub_hip_generator_rejects_tampered_patch(self):
+        src = self.root / "source"
+        script = src / "linux/bridge/generate.py"
+        script.parent.mkdir(parents=True)
+        script.write_text("API = [\n" + bridge._HIP_GENERATOR_ANCHOR + "\n]\n")
+        bridge.apply_neuralhub_hip_exports(src)
+        script.write_text(script.read_text().replace("hipMallocPitch", "hipMadeUpPitch"))
+        with self.assertRaisesRegex(ValueError, "incomplete or modified"):
+            bridge.apply_neuralhub_hip_exports(src)
+
+    def test_newer_neuralhub_is_listed_but_cannot_be_installed(self):
+        catalog = bridge.hosts_catalog()
+        versions = {item["version"] for item in catalog["newer_runtime_options"]}
+        self.assertEqual(versions, {"0.8.0", "0.9.0"})
+        for entry in catalog["newer_runtime_options"]:
+            self.assertFalse(entry["installable"])
+            self.assertTrue(entry["reason"])
+            with self.assertRaisesRegex(ValueError, "cannot be installed"):
+                bridge.validate_pair(bridge.DEFAULT_HOST_VERSION, entry["version"])
+            self.assertNotIn(entry["version"],
+                             bridge.compatible_runtimes(bridge.DEFAULT_HOST_VERSION))
+
+    def test_legacy_hosts_do_not_offer_missing_lmxxf_runtime(self):
+        for host in ("0.3.4.2", "0.3.5.5R4", "0.3.5.6", "0.3.5.8"):
+            with self.subTest(host=host):
+                self.assertNotIn("lmxxf", bridge.compatible_runtimes(host))
+                with self.assertRaises(ValueError):
+                    bridge.validate_pair(host, "lmxxf")
+        catalog = {item["version"]: item for item in bridge.hosts_catalog()["hosts"]}
+        self.assertEqual(catalog["0.3.4.2"]["default_runtime"], "0.5.0")
+        self.assertEqual(catalog["0.3.5.8"]["default_runtime"], "0.6.0")
+        self.assertEqual(catalog[bridge.DEFAULT_HOST_VERSION]["default_runtime"], "lmxxf")
+
     def test_current_amdnr_host_pin_is_separate_from_bridge_version(self):
         self.assertEqual(bridge.VERSION, "0.3.7")
         self.assertEqual(bridge.HOST_VERSION, "0.3.5.8.29")
@@ -519,7 +827,7 @@ class BridgeTests(unittest.TestCase):
         self.assertTrue(bridge.package_is_ready(daniel, "0.6.0"))
         self.assertFalse(bridge.package_is_ready(daniel, "lmxxf"))
         self.assertFalse(bridge.package_is_ready(daniel, "0.5.1"))
-        with self.assertRaisesRegex(ValueError, "Unsupported neural runtime"):
+        with self.assertRaisesRegex(ValueError, "cannot be installed"):
             bridge.status(runtime="0.8.0")
 
     def test_bridge_migration_snapshots_root_and_nested_hooks(self):

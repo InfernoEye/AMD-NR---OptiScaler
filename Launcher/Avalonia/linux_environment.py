@@ -271,6 +271,29 @@ def launch_preview(game_folder: Path, alias: str, existing: str | None = None) -
             "note": "Copy this into Steam; no launch settings were modified."}
 
 
+def neuralhub_proton_readiness() -> dict:
+    """Explain the known NeuralHub GPU bridge gap without probing or modifying Wine.
+
+    Installing NeuralHub's Windows files is not sufficient. This result is
+    intentionally independent of available GPUs and installed Proton versions:
+    neither proves that the required runtime APIs work.
+    """
+    return {
+        "status": "blocked",
+        "versions": ["0.8.0", "0.9.0"],
+        "install_supported": False,
+        "runtime_verified": False,
+        "reasons": [
+            "The reviewed AMDNR-Linux v0.3.7 bridge does not implement "
+            "NeuralHub's required HIP texture, pitched-memory and 2D copy/fill APIs.",
+            "NeuralHub's Windows D3D12 path also depends on AMD driver "
+            "extensions (amdxc64.dll) unavailable through the reviewed Proton path.",
+        ],
+        "next_step": "Use a reviewed legacy Daniel runtime or lmxxf with a supported "
+                     "AMDNR host; do not install NeuralHub under Proton as if it were verified.",
+    }
+
+
 def compatibility(executable: Path, steam_roots: list[Path]) -> dict:
     root = executable.resolve().parent
     probe = gpu_probe()
@@ -290,6 +313,7 @@ def compatibility(executable: Path, steam_roots: list[Path]) -> dict:
             "game_process": proc, "profile": profile_info,
             "verdict": verdict, "blockers": blockers,
             "daniel_080": "NeuralHub not supported by current Proton GPU bridge",
+            "neuralhub_proton": neuralhub_proton_readiness(),
             "note": "No static GPU or Proton profile guarantees runtime initialization."}
 
 

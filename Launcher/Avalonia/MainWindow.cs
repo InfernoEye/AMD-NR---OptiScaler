@@ -1933,10 +1933,19 @@ public sealed class MainWindow : Window
     {
         var selection = _exe;
         var panel = new StackPanel { Spacing = 12 };
-        panel.Children.Add(Text("AMDNR  /  LINUX SETUP", 15, AccentBrush, FontWeight.Bold));
+        var corePanel = new StackPanel { Spacing = 11 };
+        corePanel.Children.Add(Text("AMDNR / OPTISCALER  ·  SHARED GAME HOST",
+            19, AccentBrush, FontWeight.Bold));
+        corePanel.Children.Add(Text(
+            "Main game host and Linux ROCm/HIP bridge. Choose the reviewed AMDNR " +
+            "host independently of its neural compute runtime below. These " +
+            "installation controls manage the selected host/runtime pair.",
+            13, MutedBrush));
+        panel.Children.Add(Text("LEGACY DANIEL  /  0.6.0 AND OLDER",
+            19, AccentBrush, FontWeight.Bold));
         panel.Children.Add(Text(
-            "AMDNR with the ROCm/HIP bridge is the default for Linux + Proton. " +
-            "Select optional add-ons, then install or uninstall here.",
+            "Optional legacy Daniel three-pass-DLL runtime for the shared AMDNR " +
+            "host. Use Native lmxxf in the host panel to switch back.",
             13, MutedBrush));
 
         if (_backend is null || string.IsNullOrWhiteSpace(selection) || !File.Exists(selection))
@@ -1947,42 +1956,89 @@ public sealed class MainWindow : Window
             return;
         }
         var gameExe = selection!;
-        panel.Children.Add(Text("AMDNR VERSION", 12, AccentBrush, FontWeight.Bold));
+        corePanel.Children.Add(Text("AMDNR HOST VERSION", 12, AccentBrush, FontWeight.Bold));
         var hostPicker = new ComboBox
         {
             ItemsSource = new[] { "0.3.5.8.29" },
             SelectedItem = "0.3.5.8.29",
             HorizontalAlignment = HorizontalAlignment.Left, MinWidth = 210,
         };
-        panel.Children.Add(hostPicker);
+        var proxyPicker = new ComboBox
+        {
+            ItemsSource = new[] { "auto", "winmm.dll", "version.dll", "dbghelp.dll", "wininet.dll", "winhttp.dll" },
+            SelectedItem = "auto", MinWidth = 160,
+        };
+        var proxyRow = new WrapPanel { ItemSpacing = 12, LineSpacing = 8 };
+        proxyRow.Children.Add(hostPicker);
+        proxyRow.Children.Add(Text("PROXY DLL", 12, AccentBrush, FontWeight.Bold));
+        proxyRow.Children.Add(proxyPicker);
+        var applyProxy = Button("CHANGE PROXY");
+        proxyRow.Children.Add(applyProxy);
+        corePanel.Children.Add(proxyRow);
+        var proxyStatus = Text("Auto selects a free supported proxy. DXGI/D3D12 are reserved by the bridge; ASI requires a separate loader.", 12, MutedBrush);
+        corePanel.Children.Add(proxyStatus);
+        corePanel.Children.Add(Text(
+            "Linux injection: OptiScaler loads through the selected proxy DLL (Auto chooses a free supported slot). " +
+            "DXGI remains DXVK's graphics implementation; D3D12 uses the bridge's patched compatibility DLL. " +
+            "OptiScaler can still hook graphics calls through another proxy. " +
+            "Direct dxgi.dll and d3d12.dll injection are not supported by this bridge; " +
+            "OptiScaler.asi requires a separate compatible ASI loader.", 12, MutedBrush));
         var installedVersion = Text("Checking installed AMDNR host…", 12, MutedBrush);
-        panel.Children.Add(installedVersion);
+        corePanel.Children.Add(installedVersion);
         var updateHint = Text("", 12, AccentBrush);
-        panel.Children.Add(updateHint);
+        corePanel.Children.Add(updateHint);
         var chooseLatest = Button("SELECT LATEST REVIEWED AMDNR");
         chooseLatest.IsVisible = false;
-        panel.Children.Add(chooseLatest);
-        panel.Children.Add(Text("NEURAL RUNTIME", 12, MutedBrush, FontWeight.Bold));
+        corePanel.Children.Add(chooseLatest);
+        panel.Children.Add(Text("DANIEL VERSION", 12, MutedBrush, FontWeight.Bold));
         var runtimePicker = new ComboBox
         {
             ItemsSource = new[] { "lmxxf", "0.6.0" },
             SelectedItem = "lmxxf",
             HorizontalAlignment = HorizontalAlignment.Left, MinWidth = 210,
         };
-        panel.Children.Add(runtimePicker);
+        // Keep the backend-facing runtime selection separate from what the
+        // user sees: native lmxxf belongs with AMDNR, not in Daniel's menu.
+        var legacyPicker = new ComboBox
+        {
+            PlaceholderText = "Choose a Daniel runtime",
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        panel.Children.Add(legacyPicker);
+        var latestLegacy = Button("USE LATEST REVIEWED LEGACY DANIEL");
+        panel.Children.Add(latestLegacy);
+        var selectedLegacyStatus = Text(
+            "Native AMDNR lmxxf selected.", 12, MutedBrush);
+        panel.Children.Add(selectedLegacyStatus);
         panel.Children.Add(Text(
-            "The Linux bridge is included for every reviewed version. Runtime compatibility " +
-            "is checked against the selected host's DLLs during preparation; Daniel 0.8 " +
-            "and NeuralHub are not offered.", 12, MutedBrush));
-        panel.Children.Add(Text("OPTIONAL ADD-ONS", 12, MutedBrush, FontWeight.Bold));
+            "Only reviewed versions compatible with this AMDNR host are shown.",
+            12, MutedBrush));
+        var nativeRuntime = Button("USE NATIVE AMDNR (lmxxf)", true);
+        // Native is the default for a fresh host install.
+        var legacyInstall = Button("INSTALL DANIEL", true);
+        var legacyUpdate = Button("UPDATE / CHANGE DANIEL");
+        var legacyRemove = Button("REMOVE DANIEL");
+        var legacyActions = new WrapPanel { ItemSpacing = 8, LineSpacing = 8 };
+        legacyActions.Children.Add(legacyInstall);
+        legacyActions.Children.Add(legacyUpdate);
+        legacyActions.Children.Add(legacyRemove);
+        panel.Children.Add(legacyActions);
+        var activeRuntimeStatus = Text(
+            "Selected compute runtime: native AMDNR lmxxf", 13, ForegroundBrush);
+        corePanel.Children.Add(activeRuntimeStatus);
         var runtimeByHost = new Dictionary<string, string[]>(StringComparer.Ordinal);
         string Host() => hostPicker.SelectedItem as string ?? "0.3.5.8.29";
         string Runtime() => runtimePicker.SelectedItem as string ?? "lmxxf";
+        bool RuntimeAvailable() => runtimeByHost.TryGetValue(Host(), out var allowed) &&
+            allowed.Contains(Runtime());
+        bool NativeAvailable() => runtimeByHost.TryGetValue(Host(), out var allowed) &&
+            allowed.Contains("lmxxf");
+        string[] DisplayRuntimes(string host) => runtimeByHost.TryGetValue(host, out var allowed)
+            ? allowed : Array.Empty<string>();
         var extraAddonOptions = new StackPanel { Spacing = 5 };
         var addonCatalogueState = Text("Checking verified optional component releases…",
             12, MutedBrush);
         extraAddonOptions.Children.Add(addonCatalogueState);
-        panel.Children.Add(extraAddonOptions);
         var selectedAddons = new List<(ReleaseEntry Release, CheckBox Option)>();
         var installedAddons = new Dictionary<string, ManagedComponent>(
             StringComparer.OrdinalIgnoreCase);
@@ -1993,7 +2049,103 @@ public sealed class MainWindow : Window
             Foreground = ForegroundBrush, IsChecked = false, IsVisible = false,
         };
         var state = Text("Checking existing bridge and prepared packages…", 13, ForegroundBrush);
-        panel.Children.Add(state);
+        corePanel.Children.Add(state);
+        var neuralHubReadiness = Text("", 12, MutedBrush);
+        neuralHubReadiness.IsVisible = false;
+        // Keep the 0.9 manager workflow distinct from normal AMDNR installs.
+        // Real game installation remains blocked until its GPU path is verified.
+        var neuralHubQuick = new StackPanel { Spacing = 10 };
+        neuralHubQuick.Children.Add(Text("NEURALHUB 0.9  /  LINUX SETUP",
+            17, AccentBrush, FontWeight.Bold));
+        neuralHubQuick.Children.Add(Text(
+            "Your imported NR model stays in the isolated Proton profile. " +
+            "This setup does not install NeuralHub into a game or change Daniel 0.6.",
+            12, MutedBrush));
+        var neuralHubQuickStatus = Text(
+            "1. Check your model  →  2. Configure HIP  →  3. Open NeuralHub",
+            13, ForegroundBrush);
+        neuralHubQuick.Children.Add(neuralHubQuickStatus);
+        var neuralHubCheckModel = Button("1  CHECK MODEL STATUS", true);
+        neuralHubQuick.Children.Add(neuralHubCheckModel);
+        // NeuralHub's official runtime is user-owned and must be prepared from
+        // a real host DLL, never silently replaced by Daniel's 0.6 pass DLLs.
+        // This is preparation only; install remains gated by Linux GPU support.
+        var neuralHubModelAuto = Button("FIND OWNED DLSS 5 NR MODEL");
+        neuralHubModelAuto.IsVisible = false;
+        // Advanced preparation is optional when the vendor model is already imported.
+        var neuralHubAdvanced = new StackPanel { Spacing = 9 };
+        neuralHubAdvanced.Children.Add(neuralHubModelAuto);
+        var neuralHubModelLocal = Button("SELECT OWNED DLSS NR DLL");
+        neuralHubModelLocal.IsVisible = false;
+        neuralHubAdvanced.Children.Add(neuralHubModelLocal);
+        var neuralHubOfficial = Button("PREPARE NEURALHUB 0.9 SOURCES");
+        neuralHubOfficial.IsVisible = false;
+        neuralHubAdvanced.Children.Add(neuralHubOfficial);
+        var neuralHubLabConsent = new CheckBox
+        {
+            Content = "I approve original setup execution and HIP configuration in an isolated Proton prefix. " +
+                      "Wine is NOT a security sandbox; vendor code may access my host files.",
+            Foreground = ForegroundBrush, IsChecked = false, IsVisible = false,
+        };
+        neuralHubAdvanced.Children.Add(neuralHubLabConsent);
+        var neuralHubRunSetup = Button("RUN OFFICIAL SETUP IN ISOLATED PROTON");
+        neuralHubRunSetup.IsVisible = false;
+        neuralHubAdvanced.Children.Add(neuralHubRunSetup);
+        neuralHubQuick.Children.Add(Text("STEP 2  /  CONFIGURE HIP",
+            12, AccentBrush, FontWeight.Bold));
+        var neuralHubHipConsent = new CheckBox
+        {
+            Content = "Allow changes to the isolated NeuralHub 0.9 HIP setting " +
+                      "(reversible; never changes game files).",
+            Foreground = ForegroundBrush, IsChecked = false,
+        };
+        neuralHubQuick.Children.Add(neuralHubHipConsent);
+        var neuralHubVerifyAndHip = Button("2  VERIFY MODEL + CONFIGURE HIP");
+        neuralHubQuick.Children.Add(neuralHubVerifyAndHip);
+        neuralHubQuick.Children.Add(Text("STEP 3  /  OPEN THE ORIGINAL MANAGER",
+            12, AccentBrush, FontWeight.Bold));
+        var neuralHubManagerConsent = new CheckBox
+        {
+            Content = "Allow running the official NeuralHub manager under Proton. " +
+                      "Wine can access files on this computer.",
+            Foreground = ForegroundBrush, IsChecked = false,
+        };
+        neuralHubQuick.Children.Add(neuralHubManagerConsent);
+        var neuralHubRunManager = Button("3  OPEN NEURALHUB 0.9", true);
+        neuralHubQuick.Children.Add(neuralHubRunManager);
+        var neuralHubOpenStore = Button("OPEN IMPORTED MODEL FOLDER");
+        neuralHubAdvanced.Children.Add(neuralHubOpenStore);
+        var neuralHubInteropConsent = new CheckBox
+        {
+            Content = "I approve disposable D3D12/HIP texture and automatically selected AMD GPU kernel tests. " +
+                      "They can exercise and potentially hang the GPU; the game is not touched.",
+            Foreground = ForegroundBrush, IsChecked = false, IsVisible = false,
+        };
+        neuralHubAdvanced.Children.Add(neuralHubInteropConsent);
+        var neuralHubInterop = Button("CHECK HIP7 TEXTURE + DETECTED GPU");
+        neuralHubInterop.IsVisible = false;
+        neuralHubAdvanced.Children.Add(neuralHubInterop);
+        var neuralHubRestoreHip = Button("RESTORE ISOLATED HIP SETTINGS");
+        neuralHubRestoreHip.IsVisible = false;
+        neuralHubAdvanced.Children.Add(neuralHubRestoreHip);
+        var neuralHubLabImport = Button("IMPORT HOST FROM ISOLATED PROTON INSTALL");
+        neuralHubLabImport.IsVisible = false;
+        neuralHubAdvanced.Children.Add(neuralHubLabImport);
+        var neuralHubSource = Button("USE LOCAL SETUP / HOST INSTEAD");
+        neuralHubSource.IsVisible = false;
+        neuralHubAdvanced.Children.Add(neuralHubSource);
+        var neuralHubSourceStatus = Text(
+            "No action taken yet. Start with CHECK MODEL STATUS above.",
+            12, MutedBrush);
+        neuralHubSourceStatus.IsVisible = true;
+        neuralHubQuick.Children.Add(neuralHubSourceStatus);
+        var neuralHubCard = Panel(neuralHubQuick, new Thickness(14));
+        var neuralHubAdvancedExpander = new Expander
+        {
+            Header = "Advanced NeuralHub tools  /  source setup, model folder, recovery and GPU tests",
+            IsExpanded = false,
+            Content = Panel(neuralHubAdvanced, new Thickness(12)),
+        };
         var compilerSource = Text("", 12, MutedBrush);
         var compilerApproval = new CheckBox
         {
@@ -2001,26 +2153,22 @@ public sealed class MainWindow : Window
                       "and approve verified dependency preparation if needed.",
             IsChecked = false, Foreground = ForegroundBrush, IsVisible = false,
         };
-        panel.Children.Add(compilerSource);
-        panel.Children.Add(compilerApproval);
+        corePanel.Children.Add(compilerSource);
+        corePanel.Children.Add(compilerApproval);
         var replaceApproval = new CheckBox
         {
             Content = "Back up and replace existing AMDNR/ReShade hooks if needed.",
             Foreground = ForegroundBrush, IsChecked = false, IsVisible = false,
         };
-        panel.Children.Add(replaceApproval);
-        panel.Children.Add(backupModifiedApproval);
+        corePanel.Children.Add(replaceApproval);
         var addonConflicts = Text("", 12, MutedBrush);
-        panel.Children.Add(addonConflicts);
-        // An explicit action replaces the old approve-checkbox-then-Apply flow.
-        // Clicking it approves only the previewed, replaceable unmanaged files.
-        var replaceAddonNow = Button("BACK UP & REPLACE FILES", true);
-        replaceAddonNow.IsVisible = false;
-        replaceAddonNow.IsEnabled = false;
-        panel.Children.Add(replaceAddonNow);
+        // A single, stable action authorizes backed-up replacement of eligible files.
+        var applyAddons = Button("APPLY CHANGES", true);
+        var addonFeedback = Text("", 13, ForegroundBrush);
+        bool addonCatalogueLoaded = false;
         var actions = new WrapPanel { ItemSpacing = 10, LineSpacing = 8 };
         var install = Button("INSTALL AMDNR", true);
-        var uninstall = Button("UNINSTALL AMDNR");
+        var uninstall = Button("UNINSTALL ALL");
         var updateHost = Button("UPDATE / CHANGE VERSION", true);
         updateHost.IsVisible = false;
         var forceUninstall = Button("FORCE REMOVE AMDNR");
@@ -2034,21 +2182,21 @@ public sealed class MainWindow : Window
         actions.Children.Add(install);
         actions.Children.Add(updateHost);
         actions.Children.Add(uninstall);
-        panel.Children.Add(actions);
+        corePanel.Children.Add(actions);
         var forcePanel = new StackPanel { Spacing = 7 };
         forcePanel.Children.Add(confirmForce);
         forcePanel.Children.Add(forceUninstall);
-        panel.Children.Add(new Expander
+        corePanel.Children.Add(new Expander
         {
             Header = "Advanced: force remove AMDNR",
             IsExpanded = false,
             Content = forcePanel,
         });
         var feedback = Text("", 13, ForegroundBrush);
-        panel.Children.Add(feedback);
+        corePanel.Children.Add(feedback);
 
-        var steamPanel = new StackPanel { Spacing = 8, IsVisible = false };
-        steamPanel.Children.Add(Text("STEAM LAUNCH OPTIONS", 12, AccentBrush, FontWeight.Bold));
+        var steamPanel = new StackPanel { Spacing = 8 };
+        steamPanel.Children.Add(Text("CURRENT STEAM OPTIONS / REVIEW", 12, AccentBrush, FontWeight.Bold));
         var steamStatus = Text("", 12, MutedBrush);
         steamPanel.Children.Add(steamStatus);
         var current = new TextBox
@@ -2058,20 +2206,26 @@ public sealed class MainWindow : Window
             Background = BackgroundBrush, Foreground = ForegroundBrush,
         };
         steamPanel.Children.Add(current);
-        var reviewOptions = Button("REVIEW STEAM OPTIONS");
+        var reviewOptions = Button("CHECK AGAIN");
         steamPanel.Children.Add(reviewOptions);
         var cleaned = Text("", 12, MutedBrush);
         steamPanel.Children.Add(cleaned);
+        var optionContext = Text(
+            "Read-only preview; no game settings have been changed.", 12, MutedBrush);
+        steamPanel.Children.Add(optionContext);
         var finalOptions = new TextBox
         {
             IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
             MinHeight = 48, Background = BackgroundBrush, Foreground = ForegroundBrush,
         };
         steamPanel.Children.Add(finalOptions);
-        var copy = Button("COPY FINAL OPTIONS", true);
+        var copy = Button("COPY REVIEWED", true);
         copy.IsEnabled = false;
         steamPanel.Children.Add(copy);
-        panel.Children.Add(steamPanel);
+        var steamHelp = Text(
+            "Read-only. Current options are read from Steam where possible; " +
+            "otherwise paste them for safe review. A matching existing AMDNR " +
+            "wrapper is preserved, not reinserted.", 12, MutedBrush);
         var advanced = new StackPanel { Spacing = 6 };
         advanced.Children.Add(refresh);
         var moreAddons = Button("MANAGE OTHER COMPONENTS / ADD-ONS");
@@ -2080,13 +2234,90 @@ public sealed class MainWindow : Window
         var details = Button("ADVANCED BRIDGE DIAGNOSTICS / RECOVERY");
         details.Click += (_, _) => ShowCommunityBridge();
         advanced.Children.Add(details);
-        panel.Children.Add(new Expander
+        corePanel.Children.Add(new Expander
         {
-            Header = "Advanced settings and other add-ons",
+            Header = "Advanced bridge diagnostics / add-on tools",
             IsExpanded = false,
             Content = advanced,
         });
-        _content.Children.Add(Panel(panel));
+        // Keep both runtime families visible while sharing the independent
+        // per-game add-on registry and conflict-safe file transaction.
+        var neuralPanel = new StackPanel { Spacing = 12 };
+        neuralPanel.Children.Add(Text("NEURALHUB  /  NEW RUNTIMES", 19,
+            AccentBrush, FontWeight.Bold));
+        neuralPanel.Children.Add(Text(
+            "Official NeuralHub manager and experimental Linux readiness. " +
+            "In-game installation remains blocked until its GPU path is verified.",
+            13, MutedBrush));
+        neuralPanel.Children.Add(Text("NEURALHUB VERSION", 12, AccentBrush, FontWeight.Bold));
+        var neuralVersionPicker = new ComboBox
+        {
+            ItemsSource = new[] { "0.8.0", "0.9.0" },
+            SelectedItem = "0.9.0",
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        neuralPanel.Children.Add(neuralVersionPicker);
+        var neural08Notice = Text(
+            "NeuralHub 0.8.0 is not yet validated on Linux. No automatic game " +
+            "installation is available. Shared add-ons are managed below.",
+            13, MutedBrush);
+        neuralPanel.Children.Add(neural08Notice);
+        neuralPanel.Children.Add(neuralHubReadiness);
+        neuralPanel.Children.Add(neuralHubCard);
+        neuralPanel.Children.Add(neuralHubAdvancedExpander);
+        var neuralExtensions = Button("OTHER ADD-ONS / EXTENSIONS");
+        neuralExtensions.Click += (_, _) => ShowExtensions();
+        neuralPanel.Children.Add(neuralExtensions);
+
+        var columns = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,*"),
+            ColumnSpacing = 16,
+        };
+        var legacyCard = Panel(panel, new Thickness(16));
+        var modernCard = Panel(neuralPanel, new Thickness(16));
+        Grid.SetColumn(legacyCard, 0);
+        Grid.SetColumn(modernCard, 1);
+        columns.Children.Add(legacyCard);
+        columns.Children.Add(modernCard);
+
+
+        var sharedSteam = new StackPanel { Spacing = 9 };
+        sharedSteam.Children.Add(Text("STEAM LAUNCH OPTIONS  /  SHARED GAME INTEGRATION",
+            16, AccentBrush, FontWeight.Bold));
+        sharedSteam.Children.Add(steamHelp);
+        sharedSteam.Children.Add(steamPanel);
+
+
+        var sharedAddons = new StackPanel { Spacing = 10 };
+        sharedAddons.Children.Add(Text("SHARED GAME ADD-ONS  /  LEGACY + NEURALHUB",
+            16, AccentBrush, FontWeight.Bold));
+        sharedAddons.Children.Add(Text(
+            "Managed per-game components are available independently of either runtime. " +
+            "Their ZIPs and file ownership are verified, but compatibility with the " +
+            "experimental NeuralHub rendering backend is not guaranteed. " +
+            "Apply installs checked and removes unchecked components, backing up replaceable or modified files. " +
+            "It does not change the selected runtime.",
+            12, MutedBrush));
+        sharedAddons.Children.Add(Text(
+            "Core AMDNR host files and legacy *-Runtime.zip packages are " +
+            "not optional add-ons. Their installed files remain managed by " +
+            "their original owners.", 12, MutedBrush));
+        sharedAddons.Children.Add(extraAddonOptions);
+        sharedAddons.Children.Add(backupModifiedApproval);
+        sharedAddons.Children.Add(addonConflicts);
+        sharedAddons.Children.Add(applyAddons);
+        sharedAddons.Children.Add(addonFeedback);
+        var top = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), ColumnSpacing = 16 };
+        var hostCard = Panel(corePanel, new Thickness(16));
+        var addonsCard = Panel(sharedAddons, new Thickness(16));
+        Grid.SetColumn(hostCard, 0);
+        Grid.SetColumn(addonsCard, 1);
+        top.Children.Add(hostCard);
+        top.Children.Add(addonsCard);
+        _content.Children.Add(top);
+        _content.Children.Add(columns);
+        _content.Children.Add(Panel(sharedSteam, new Thickness(16)));
 
         bool ready = false;
         bool rollbackReady = false;
@@ -2102,6 +2333,8 @@ public sealed class MainWindow : Window
         bool installationSynced = false;
         string? actualInstalledHost = null;
         string? actualInstalledRuntime = null;
+        string? actualInstalledProxy = null;
+        bool proxySynced = false;
         async Task LoadHosts()
         {
             if (_backend is null) return;
@@ -2118,7 +2351,10 @@ public sealed class MainWindow : Window
                     var version = item.GetProperty("version").GetString();
                     if (string.IsNullOrWhiteSpace(version)) continue;
                     runtimeByHost[version] = item.GetProperty("runtime_choices")
-                        .EnumerateArray().Select(x => x.GetString() ?? "").ToArray();
+                        .EnumerateArray().Select(x => x.GetString() ?? "")
+                        .Where(x => x == "lmxxf" || x == "latest" ||
+                            (Version.TryParse(x, out var parsed) && parsed <= new Version(0, 6, 0)))
+                        .ToArray();
                     versions.Add(version);
                 }
                 if (versions.Count == 0) throw new InvalidOperationException("No reviewed AMDNR hosts.");
@@ -2128,8 +2364,12 @@ public sealed class MainWindow : Window
                 {
                     hostPicker.ItemsSource = versions;
                     hostPicker.SelectedItem = versions.Contains(Host()) ? Host() : versions[0];
-                    runtimePicker.ItemsSource = runtimeByHost[Host()];
-                    runtimePicker.SelectedItem = "lmxxf";
+                    runtimePicker.ItemsSource = DisplayRuntimes(Host());
+                    legacyPicker.ItemsSource = DisplayRuntimes(Host())
+                        .Where(x => x != "lmxxf" && x != "latest").ToArray();
+                    runtimePicker.SelectedItem = runtimeByHost[Host()].Contains("lmxxf")
+                        ? "lmxxf" : runtimeByHost[Host()][0];
+                    legacyPicker.SelectedItem = Runtime() == "lmxxf" ? null : Runtime();
                 }
                 finally { syncingInstalledRuntime = false; }
                 catalogLoaded = true;
@@ -2139,67 +2379,6 @@ public sealed class MainWindow : Window
             {
                 installedVersion.Text = "Host catalog unavailable: " + ex.Message;
                 catalogLoaded = false;
-                Buttons();
-            }
-        }
-        bool addonPreviewBusy = false;
-        bool addonRequiresReplacement = false;
-        bool addonHasBlockedConflicts = false;
-        async Task ReviewPendingAddons()
-        {
-            if (_backend is null || busy || addonPreviewBusy) return;
-            addonPreviewBusy = true;
-            addonRequiresReplacement = false;
-            addonHasBlockedConflicts = false;
-            var messages = new List<string>();
-            try
-            {
-                foreach (var (release, checkbox) in selectedAddons)
-                {
-                    if (checkbox.IsChecked != true || installedAddons.ContainsKey(release.Asset))
-                        continue;
-                    try
-                    {
-                        var preview = await _backend.PreviewComponentAsync(
-                            gameExe, release.Tag, release.Asset);
-                        if (preview.SafetyLimitExceeded)
-                        {
-                            addonHasBlockedConflicts = true;
-                            messages.Add(release.Name + ": package exceeds extraction limits.");
-                        }
-                        else if (preview.ManagedConflicts.Count > 0)
-                        {
-                            addonHasBlockedConflicts = true;
-                            messages.Add(release.Name + ": files owned by bridge/other add-ons: " +
-                                string.Join(", ", preview.ManagedConflicts.Take(5)) +
-                                ". Uncheck the old component and Apply; the installer rechecks after removal.");
-                        }
-                        else if (preview.ConflictCount > preview.ReplaceableCount)
-                        {
-                            addonHasBlockedConflicts = true;
-                            messages.Add(release.Name + ": non-replaceable paths: " +
-                                string.Join(", ", preview.Conflicts.Take(5)));
-                        }
-                        else if (preview.ConflictCount > 0)
-                        {
-                            addonRequiresReplacement = true;
-                            messages.Add(release.Name + ": " + preview.ConflictCount +
-                                " existing files can be backed up and replaced: " +
-                                string.Join(", ", preview.Conflicts.Take(5)));
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        addonHasBlockedConflicts = true;
-                        messages.Add(release.Name + ": preview failed: " + ex.Message);
-                    }
-                }
-                replaceAddonNow.IsVisible = addonRequiresReplacement;
-                addonConflicts.Text = string.Join("\n", messages);
-            }
-            finally
-            {
-                addonPreviewBusy = false;
                 Buttons();
             }
         }
@@ -2224,8 +2403,9 @@ public sealed class MainWindow : Window
                 // release catalog, so they can be unchecked and removed.
                 foreach (var component in installed)
                 {
-                    if (component.Asset.Contains("lmxxf", StringComparison.OrdinalIgnoreCase))
-                        continue; // Core native runtime belongs to bridge uninstall.
+                    if (component.Asset.Contains("lmxxf", StringComparison.OrdinalIgnoreCase) ||
+                        component.Asset.EndsWith("-Runtime.zip", StringComparison.OrdinalIgnoreCase))
+                        continue; // Core neural runtimes are never optional add-ons.
                     if (!supported.Any(x => x.Asset.Equals(component.Asset,
                             StringComparison.OrdinalIgnoreCase)))
                         supported.Add(new ReleaseEntry(component.Tag ?? "",
@@ -2235,6 +2415,7 @@ public sealed class MainWindow : Window
                 foreach (var component in installed)
                     installedAddons[component.Asset] = component;
                 selectedAddons.Clear();
+                addonCatalogueLoaded = true;
                 extraAddonOptions.Children.Clear();
                 extraAddonOptions.Children.Add(addonCatalogueState);
                 addonCatalogueState.Text = catalog.Count == 0
@@ -2248,11 +2429,7 @@ public sealed class MainWindow : Window
                         Content = release.Name + (existing ? " (installed)" : ""),
                         Foreground = ForegroundBrush, IsChecked = existing,
                     };
-                    toggle.IsCheckedChanged += async (_, _) =>
-                    {
-                        Buttons();
-                        await ReviewPendingAddons();
-                    };
+                    toggle.IsCheckedChanged += (_, _) => Buttons();
                     extraAddonOptions.Children.Add(toggle);
                     if (release.Asset.StartsWith("AMDNR-Mochi-", StringComparison.OrdinalIgnoreCase))
                         extraAddonOptions.Children.Add(Text(
@@ -2267,10 +2444,10 @@ public sealed class MainWindow : Window
                 if (!backupModifiedApproval.IsVisible)
                     backupModifiedApproval.IsChecked = false;
                 Buttons();
-                await ReviewPendingAddons();
             }
             catch (Exception ex)
             {
+                addonCatalogueLoaded = false;
                 addonCatalogueState.Text = "Add-on inventory unavailable: " + ex.Message;
                 // Do not guess removal state when registry is unavailable.
                 selectedAddons.Clear();
@@ -2280,44 +2457,69 @@ public sealed class MainWindow : Window
 
         void Buttons()
         {
+            var active = Runtime();
+            activeRuntimeStatus.Text = "Selected compute runtime: " +
+                (active == "lmxxf" ? "native AMDNR lmxxf" : 
+                    active == "latest" ? "latest reviewed Daniel" : "Daniel " + active);
+            selectedLegacyStatus.Text = active == "lmxxf"
+                ? "Native AMDNR lmxxf selected. Choose a Daniel version here to switch."
+                : "Selected legacy runtime: " + active;
+            nativeRuntime.Content = active == "lmxxf"
+                ? "NATIVE AMDNR (lmxxf)  ·  SELECTED" : "USE NATIVE AMDNR (lmxxf)";
             bool addOnsSelected = selectedAddons.Any(x =>
                 (x.Option.IsChecked == true) != installedAddons.ContainsKey(x.Release.Asset));
-            bool removalModified = selectedAddons.Any(x =>
-                x.Option.IsChecked != true &&
-                installedAddons.TryGetValue(x.Release.Asset, out var item) &&
-                item.Modified.Count > 0);
-            bool removeFirst = selectedAddons.Any(x =>
-                x.Option.IsChecked != true && installedAddons.ContainsKey(x.Release.Asset));
-            install.IsEnabled = !busy && !migrationPending &&
-                (bridgeInstalled ? addOnsSelected && !addonPreviewBusy &&
-                    (!addonHasBlockedConflicts || removeFirst) &&
-                    !addonRequiresReplacement &&
-                    (!removalModified || backupModifiedApproval.IsChecked == true) :
-                    (!conflicts || replaceApproval.IsChecked == true) &&
-                    (ready || compilerApproval.IsChecked == true));
-            replaceAddonNow.IsEnabled = !busy && bridgeInstalled && !migrationPending &&
-                !addonPreviewBusy && addonRequiresReplacement &&
-                (!addonHasBlockedConflicts || removeFirst) &&
-                (!removalModified || backupModifiedApproval.IsChecked == true);
-            updateHost.IsVisible = bridgeInstalled && catalogLoaded &&
-                actualInstalledHost is not null;
+            install.IsEnabled = !busy && catalogLoaded && !migrationPending &&
+                !bridgeInstalled && NativeAvailable();
+            legacyInstall.IsEnabled = !busy && catalogLoaded && !migrationPending &&
+                legacyPicker.SelectedItem is string && (!bridgeInstalled || actualInstalledRuntime == "lmxxf");
+            legacyUpdate.IsEnabled = !busy && catalogLoaded && !migrationPending &&
+                bridgeInstalled && legacyPicker.SelectedItem is string;
+            legacyRemove.IsEnabled = !busy && catalogLoaded && !migrationPending &&
+                bridgeInstalled && actualInstalledRuntime is not null && actualInstalledRuntime != "lmxxf" &&
+                actualInstalledHost is not null && runtimeByHost.TryGetValue(actualInstalledHost, out var nativeOptions) &&
+                nativeOptions.Contains("lmxxf");
+            updateHost.IsVisible = true;
             chooseLatest.IsVisible = bridgeInstalled && catalogLoaded &&
                 actualInstalledHost is not null && actualInstalledHost != latestHost;
             chooseLatest.IsEnabled = !busy;
             bool versionChanged = actualInstalledHost != Host() || actualInstalledRuntime != Runtime();
             updateHost.IsEnabled = !busy && bridgeInstalled && catalogLoaded &&
-                !migrationPending && versionChanged &&
-                ((ready && rollbackReady) || compilerApproval.IsChecked == true);
+                !migrationPending && actualInstalledHost != Host() &&
+                actualInstalledRuntime is not null &&
+                DisplayRuntimes(Host()).Contains(actualInstalledRuntime);
             uninstall.IsEnabled = !busy && bridgeInstalled;
             forceUninstall.IsEnabled = !busy && bridgeInstalled && confirmForce.IsChecked == true;
             refresh.IsEnabled = !busy;
             hostPicker.IsEnabled = !busy && catalogLoaded;
-            runtimePicker.IsEnabled = !busy && catalogLoaded;
-            if (bridgeInstalled) install.Content = "APPLY ADD-ON CHANGES";
+            proxyPicker.IsEnabled = !busy && catalogLoaded;
+            applyProxy.IsEnabled = !busy && bridgeInstalled && !migrationPending &&
+                actualInstalledProxy is not null && proxyPicker.SelectedItem is string chosenProxy &&
+                chosenProxy != "auto" && chosenProxy != actualInstalledProxy;
+            legacyPicker.IsEnabled = !busy && catalogLoaded;
+            latestLegacy.IsEnabled = !busy && catalogLoaded &&
+                runtimeByHost.TryGetValue(Host(), out var compatible) &&
+                compatible.Contains("latest");
+            nativeRuntime.IsEnabled = !busy && catalogLoaded && NativeAvailable();
+            applyAddons.IsEnabled = !busy && addonCatalogueLoaded && addOnsSelected;
+            foreach (var (_, option) in selectedAddons)
+                option.IsEnabled = !busy;
+            addonConflicts.Text = "Apply backs up replaceable files automatically. " +
+                "Unsafe or other managed-file conflicts remain protected.";
+            install.Content = "INSTALL AMDNR";
         }
 
+        string steamReadStatus = "unavailable";
         async Task PreviewSteam(string? manual = null)
         {
+            if (manual is not null && steamReadStatus is not ("found" or "empty") &&
+                string.IsNullOrWhiteSpace(manual))
+            {
+                steamStatus.Text = "Steam's actual launch options could not be read. " +
+                    "Paste them into the field above before reviewing; " +
+                    "an empty field does not prove Steam options are empty.";
+                copy.IsEnabled = false;
+                return;
+            }
             var args = new List<string> { "--bridge-steam-preview-json", "--exe", gameExe };
             if (manual is not null)
             {
@@ -2343,12 +2545,24 @@ public sealed class MainWindow : Window
                     ? item.EnumerateArray().Select(x => x.GetString() ?? "").ToArray()
                     : Array.Empty<string>();
                 string status = Get("steam_status");
-                if (manual is null && (status == "found" || status == "empty"))
-                    current.Text = Get("existing");
+                if (manual is null)
+                {
+                    steamReadStatus = status;
+                    if (status == "found" || status == "empty")
+                        current.Text = Get("existing");
+                }
                 finalText = Get("preview");
                 finalOptions.Text = string.IsNullOrWhiteSpace(finalText)
-                    ? "Manual review needed — paste the active Steam options above."
+                    ? "No safe automatic change. Review the current options and warnings below."
                     : finalText;
+                var composeStatus = Get("compose_status");
+                optionContext.Text = composeStatus == "already_configured"
+                    ? "Current reviewed AMDNR command is already configured. No change is needed."
+                    : !bridgeInstalled
+                        ? "Proposed legacy bridge wrapper only; it is not installed yet. " +
+                          "Do not apply this preview until the bridge is installed."
+                        : "Review the proposed command before copying it into Steam. " +
+                          "No Steam settings are changed automatically.";
                 var removed = GetArray("removed");
                 var kept = GetArray("kept");
                 var warnings = GetArray("review");
@@ -2365,12 +2579,10 @@ public sealed class MainWindow : Window
                     "manual" => "Previewing your manually entered options.",
                     _ => "Steam options could not be read reliably. Paste the active options above."
                 };
-                copy.IsEnabled = !string.IsNullOrWhiteSpace(finalText);
-                steamPanel.IsVisible = true;
+                copy.IsEnabled = bridgeInstalled && !string.IsNullOrWhiteSpace(finalText);
             }
             catch (Exception ex)
             {
-                steamPanel.IsVisible = true;
                 steamStatus.Text = "Steam launch preview unavailable: " + ex.Message;
                 copy.IsEnabled = false;
             }
@@ -2378,6 +2590,13 @@ public sealed class MainWindow : Window
 
         async Task Check()
         {
+            if (catalogLoaded && !RuntimeAvailable())
+            {
+                ready = false;
+                state.Text = "This version is not a reviewed legacy Linux runtime.";
+                Buttons();
+                return;
+            }
             try
             {
                 var (exit, raw) = await _backend.RunAsync(
@@ -2392,6 +2611,15 @@ public sealed class MainWindow : Window
                     rollbackState.ValueKind == JsonValueKind.True;
                 actualInstalledHost = root.TryGetProperty("installed_host_version", out var savedHost) &&
                     savedHost.ValueKind == JsonValueKind.String ? savedHost.GetString() : null;
+                actualInstalledProxy = root.TryGetProperty("installed_proxy", out var savedProxy) &&
+                    savedProxy.ValueKind == JsonValueKind.String ? savedProxy.GetString() : null;
+                if (!proxySynced && actualInstalledProxy is not null)
+                {
+                    proxySynced = true;
+                    proxyPicker.SelectedItem = actualInstalledProxy;
+                }
+                proxyStatus.Text = bridgeInstalled ? "Installed proxy: " + (actualInstalledProxy ?? "unknown") +
+                    ". The bridge wrapper manages Wine overrides." : "Auto selects a free supported proxy.";
                 actualInstalledRuntime = root.TryGetProperty("installed_runtime", out var savedRuntime) &&
                     savedRuntime.ValueKind == JsonValueKind.String ? savedRuntime.GetString() : null;
                 if (bridgeInstalled && !installationSynced && catalogLoaded)
@@ -2402,9 +2630,12 @@ public sealed class MainWindow : Window
                         if (actualInstalledHost is not null && runtimeByHost.ContainsKey(actualInstalledHost))
                         {
                             hostPicker.SelectedItem = actualInstalledHost;
-                            runtimePicker.ItemsSource = runtimeByHost[actualInstalledHost];
+                            runtimePicker.ItemsSource = DisplayRuntimes(actualInstalledHost);
+                            legacyPicker.ItemsSource = DisplayRuntimes(actualInstalledHost)
+                                .Where(x => x != "lmxxf" && x != "latest").ToArray();
                             runtimePicker.SelectedItem = runtimeByHost[actualInstalledHost]
-                                .Contains(actualInstalledRuntime) ? actualInstalledRuntime : "lmxxf";
+                                .Contains(actualInstalledRuntime) ? actualInstalledRuntime : runtimeByHost[actualInstalledHost][0];
+                            legacyPicker.SelectedItem = Runtime() == "lmxxf" ? null : Runtime();
                         }
                         installationSynced = true;
                     }
@@ -2436,8 +2667,7 @@ public sealed class MainWindow : Window
                     versionChanged && (!ready || !rollbackReady);
                 compilerApproval.IsVisible = needsHostPreparation;
                 compilerSource.IsVisible = needsHostPreparation;
-                install.Content = bridgeInstalled ? "INSTALL CHECKED ADD-ONS" :
-                    ready ? "INSTALL AMDNR" : "PREPARE & INSTALL AMDNR";
+                install.Content = "INSTALL AMDNR";
                 state.Text = bridgeInstalled
                     ? (actualInstalledHost == Host() && actualInstalledRuntime == Runtime()
                        ? "Linux ROCm Bridge installed; selected host is current."
@@ -2463,7 +2693,7 @@ public sealed class MainWindow : Window
                     : "Compiler to verify: " + compiler;
                 if (compiler is null && !ready) compilerApproval.IsChecked = false;
                 Buttons();
-                if (bridgeInstalled) await PreviewSteam();
+                await PreviewSteam();
             }
             catch (Exception ex)
             {
@@ -2475,25 +2705,22 @@ public sealed class MainWindow : Window
             }
         }
 
-        async Task RunInstall(bool approveReplacement = false)
+        async Task RunInstall(bool addonsOnly = false)
         {
-            if (busy || migrationPending) return;
-            if (bridgeInstalled && !selectedAddons.Any(x =>
-                    (x.Option.IsChecked == true) != installedAddons.ContainsKey(x.Release.Asset))) return;
-            bool removeFirst = selectedAddons.Any(x =>
-                x.Option.IsChecked != true && installedAddons.ContainsKey(x.Release.Asset));
-            if (addonPreviewBusy || (addonHasBlockedConflicts && !removeFirst) ||
-                (addonRequiresReplacement && !approveReplacement))
+            if (busy || (!addonsOnly && migrationPending)) return;
+            if (!addonsOnly && !RuntimeAvailable())
             {
-                feedback.Text = "Review add-on file conflicts and approve safe backups first.";
+                feedback.Text = "This Daniel version cannot run on Linux yet. Choose a compatible version.";
                 return;
             }
-            if (!bridgeInstalled && conflicts && replaceApproval.IsChecked != true)
+            if (addonsOnly && !selectedAddons.Any(x =>
+                    (x.Option.IsChecked == true) != installedAddons.ContainsKey(x.Release.Asset))) return;
+            if (!addonsOnly && !bridgeInstalled && conflicts && replaceApproval.IsChecked != true)
             {
                 feedback.Text = "Approve backup and replacement of old hooks first.";
                 return;
             }
-            if (!bridgeInstalled && !ready && (compilerApproval.IsChecked != true ||
+            if (!addonsOnly && !bridgeInstalled && !ready && (compilerApproval.IsChecked != true ||
                            string.IsNullOrWhiteSpace(compiler) || !File.Exists(compiler)))
             {
                 feedback.Text = "Confirm compiler provenance. If none was detected, open Advanced.";
@@ -2504,16 +2731,17 @@ public sealed class MainWindow : Window
             try
             {
                 // Backend validates approvals, source hashes and conflicts again.
-                if (!bridgeInstalled)
+                if (!addonsOnly && !bridgeInstalled)
                 {
                 if (!ready)
                 {
                     state.Text = "Preparing AMDNR and the Linux bridge…";
-                    var (preparedExit, prepared) = await _backend.RunAsync(new[]
+                    var prepareArgs = new List<string>
                     {
                         "--bridge-prepare", compiler!, "--bridge-runtime", Runtime(),
                         "--bridge-host-version", Host()
-                    });
+                    };
+                    var (preparedExit, prepared) = await _backend.RunAsync(prepareArgs);
                     if (preparedExit != 0) throw new InvalidOperationException(prepared);
                     ready = true;
                 }
@@ -2522,12 +2750,19 @@ public sealed class MainWindow : Window
                 {
                     "--bridge-install", "--approve-bridge-install",
                     "--bridge-runtime", Runtime(), "--bridge-host-version", Host(),
-                    "--exe", gameExe,
+                    "--exe", gameExe, "--bridge-proxy", proxyPicker.SelectedItem as string ?? "auto",
                 };
                 if (conflicts && replaceApproval.IsChecked == true)
                     args.Add("--bridge-backup-and-replace");
                 var (exit, result) = await _backend.RunAsync(args);
                 if (exit != 0) throw new InvalidOperationException(result);
+                }
+                if (!addonsOnly)
+                {
+                    feedback.Text = "AMDNR and the selected runtime installed.";
+                    await Check();
+                    await LoadOptionalAddons();
+                    return;
                 }
                 var added = new List<string>();
                 var skipped = new List<string>();
@@ -2537,10 +2772,6 @@ public sealed class MainWindow : Window
                     if (!installedAddons.TryGetValue(release.Asset, out var previous)) continue;
                     try
                     {
-                        if (previous.Modified.Count > 0 &&
-                            backupModifiedApproval.IsChecked != true)
-                            throw new InvalidOperationException(
-                                "Approve preservation of modified files before removal.");
                         await _backend.RemoveComponentAsync(gameExe, release.Asset,
                             backupModified: previous.Modified.Count > 0);
                         added.Add("Removed " + release.Name);
@@ -2556,8 +2787,8 @@ public sealed class MainWindow : Window
                     if (checkbox.IsChecked != true || installedAddons.ContainsKey(release.Asset)) continue;
                     try
                     {
-                        // Preview validates archive contents and the destination;
-                        // never overwrite unrelated files without a separate review.
+                        // Recheck each selected package at Apply time. The user
+                        // authorizes backed-up replacement, never unsafe ownership conflicts.
                         var preview = await _backend.PreviewComponentAsync(
                             gameExe, release.Tag, release.Asset);
                         if (preview.SafetyLimitExceeded || preview.ManagedConflicts.Count > 0 ||
@@ -2570,12 +2801,6 @@ public sealed class MainWindow : Window
                             continue;
                         }
                         var replacement = preview.ConflictCount > 0;
-                        if (replacement && !approveReplacement)
-                        {
-                            skipped.Add(release.Name + ": existing files need backup approval: " +
-                                string.Join(", ", preview.Conflicts.Take(5)));
-                            continue;
-                        }
                         await _backend.InstallComponentAsync(
                             gameExe, release.Tag, release.Asset, replaceConflicts: replacement);
                         added.Add("Installed " + release.Name);
@@ -2585,11 +2810,14 @@ public sealed class MainWindow : Window
                         skipped.Add(release.Name + " (" + addonError.Message + ")");
                     }
                 }
-                feedback.Text = "AMDNR with Linux bridge installed. " +
+                feedback.Text = (addonsOnly ? "Shared add-ons updated without changing the runtime. " :
+                    "AMDNR with Linux bridge installed. ") +
                     (added.Count > 0 ? "Added: " + string.Join(", ", added) + ". " : "") +
                     (skipped.Count > 0 ? "Add-ons requiring review: " +
                         string.Join(", ", skipped) + ". " : "") +
-                    "Copy the final Steam launch options below.";
+                    (addonsOnly ? "No runtime installation was attempted." :
+                        "Copy the final Steam launch options below.");
+                addonFeedback.Text = feedback.Text;
                 await Check();
                 await LoadOptionalAddons();
             }
@@ -2601,19 +2829,61 @@ public sealed class MainWindow : Window
             finally
             {
                 busy = false;
-                await ReviewPendingAddons();
                 Buttons();
             }
         }
 
-        install.Click += async (_, _) => await RunInstall();
+        async Task SelectTarget(string target, string? targetHost = null)
+        {
+            syncingInstalledRuntime = true;
+            try
+            {
+                if (targetHost is not null)
+                {
+                    hostPicker.SelectedItem = targetHost;
+                    runtimePicker.ItemsSource = DisplayRuntimes(targetHost);
+                    legacyPicker.ItemsSource = DisplayRuntimes(targetHost)
+                        .Where(x => x != "lmxxf" && x != "latest").ToArray();
+                }
+                runtimePicker.SelectedItem = target;
+            }
+            finally { syncingInstalledRuntime = false; }
+            await Check();
+        }
+        proxyPicker.SelectionChanged += (_, _) => Buttons();
+        applyProxy.Click += async (_, _) =>
+        {
+            if (busy || !bridgeInstalled || proxyPicker.SelectedItem is not string chosen || chosen == "auto") return;
+            busy = true;
+            Buttons();
+            try
+            {
+                var (exit, raw) = await _backend.RunAsync(new[]
+                {
+                    "--bridge-switch-proxy", "--approve-bridge-install", "--exe", gameExe,
+                    "--bridge-proxy", chosen
+                });
+                if (exit != 0) throw new InvalidOperationException(raw);
+                feedback.Text = "Managed proxy changed to " + chosen + ". Steam wrapper unchanged.";
+                await Check();
+            }
+            catch (Exception ex) { feedback.Text = "Proxy change stopped: " + ex.Message; await Check(); }
+            finally { busy = false; Buttons(); }
+        };
+        install.Click += async (_, _) =>
+        {
+            if (busy || bridgeInstalled || !NativeAvailable()) return;
+            await SelectTarget("lmxxf");
+            if (!bridgeInstalled) await RunInstall();
+        };
+        applyAddons.Click += async (_, _) => await RunInstall(addonsOnly: true);
         chooseLatest.Click += (_, _) =>
         {
             if (catalogLoaded && !busy) hostPicker.SelectedItem = latestHost;
         };
-        updateHost.Click += async (_, _) =>
+        async Task SwitchSelectedPair()
         {
-            if (_backend is null || busy || !bridgeInstalled ||
+            if (_backend is null || busy || !bridgeInstalled || !RuntimeAvailable() ||
                 (actualInstalledHost == Host() && actualInstalledRuntime == Runtime())) return;
             if ((!ready || !rollbackReady) &&
                 (compilerApproval.IsChecked != true ||
@@ -2672,6 +2942,34 @@ public sealed class MainWindow : Window
                 busy = false;
                 Buttons();
             }
+        }
+        updateHost.Click += async (_, _) =>
+        {
+            if (busy || actualInstalledRuntime is null ||
+                !DisplayRuntimes(Host()).Contains(actualInstalledRuntime)) return;
+            await SelectTarget(actualInstalledRuntime);
+            await SwitchSelectedPair();
+        };
+        async Task ApplyLegacy()
+        {
+            if (busy || legacyPicker.SelectedItem is not string target) return;
+            var targetHost = bridgeInstalled ? actualInstalledHost : Host();
+            if (targetHost is null || !DisplayRuntimes(targetHost).Contains(target))
+            {
+                feedback.Text = "Select a Daniel version compatible with the installed AMDNR host.";
+                return;
+            }
+            await SelectTarget(target, targetHost);
+            if (bridgeInstalled) await SwitchSelectedPair();
+            else await RunInstall();
+        }
+        legacyInstall.Click += async (_, _) => await ApplyLegacy();
+        legacyUpdate.Click += async (_, _) => await ApplyLegacy();
+        legacyRemove.Click += async (_, _) =>
+        {
+            if (busy || !bridgeInstalled || actualInstalledHost is null) return;
+            await SelectTarget("lmxxf", actualInstalledHost);
+            await SwitchSelectedPair();
         };
         hostPicker.SelectionChanged += async (_, _) =>
         {
@@ -2682,17 +2980,624 @@ public sealed class MainWindow : Window
                 var previous = Runtime();
                 var options = runtimeByHost.TryGetValue(Host(), out var allowed)
                     ? allowed : new[] { "lmxxf" };
-                runtimePicker.ItemsSource = options;
-                runtimePicker.SelectedItem = options.Contains(previous) ? previous : "lmxxf";
+                runtimePicker.ItemsSource = DisplayRuntimes(Host());
+                legacyPicker.ItemsSource = DisplayRuntimes(Host())
+                    .Where(x => x != "lmxxf" && x != "latest").ToArray();
+                runtimePicker.SelectedItem = DisplayRuntimes(Host()).Contains(previous) ? previous : options[0];
+                legacyPicker.SelectedItem = Runtime() == "lmxxf" ? null : Runtime();
             }
             finally { syncingInstalledRuntime = false; }
             await Check();
         };
+        neuralHubModelAuto.Click += async (_, _) =>
+        {
+            if (busy || _backend is null) return;
+            busy = true;
+            neuralHubModelAuto.IsEnabled = false;
+            neuralHubModelLocal.IsEnabled = false;
+            neuralHubSourceStatus.Text = "Checking installed Steam games for your own compatible DLSS 5 NR DLL…";
+            try
+            {
+                var (exit, raw) = await _backend.RunAsync(new[] { "--neuralhub-nr-auto-prepare" });
+                if (exit != 0) throw new InvalidOperationException(raw);
+                using var result = JsonDocument.Parse(raw);
+                if (!result.RootElement.GetProperty("prepared").GetBoolean() ||
+                    result.RootElement.GetProperty("installable").GetBoolean())
+                    throw new InvalidOperationException("NeuralHub NR input does not have a safe receipt.");
+                var version = result.RootElement.GetProperty("file_version").GetString();
+                var cc = result.RootElement.GetProperty("cc_model_eligible").GetBoolean();
+                neuralHubSourceStatus.Text =
+                    "A user-owned DLSS NR " + version + " DLL was staged privately. " +
+                    (cc ? "The CC model's minimum source version is met. "
+                        : "Only the older HT model's source version is met. ") +
+                    "The NVIDIA model has not yet been imported into NeuralHub; " +
+                    "no game files were changed.";
+            }
+            catch (Exception ex)
+            {
+                neuralHubSourceStatus.Text =
+                    "Automatic model discovery could not find a compatible owned copy. " +
+                    "Use SELECT OWNED DLSS NR DLL if you have one in another location. " + ex.Message;
+            }
+            finally
+            {
+                busy = false;
+                neuralHubModelAuto.IsEnabled = true;
+                neuralHubModelLocal.IsEnabled = true;
+            }
+        };
+        neuralHubModelLocal.Click += async (_, _) =>
+        {
+            if (busy || _backend is null) return;
+            var selected = await PickFileAsync(
+                "Select nvngx_dlssnr.dll from a DLSS 5 game you own",
+                new FilePickerFileType("DLSS 5 Neural Rendering") {
+                    Patterns = new[] { "nvngx_dlssnr.dll" }
+                });
+            if (string.IsNullOrWhiteSpace(selected)) return;
+            busy = true;
+            neuralHubModelAuto.IsEnabled = false;
+            neuralHubModelLocal.IsEnabled = false;
+            neuralHubSourceStatus.Text = "Validating your local DLSS 5 NR model DLL and its PE version…";
+            try
+            {
+                var (exit, raw) = await _backend.RunAsync(
+                    new[] { "--neuralhub-nr-local-prepare", selected });
+                if (exit != 0) throw new InvalidOperationException(raw);
+                using var result = JsonDocument.Parse(raw);
+                if (!result.RootElement.GetProperty("prepared").GetBoolean() ||
+                    result.RootElement.GetProperty("installable").GetBoolean())
+                    throw new InvalidOperationException("NeuralHub NR model source was not staged safely.");
+                neuralHubSourceStatus.Text =
+                    "Your original DLSS NR DLL version " +
+                    result.RootElement.GetProperty("file_version").GetString() +
+                    " was staged privately with a checksum receipt. It has not been " +
+                    "imported into NeuralHub or installed in the game.";
+            }
+            catch (Exception ex)
+            {
+                neuralHubSourceStatus.Text = "Owned DLSS NR model preparation stopped: " + ex.Message;
+            }
+            finally
+            {
+                busy = false;
+                neuralHubModelAuto.IsEnabled = true;
+                neuralHubModelLocal.IsEnabled = true;
+            }
+        };
+        neuralHubOfficial.Click += async (_, _) =>
+        {
+            if (busy || _backend is null) return;
+            busy = true;
+            neuralHubOfficial.IsEnabled = false;
+            neuralHubSource.IsEnabled = false;
+            neuralHubSourceStatus.Text = "Downloading and verifying the publisher's NeuralHub v0.9.0 setup…";
+            try
+            {
+                var (exit, raw) = await _backend.RunAsync(new[] { "--neuralhub-official-prepare" });
+                if (exit != 0) throw new InvalidOperationException(raw);
+                using var result = JsonDocument.Parse(raw);
+                if (!result.RootElement.GetProperty("prepared").GetBoolean() ||
+                    result.RootElement.GetProperty("installable").GetBoolean() ||
+                    !result.RootElement.GetProperty("release_asset_sha256_verified").GetBoolean())
+                    throw new InvalidOperationException("NeuralHub source preparation did not pass the publisher's release checksum.");
+                neuralHubSourceStatus.Text =
+                    "Original NeuralHub 0.9 setup verified. Attempting bounded offline host extraction " +
+                    "(no Wine/vendor execution)…";
+                var (hostExit, hostRaw) = await _backend.RunAsync(
+                    new[] { "--neuralhub-embedded-host-prepare" });
+                var hostMessage = hostExit == 0
+                    ? "The embedded host was identified by its actual PE exports and staged. "
+                    : "Offline host extraction could not verify the v0.9 manager layout. " +
+                      "The isolated Proton preparation remains an optional fallback. ";
+                neuralHubSourceStatus.Text =
+                    hostMessage + "Searching owned Steam games for a compatible DLSS 5 NR model…";
+                var (modelExit, modelRaw) = await _backend.RunAsync(
+                    new[] { "--neuralhub-nr-auto-prepare" });
+                if (modelExit == 0)
+                {
+                    using var modelResult = JsonDocument.Parse(modelRaw);
+                    if (!modelResult.RootElement.GetProperty("prepared").GetBoolean() ||
+                        modelResult.RootElement.GetProperty("installable").GetBoolean())
+                        throw new InvalidOperationException("NeuralHub NR input staging did not return a safe receipt.");
+                    var version = modelResult.RootElement.GetProperty("file_version").GetString();
+                    var cc = modelResult.RootElement.GetProperty("cc_model_eligible").GetBoolean();
+                    neuralHubSourceStatus.Text =
+                        hostMessage + "Official setup and a user-owned NR input " + version +
+                        " are staged in private cache. " +
+                        (cc ? "CC model source version is eligible. "
+                            : "The source version supports HT, not the newer CC model. ") +
+                        "Model import, vendor execution, GPU rendering, and game installation " +
+                        "have NOT occurred.";
+                }
+                else
+                {
+                    neuralHubSourceStatus.Text =
+                        hostMessage + "Official NeuralHub 0.9 setup is staged. No compatible owned DLSS 5 NR " +
+                        "DLL was found in installed Steam games. Use SELECT OWNED DLSS NR DLL " +
+                        "to choose your copy from another location. No game files changed.";
+                }
+            }
+            catch (Exception ex)
+            {
+                neuralHubSourceStatus.Text = "Official preparation failed; local-file option is available. " + ex.Message;
+            }
+            finally
+            {
+                busy = false;
+                neuralHubOfficial.IsEnabled = true;
+                neuralHubSource.IsEnabled = true;
+            }
+        };
+        neuralHubRunSetup.Click += async (_, _) =>
+        {
+            if (busy || _backend is null) return;
+            if (neuralHubLabConsent.IsChecked != true)
+            {
+                neuralHubSourceStatus.Text =
+                    "To run the publisher's original Windows installer in Proton, " +
+                    "first approve execution and acknowledge Wine's host-file access above.";
+                return;
+            }
+            var proton = await PickFileAsync(
+                "Select the installed Proton runner script named proton",
+                new FilePickerFileType("Proton runner") { Patterns = new[] { "proton", "*" } });
+            if (string.IsNullOrWhiteSpace(proton)) return;
+            busy = true;
+            neuralHubRunSetup.IsEnabled = false;
+            neuralHubOfficial.IsEnabled = false;
+            neuralHubLabImport.IsEnabled = false;
+            neuralHubSource.IsEnabled = false;
+            neuralHubSourceStatus.Text =
+                "Preparing official setup and running it in a separate Proton test prefix…";
+            try
+            {
+                var (exit, raw) = await _backend.RunAsync(new[]
+                {
+                    "--neuralhub-lab-setup-proton", proton,
+                    "--neuralhub-approve-vendor-execution",
+                    "--neuralhub-acknowledge-host-access",
+                });
+                if (exit != 0) throw new InvalidOperationException(raw);
+                using var result = JsonDocument.Parse(raw);
+                var outcome = result.RootElement.GetProperty("status").GetString() ?? "unknown";
+                var staged = result.RootElement.GetProperty("host_staged").GetBoolean();
+                if (staged)
+                {
+                    var (hipExit, hipRaw) = await _backend.RunAsync(new[]
+                    {
+                        "--neuralhub-lab-hip-config", "--neuralhub-approve-vendor-execution",
+                    });
+                    neuralHubSourceStatus.Text = hipExit == 0
+                        ? "Original NeuralHub host staged; the isolated Proton profile's HIP backend " +
+                          "is configured with a recovery journal. The game remains unchanged; " +
+                          "NeuralHub 0.9 rendering is not yet validated."
+                        : "Original NeuralHub host staged, but HIP configuration was blocked: " +
+                          hipRaw + ". The game remains unchanged.";
+                }
+                else
+                {
+                    neuralHubSourceStatus.Text =
+                        "The isolated setup result was " + outcome + ". No host was imported. " +
+                        "The launcher did not edit the game's files. A separate GPU backend is still required.";
+                }
+            }
+            catch (Exception ex)
+            {
+                neuralHubSourceStatus.Text = "Original setup preparation stopped: " + ex.Message;
+            }
+            finally
+            {
+                busy = false;
+                neuralHubRunSetup.IsEnabled = true;
+                neuralHubOfficial.IsEnabled = true;
+                neuralHubLabImport.IsEnabled = true;
+                neuralHubSource.IsEnabled = true;
+            }
+        };
+        neuralHubVerifyAndHip.Click += async (_, _) =>
+        {
+            if (busy || _backend is null) return;
+            if (neuralHubHipConsent.IsChecked != true)
+            {
+                neuralHubSourceStatus.IsVisible = true;
+                neuralHubSourceStatus.Text =
+                    "Approve the isolated NeuralHub HIP configuration change first.";
+                return;
+            }
+            busy = true;
+            neuralHubVerifyAndHip.IsEnabled = false;
+            neuralHubSourceStatus.IsVisible = true;
+            neuralHubSourceStatus.Text =
+                "Checking the official imported NR index and DLL SHA-256 before changing HIP settings…";
+            try
+            {
+                var (checkExit, checkRaw) = await _backend.RunAsync(
+                    new[] { "--neuralhub-readiness-json" });
+                if (checkExit != 0) throw new InvalidOperationException(checkRaw);
+                using var checkedReport = JsonDocument.Parse(checkRaw);
+                if (!checkedReport.RootElement.GetProperty("vendor_model_import_verified").GetBoolean())
+                {
+                    neuralHubSourceStatus.Text =
+                        "The official NeuralHub data/index.ini and imported NR DLL could not be " +
+                        "verified. Open the genuine manager and import your owned NR model; " +
+                        "no HIP configuration was changed.";
+                    return;
+                }
+                var (configExit, configRaw) = await _backend.RunAsync(new[]
+                {
+                    "--neuralhub-lab-hip-config", "--neuralhub-approve-vendor-execution",
+                });
+                if (configExit != 0) throw new InvalidOperationException(configRaw);
+                using var configured = JsonDocument.Parse(configRaw);
+                var outcome = configured.RootElement.GetProperty("changed").GetBoolean();
+                neuralHubQuickStatus.Text =
+                    "MODEL VERIFIED  /  isolated HIP configured. You can now open NeuralHub.";
+                neuralHubSourceStatus.Text =
+                    "Verified publisher-imported NR model and index. Isolated [Compute] Backend=HIP " +
+                    (outcome ? "configured with a recovery journal." :
+                     "was already set to HIP.") +
+                    " No game files were changed; first NeuralHub neural-rendered frame remains unverified.";
+            }
+            catch (Exception ex)
+            {
+                neuralHubSourceStatus.Text =
+                    "Model verification or isolated HIP configuration failed: " + ex.Message;
+            }
+            finally
+            {
+                busy = false;
+                neuralHubVerifyAndHip.IsEnabled = true;
+            }
+        };
+        neuralHubCheckModel.Click += async (_, _) =>
+        {
+            if (busy || _backend is null) return;
+            busy = true;
+            neuralHubCheckModel.IsEnabled = false;
+            neuralHubSourceStatus.IsVisible = true;
+            neuralHubQuickStatus.Text = "Checking the isolated official model index and file hash…";
+            try
+            {
+                var (exit, raw) = await _backend.RunAsync(
+                    new[] { "--neuralhub-readiness-json" });
+                if (exit != 0) throw new InvalidOperationException(raw);
+                using var result = JsonDocument.Parse(raw);
+                var status = result.RootElement;
+                if (status.GetProperty("vendor_model_import_verified").GetBoolean())
+                {
+                    var modelVersion = status.GetProperty("vendor_model_import_file_version").GetString();
+                    neuralHubQuickStatus.Text = "MODEL READY  /  imported NR " + modelVersion +
+                        " verified. Next: approve Step 2 and configure HIP.";
+                    neuralHubSourceStatus.Text = "The original index.ini and NR DLL hashes match. " +
+                        "No model download or re-import is needed. GPU rendering in a game is not yet verified.";
+                }
+                else
+                {
+                    neuralHubQuickStatus.Text = "MODEL NOT VERIFIED  /  import an owned NR DLL in the original manager.";
+                    neuralHubSourceStatus.Text = "Approve Step 3 and open the NeuralHub manager to import your " +
+                        "owned NVIDIA NR DLL. Then return to Step 1.";
+                }
+            }
+            catch (Exception ex)
+            {
+                neuralHubQuickStatus.Text = "MODEL STATUS UNAVAILABLE";
+                neuralHubSourceStatus.Text = "Couldn't verify the model: " + ex.Message;
+            }
+            finally
+            {
+                busy = false;
+                neuralHubCheckModel.IsEnabled = true;
+            }
+        };
+        neuralHubOpenStore.Click += (_, _) =>
+        {
+            // The vendor-generated model index and imported DLLs live in this
+            // isolated Proton app directory. Never modify or synthesize them.
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            var store = Path.Combine(home, ".cache", "amdnr-linux",
+                "neuralhub09-webview-lab-v1", "compatdata", "pfx", "drive_c",
+                "users", "steamuser", "AppData", "Local", "Danielblnc",
+                "NeuralHub", "data");
+            if (!Directory.Exists(store))
+            {
+                neuralHubSourceStatus.IsVisible = true;
+                neuralHubSourceStatus.Text =
+                    "The original NeuralHub 0.9 model store does not exist yet. " +
+                    "Open NeuralHub and import your owned NR DLL first.";
+                return;
+            }
+            try
+            {
+                var info = new ProcessStartInfo
+                {
+                    FileName = "xdg-open",
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                };
+                info.ArgumentList.Add(store);
+                Process.Start(info)?.Dispose();
+            }
+            catch (Exception ex)
+            {
+                neuralHubSourceStatus.IsVisible = true;
+                neuralHubSourceStatus.Text =
+                    "Unable to open the existing NeuralHub model store: " + ex.Message;
+            }
+        };
+        neuralHubRunManager.Click += async (_, _) =>
+        {
+            if (busy || _backend is null) return;
+            if (neuralHubManagerConsent.IsChecked != true)
+            {
+                neuralHubSourceStatus.IsVisible = true;
+                neuralHubSourceStatus.Text =
+                    "Approve original NeuralHub execution and Wine host-file access above first.";
+                return;
+            }
+            // This is the combination that displayed the genuine Tauri/WebView2 UI
+            // and allowed the publisher's NR DLL import on Linux: owned cabinet.dll
+            // plus Wine's X11/XWayland presentation. Do not silently drop either.
+            if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DISPLAY")))
+            {
+                neuralHubSourceStatus.IsVisible = true;
+                neuralHubSourceStatus.Text =
+                    "NeuralHub's verified Linux UI path needs an X11/XWayland DISPLAY.";
+                return;
+            }
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            var usualCabinet = Path.Combine(home, "Pobrane", "cabinet.dll");
+            var cabinet = File.Exists(usualCabinet)
+                ? usualCabinet
+                : await PickFileAsync(
+                    "Select your own x64 Windows cabinet.dll (required for NeuralHub 0.9)",
+                    new FilePickerFileType("Windows cabinet.dll")
+                    { Patterns = new[] { "cabinet.dll" } });
+            if (string.IsNullOrWhiteSpace(cabinet)) return;
+            busy = true;
+            neuralHubRunManager.IsEnabled = false;
+            neuralHubSourceStatus.IsVisible = true;
+            neuralHubSourceStatus.Text =
+                "Opening NeuralHub 0.9 through Proton/X11 with the verified WebView2 " +
+                "disable-GPU switch and a fresh browser profile (no backup). " +
+                "Imported NR model and index remain untouched.";
+            try
+            {
+                var (exit, raw) = await _backend.RunAsync(new[]
+                {
+                    "--neuralhub-lab-manager",
+                    "--neuralhub-native-cabinet", cabinet,
+                    "--neuralhub-manager-x11",
+                    "--neuralhub-fresh-webview-profile",
+                    "--neuralhub-host-webview-disable-gpu",
+                    "--neuralhub-approve-vendor-execution",
+                    "--neuralhub-acknowledge-host-access",
+                });
+                if (exit != 0) throw new InvalidOperationException(raw);
+                // The manager reports progress on stderr while running; Backend.RunAsync
+                // combines that with JSON stdout. Do not parse the combined stream
+                // as one JSON document after closing the vendor window.
+                neuralHubQuickStatus.Text =
+                    "NEURALHUB OPENED  /  model ready; actual in-game rendering still unverified.";
+                neuralHubSourceStatus.Text =
+                    "NeuralHub 0.9 manager session finished. The original model files " +
+                    "remain in the isolated NeuralHub/data store. No game installation " +
+                    "was attempted; neural rendering on gfx1030 remains unverified.";
+            }
+            catch (Exception ex)
+            {
+                neuralHubSourceStatus.Text =
+                    "Isolated NeuralHub manager launch failed: " + ex.Message;
+            }
+            finally
+            {
+                busy = false;
+                neuralHubRunManager.IsEnabled = true;
+            }
+        };
+        neuralHubInterop.Click += async (_, _) =>
+        {
+            if (busy || _backend is null) return;
+            if (neuralHubInteropConsent.IsChecked != true)
+            {
+                neuralHubSourceStatus.Text =
+                    "The GPU bridge test uses experimental HIP7 compute and may hang the GPU. " +
+                    "Approve its separate consent checkbox first.";
+                return;
+            }
+            var proton = await PickFileAsync(
+                "Select the Proton runner script for the disposable D3D12/HIP check",
+                new FilePickerFileType("Proton runner") { Patterns = new[] { "proton", "*" } });
+            if (string.IsNullOrWhiteSpace(proton)) return;
+            busy = true;
+            neuralHubInterop.IsEnabled = false;
+            neuralHubSourceStatus.Text =
+                "Detecting the graphics GPU automatically; testing HIP7 D3D12 texture and its native HIP kernel…";
+            try
+            {
+                var (exit, raw) = await _backend.RunAsync(new[]
+                {
+                    "--neuralhub-gpu-interop-proton", proton,
+                    "--neuralhub-approve-gpu-interop",
+                });
+                if (exit != 0) throw new InvalidOperationException(raw);
+                using var result = JsonDocument.Parse(raw);
+                var passed = result.RootElement.GetProperty("gpu_interop_passed").GetBoolean();
+                var kernelPassed = result.RootElement.GetProperty("hip_kernel_execution_verified").GetBoolean();
+                var gpu = result.RootElement.TryGetProperty("gpu_arch", out var selectedGpu) &&
+                          selectedGpu.ValueKind == JsonValueKind.String
+                    ? selectedGpu.GetString() : "AMD GPU";
+                neuralHubSourceStatus.Text = passed && kernelPassed
+                    ? "The detected " + gpu + " GPU passed experimental imported-buffer texture " +
+                      "creation and HIP kernel launch/readback. This does NOT verify NeuralHub " +
+                      "model import, texture sampling or game rendering. Installation remains disabled."
+                    : "D3D12/HIP GPU prerequisites failed on the detected device. " +
+                      "NeuralHub 0.9 installation remains disabled.";
+            }
+            catch (Exception ex)
+            {
+                neuralHubSourceStatus.Text =
+                    "Experimental GPU bridge check did not pass: " + ex.Message;
+            }
+            finally
+            {
+                busy = false;
+                neuralHubInterop.IsEnabled = true;
+            }
+        };
+        neuralHubRestoreHip.Click += async (_, _) =>
+        {
+            if (busy || _backend is null) return;
+            busy = true;
+            neuralHubRestoreHip.IsEnabled = false;
+            neuralHubSourceStatus.Text = "Restoring the isolated Proton NeuralHub configuration…";
+            try
+            {
+                var (exit, raw) = await _backend.RunAsync(new[] { "--neuralhub-lab-hip-restore" });
+                if (exit != 0) throw new InvalidOperationException(raw);
+                using var result = JsonDocument.Parse(raw);
+                if (!result.RootElement.GetProperty("restored").GetBoolean())
+                    throw new InvalidOperationException("NeuralHub HIP recovery did not confirm restoration.");
+                neuralHubSourceStatus.Text =
+                    "The original global NeuralHub settings have been restored in the isolated " +
+                    "Proton test prefix. Game files and your Steam prefix remain unchanged.";
+            }
+            catch (Exception ex)
+            {
+                neuralHubSourceStatus.Text =
+                    "Isolated HIP recovery was not performed. The recovery journal is preserved: " +
+                    ex.Message;
+            }
+            finally
+            {
+                busy = false;
+                neuralHubRestoreHip.IsEnabled = true;
+            }
+        };
+        neuralHubLabImport.Click += async (_, _) =>
+        {
+            if (busy || _backend is null) return;
+            busy = true;
+            neuralHubOfficial.IsEnabled = false;
+            neuralHubLabImport.IsEnabled = false;
+            neuralHubSource.IsEnabled = false;
+            neuralHubSourceStatus.Text = "Checking the isolated NeuralHub Proton environment for an installed host…";
+            try
+            {
+                var (exit, raw) = await _backend.RunAsync(new[] { "--neuralhub-lab-import" });
+                if (exit != 0) throw new InvalidOperationException(raw);
+                using var result = JsonDocument.Parse(raw);
+                if (!result.RootElement.GetProperty("prepared").GetBoolean() ||
+                    result.RootElement.GetProperty("installable").GetBoolean())
+                    throw new InvalidOperationException("NeuralHub host import has no safe receipt.");
+                neuralHubSourceStatus.Text =
+                    "The existing isolated Proton-installed host is staged in the private cache. " +
+                    "The game's files remain unchanged. Version and GPU compatibility still need validation.";
+            }
+            catch (Exception ex)
+            {
+                neuralHubSourceStatus.Text =
+                    "No usable original NeuralHub host was found in the isolated Proton environment. " +
+                    ex.Message;
+            }
+            finally
+            {
+                busy = false;
+                neuralHubOfficial.IsEnabled = true;
+                neuralHubLabImport.IsEnabled = true;
+                neuralHubSource.IsEnabled = true;
+            }
+        };
+        neuralHubSource.Click += async (_, _) =>
+        {
+            if (busy || _backend is null) return;
+            var selected = await PickFileAsync(
+                "Select original NeuralHub_v0.9.0_setup.exe or neuralhub_host.dll",
+                new FilePickerFileType("NeuralHub setup or host") {
+                    Patterns = new[] { "NeuralHub_v0.9.0_setup.exe", "neuralhub_host.dll" }
+                });
+            if (string.IsNullOrWhiteSpace(selected)) return;
+            busy = true;
+            neuralHubSource.IsEnabled = false;
+            neuralHubSourceStatus.Text = "Checking the host and preparing its original files…";
+            try
+            {
+                var (exit, raw) = await _backend.RunAsync(
+                    new[] { "--neuralhub-host-prepare", selected });
+                if (exit != 0) throw new InvalidOperationException(raw);
+                using var result = JsonDocument.Parse(raw);
+                if (!result.RootElement.GetProperty("prepared").GetBoolean() ||
+                    result.RootElement.GetProperty("installable").GetBoolean())
+                    throw new InvalidOperationException("NeuralHub source preparation did not return a safe receipt.");
+                var sourceKind = result.RootElement.GetProperty("source_kind").GetString();
+                neuralHubSourceStatus.Text =
+                    (sourceKind == "original_setup_executable"
+                     ? "Your original NeuralHub setup is staged intact, without being executed. "
+                     : "Your existing NeuralHub host and companion files are staged. ") +
+                    "Local checksums do not verify official provenance. No game files changed. " +
+                    "Installation remains unavailable until Linux GPU compatibility is validated.";
+            }
+            catch (Exception ex)
+            {
+                neuralHubSourceStatus.Text = "Source preparation stopped: " + ex.Message;
+            }
+            finally
+            {
+                busy = false;
+                neuralHubSource.IsEnabled = true;
+            }
+        };
+        void UpdateNeuralHubView()
+        {
+            var is09 = neuralVersionPicker.SelectedItem as string == "0.9.0";
+            neuralHubCard.IsVisible = is09;
+            neuralHubAdvancedExpander.IsVisible = is09;
+            neuralHubReadiness.IsVisible = is09;
+            neural08Notice.IsVisible = !is09;
+            neuralHubModelAuto.IsVisible = is09;
+            neuralHubModelLocal.IsVisible = is09;
+            neuralHubOfficial.IsVisible = is09;
+            neuralHubLabConsent.IsVisible = is09;
+            neuralHubRunSetup.IsVisible = is09;
+            neuralHubLabImport.IsVisible = is09;
+            neuralHubRestoreHip.IsVisible = is09;
+            neuralHubInteropConsent.IsVisible = is09;
+            neuralHubInterop.IsVisible = is09;
+            neuralHubSource.IsVisible = is09;
+        }
+        neuralVersionPicker.SelectionChanged += (_, _) => UpdateNeuralHubView();
+        legacyPicker.SelectionChanged += (_, _) =>
+        {
+            if (syncingInstalledRuntime) return;
+            if (legacyPicker.SelectedItem is string choice &&
+                runtimeByHost.TryGetValue(Host(), out var allowed) &&
+                allowed.Contains(choice))
+                runtimePicker.SelectedItem = choice;
+        };
+        nativeRuntime.Click += (_, _) =>
+        {
+            if (busy || !catalogLoaded || !NativeAvailable()) return;
+            runtimePicker.SelectedItem = "lmxxf";
+        };
+        latestLegacy.Click += (_, _) =>
+        {
+            if (busy || !catalogLoaded ||
+                !runtimeByHost.TryGetValue(Host(), out var allowed) ||
+                !allowed.Contains("latest")) return;
+            runtimePicker.SelectedItem = "latest";
+        };
         runtimePicker.SelectionChanged += async (_, _) =>
         {
-            if (catalogLoaded && !syncingInstalledRuntime) await Check();
+            if (!catalogLoaded || syncingInstalledRuntime) return;
+            syncingInstalledRuntime = true;
+            try
+            {
+                legacyPicker.SelectedItem = Runtime() == "lmxxf" ? null : Runtime();
+            }
+            finally { syncingInstalledRuntime = false; }
+            await Check();
         };
-        replaceAddonNow.Click += async (_, _) => await RunInstall(approveReplacement: true);
+        UpdateNeuralHubView();
         uninstall.Click += async (_, _) =>
         {
             if (busy || !bridgeInstalled) return;
@@ -2724,7 +3629,6 @@ public sealed class MainWindow : Window
                 feedback.Text = "AMDNR Linux bridge and " + removed.Count +
                     " managed components removed. Earlier installations remain only " +
                     "in recovery snapshots. Remove the old wrapper from Steam launch options.";
-                steamPanel.IsVisible = false;
                 await Check();
                 await LoadOptionalAddons();
             }
@@ -2772,7 +3676,6 @@ public sealed class MainWindow : Window
                     : "Force removal completed. Managed components removed: " +
                       removed.Count + ". Modified files and prior AMDNR installations were " +
                       "retained in recovery snapshots. Remove the bridge Steam launch option manually.";
-                steamPanel.IsVisible = false;
                 await Check();
                 await LoadOptionalAddons();
             }
@@ -2796,7 +3699,10 @@ public sealed class MainWindow : Window
         replaceApproval.IsCheckedChanged += (_, _) => Buttons();
         backupModifiedApproval.IsCheckedChanged += (_, _) => Buttons();
         refresh.Click += async (_, _) => { await Check(); await LoadOptionalAddons(); };
-        reviewOptions.Click += async (_, _) => await PreviewSteam(current.Text ?? "");
+        reviewOptions.Click += async (_, _) => await PreviewSteam();
+        var reviewManual = Button("REVIEW EDITED OPTIONS");
+        steamPanel.Children.Add(reviewManual);
+        reviewManual.Click += async (_, _) => await PreviewSteam(current.Text ?? "");
         copy.Click += async (_, _) =>
         {
             if (!string.IsNullOrWhiteSpace(finalText))
@@ -2804,6 +3710,37 @@ public sealed class MainWindow : Window
         };
         _ = LoadHosts();
         _ = LoadOptionalAddons();
+        _ = PreviewSteam();
+        _ = RefreshNeuralReadiness();
+
+        async Task RefreshNeuralReadiness()
+        {
+            if (_backend is null) return;
+            try
+            {
+                var (exit, raw) = await _backend.RunAsync(
+                    new[] { "--neuralhub-readiness-json" });
+                if (exit != 0) throw new InvalidOperationException(raw);
+                using var result = JsonDocument.Parse(raw);
+                var report = result.RootElement;
+                if (report.GetProperty("installable").GetBoolean() ||
+                    !report.GetProperty("read_only").GetBoolean())
+                    throw new InvalidOperationException("Unexpected unsafe readiness response.");
+                bool Verified(string key) => report.GetProperty(key).GetBoolean();
+                neuralHubReadiness.Text =
+                    "Official setup: " + (Verified("official_setup_verified") ? "verified" : "missing") +
+                    " · host: " + (Verified("staged_host_available") ? "staged" : "missing") +
+                    "\nImported NR model: " + (Verified("vendor_model_import_verified") ?
+                        "verified" : "not verified") +
+                    " · HIP7 package: " +
+                    (Verified("experimental_hip7_package_verified") ? "verified files" : "missing") +
+                    "\nIn-game NeuralHub rendering: NOT VERIFIED (installation blocked).";
+            }
+            catch (Exception ex)
+            {
+                neuralHubReadiness.Text = "NeuralHub readiness unavailable: " + ex.Message;
+            }
+        }
     }
 
 
@@ -3542,16 +4479,23 @@ public sealed class MainWindow : Window
         var preparation = new StackPanel { Spacing = 10 };
         preparation.Children.Add(Text("2   PREPARE DEPENDENCIES", 13, AccentBrush, FontWeight.Bold));
         preparation.Children.Add(Text("AMDNR 0.3.5.8.29 · select native lmxxf or Daniel up to 0.6.0. " +
-            "NeuralHub / Daniel 0.8 is excluded. Each runtime has a separate prepared package.",
+            "The latest choice selects the newest verified, host-compatible Daniel release. NeuralHub 0.8/0.9 still require a separately validated host strategy.",
             13, ForegroundBrush));
         var runtimeChoices = new ComboBox
         {
-            ItemsSource = new[] { "lmxxf", "0.6.0", "0.5.1", "0.5.0", "0.4.3", "0.4.1", "0.4.0" },
+            ItemsSource = new[] { "lmxxf", "latest", "0.6.0", "0.5.1", "0.5.0", "0.4.3", "0.4.1", "0.4.0" },
             SelectedIndex = 0,
             MinWidth = 250,
             HorizontalAlignment = HorizontalAlignment.Stretch,
         };
         preparation.Children.Add(runtimeChoices);
+        var experimentalHip7Advanced = new CheckBox
+        {
+            Content = "Experimental HIP 7 bridge: compile additional Wine/ROCm forwards " +
+                      "locally for compatibility research (no NeuralHub 0.8/0.9 guarantee).",
+            IsChecked = false, Foreground = ForegroundBrush,
+        };
+        preparation.Children.Add(experimentalHip7Advanced);
         string SelectedBridgeRuntime() => runtimeChoices.SelectedItem as string ?? "lmxxf";
         preparation.Children.Add(Text(
             "Choose a native x64 Microsoft compiler from software you own. " +
@@ -3799,7 +4743,9 @@ public sealed class MainWindow : Window
             try
             {
                 var (exit, raw) = await _backend.RunAsync(
-                    new[] { "--bridge-status-json", "--bridge-runtime", SelectedBridgeRuntime(), "--exe", selection });
+                    new List<string> { "--bridge-status-json", "--bridge-runtime", SelectedBridgeRuntime(), "--exe", selection }
+                        .Concat(experimentalHip7Advanced.IsChecked == true
+                            ? new[] { "--bridge-experimental-hip7" } : Array.Empty<string>()).ToArray());
                 if (exit != 0) throw new InvalidOperationException(raw);
                 using var result = JsonDocument.Parse(raw);
                 var state = result.RootElement;
@@ -3860,6 +4806,13 @@ public sealed class MainWindow : Window
                 var amd = root.GetProperty("amd_gpu_detected").GetBoolean();
                 var kfd = root.GetProperty("kfd_present").GetBoolean();
                 var render = root.GetProperty("render_nodes_present").GetBoolean();
+                var kfdAccess = root.GetProperty("kfd_accessible").GetBoolean();
+                var preflight = root.GetProperty("proton_preflight");
+                var preflightStatus = preflight.GetProperty("status").GetString() ?? "unknown";
+                var preflightBlockers = preflight.GetProperty("blockers").EnumerateArray()
+                    .Select(x => x.GetString() ?? "").Where(x => x.Length > 0).ToArray();
+                var preflightWarnings = preflight.GetProperty("warnings").EnumerateArray()
+                    .Select(x => x.GetString() ?? "").Where(x => x.Length > 0).ToArray();
                 var versions = root.GetProperty("proton_installations").EnumerateArray()
                     .Select(x => x.GetString() ?? "").Take(6).ToArray();
                 var candidates = root.GetProperty("compiler_candidates").EnumerateArray()
@@ -3882,11 +4835,14 @@ public sealed class MainWindow : Window
                 copySystemCommand.IsVisible = missingSystem.Length > 0 &&
                     suggestedSystemCommand.Length > 0;
                 hostInfo.Text = $"AMD GPU: {(amd ? "detected" : "not detected")} · " +
-                    $"/dev/kfd: {(kfd ? "present" : "missing")} · " +
+                    $"/dev/kfd: {(kfd ? (kfdAccess ? "accessible" : "permission denied") : "missing")} · " +
                     $"GPU render node: {(render ? "present" : "missing")}\n" +
                     $"Proton installs (not active versions): {(versions.Length == 0 ? "not found" : string.Join(", ", versions))}\n" +
                     $"Local x64 compiler candidates: {candidates.Length} " +
-                    "(PE architecture checked; publisher unverified).";
+                    "(PE architecture checked; publisher unverified)." +
+                    "\nBridge preflight: " + preflightStatus +
+                    (preflightBlockers.Length == 0 ? "" : "\nBLOCKERS: " + string.Join(" | ", preflightBlockers)) +
+                    (preflightWarnings.Length == 0 ? "" : "\nNOT VERIFIED: " + string.Join(" | ", preflightWarnings));
                 compilerChoices.IsVisible = candidates.Length > 0;
                 compilerChoices.ItemsSource = candidates;
                 if (candidates.Length > 0 && string.IsNullOrWhiteSpace(compilerPath.Text))
@@ -3901,6 +4857,10 @@ public sealed class MainWindow : Window
         }
 
         runtimeChoices.SelectionChanged += async (_, _) =>
+        {
+            if (_backend is not null) await CheckStatusAsync();
+        };
+        experimentalHip7Advanced.IsCheckedChanged += async (_, _) =>
         {
             if (_backend is not null) await CheckStatusAsync();
         };
@@ -3930,8 +4890,11 @@ public sealed class MainWindow : Window
                 "ROCm assets and shader compiler. Game and Steam settings remain unchanged…";
             try
             {
-                var (exit, output) = await _backend.RunAsync(
-                    new[] { "--bridge-prepare", compiler, "--bridge-runtime", SelectedBridgeRuntime() });
+                var prepArgs = new List<string>
+                { "--bridge-prepare", compiler, "--bridge-runtime", SelectedBridgeRuntime() };
+                if (experimentalHip7Advanced.IsChecked == true)
+                    prepArgs.Add("--bridge-experimental-hip7");
+                var (exit, output) = await _backend.RunAsync(prepArgs);
                 if (exit != 0) throw new InvalidOperationException(output);
                 prepareState.Text = "Bridge prepared and checked. Review the installation conflicts below.";
                 await CheckStatusAsync();
@@ -3959,6 +4922,8 @@ public sealed class MainWindow : Window
                     "--bridge-install", "--approve-bridge-install",
                     "--bridge-runtime", SelectedBridgeRuntime(), "--exe", selection
                 };
+                if (experimentalHip7Advanced.IsChecked == true)
+                    command.Add("--bridge-experimental-hip7");
                 if (blocked && replacementConsent.IsChecked == true)
                     command.Add("--bridge-backup-and-replace");
                 var (exit, output) = await _backend.RunAsync(command);

@@ -1,5 +1,122 @@
 # Avalonia launcher
 
+## Open genuine NeuralHub 0.9 manager and imported model store on Linux
+
+The Linux Avalonia Install page exposes **OPEN NEURALHUB 0.9 (ISOLATED PROTON)**
+and **OPEN NEURALHUB 0.9 MODEL STORE**, independently of the selected
+AMDNR runtime. The former uses the original manager installed in the
+`neuralhub09-webview-lab-v1` Proton prefix, with X11/XWayland presentation
+and a user-owned x64 Windows `cabinet.dll` — the combination that
+successfully displayed the genuine Tauri 2.11.6/WebView2 manager on Linux.
+The manager action requires explicit vendor-execution and Wine host-access
+consent. It auto-detects the previously used `~/Pobrane/cabinet.dll` when
+present, otherwise asks for the DLL; the existing backend verifies its
+PE architecture and required decompression exports. No Wine rebuild or
+system-wide overrides are involved. The process stays active until the user
+closes NeuralHub; the UI remains responsive.
+
+**Repeated white-window recovery:** The Avalonia **OPEN NEURALHUB 0.9**
+action passes `--neuralhub-fresh-webview-profile` before each manager
+launch. At the user's request the helper now **deletes only** the isolated
+`com.danielblnc.neuralhub/EBWebView` browser profile instead of backing
+it up. This also discards browser-local preferences and sessions.
+The helper validates the lab marker, rejects symlink redirection, and
+refuses cleanup while a NeuralHub/WebView2 process is running.
+It does not delete the vendor's distinct
+`Danielblnc/NeuralHub/data` model store, host DLL, or any game files.
+The standalone CLI remains opt-in: add
+`--neuralhub-fresh-webview-profile` to an existing manager command.
+
+**WebView2 graphics flag diagnostic (opt-in):** add
+`--neuralhub-host-webview-disable-gpu` to a terminal manager launch to
+append `--edge-webview-switches=--disable-gpu` *after* the real
+`neuralhub.exe` argument to Proton's `run` command. This tests a
+WebView2 host-command-line mechanism rather than the environment-variable
+mechanism that did not produce visible Chromium flags in the reported lab.
+Confirm with `/proc/<pid>/cmdline` that `msedgewebview2.exe` actually
+contains `--disable-gpu`: the vendor app or WebView2 may ignore this
+option, and passing it is not proof of software rendering. No vendor
+binary, Wine runner, model files or game prefix are changed.
+
+On 2026-12-01, the terminal manager launch with both a fresh browser
+profile and `--neuralhub-host-webview-disable-gpu` rendered the authentic
+NeuralHub 0.9 UI. Running WebView2 processes showed `--disable-gpu`
+and `--disable-gpu-compositing`, confirming the host-switch path was
+applied. The Avalonia **OPEN NEURALHUB 0.9** button now includes this
+switch along with the fresh-profile cleanup (no backup). The exact
+independent cause of the earlier white windows remains unproven;
+confirm the Avalonia path by testing it after updating the branch.
+This changes the WebView2 GUI graphics path only, not the AMD HIP7
+compute bridge or in-game neural rendering status.
+
+The model-store shortcut opens only the existing
+`~/.cache/amdnr-linux/neuralhub09-webview-lab-v1/compatdata/pfx/drive_c/users/steamuser/AppData/Local/Danielblnc/NeuralHub/data`
+directory; it does not fabricate a model index, change model contents,
+or automatically copy them to any game.
+
+On 2026-12-01 a user confirmed the official 0.9 manager had imported
+user-owned `nvngx_dlssnr.dll` version `310.9.16.0`, created the
+publisher's `data/index.ini` with `Models=HT, CC`, and copied the
+source into the vendor store under its SHA-256 filename. The copied DLL
+and original file both hashed
+`2bc19bc09a7b89dd44f73e2ac0108fcc586e2154bdd0830f242f4f040e28789f`.
+**Shared AMDNR host + separate compute runtimes (2026-12-01):**
+The game setup page now separates the real dependencies instead of
+mistaking the AMDNR host for legacy Daniel:
+
+- **AMDNR / OptiScaler, shared host (full-width top):** the reviewed
+  AMDNR host version, installed-version status, Linux bridge preparation,
+  update/rollback/removal, and native **lmxxf** selection. The bridge
+  controls continue to operate on an explicit compatible host/runtime
+  pair; moving a control does not magically validate NeuralHub
+  integration with the existing bridge.
+- **Legacy Daniel (left):** only versioned Daniel pass-DLL runtimes through
+  0.6.0; `lmxxf` is *not* labeled as legacy Daniel or NeuralHub. The
+  separate **latest reviewed legacy** shortcut retains the original
+  host-compatible resolution policy.
+- **NeuralHub (right):** 0.8.0 and 0.9.0. Version 0.9.0 keeps consented
+  original manager execution, model verification, reversible isolated
+  HIP settings, and Advanced diagnostics. It remains **non-installable
+  into games**, pending verified GPU/model/texture interoperation.
+- **Shared Steam launch options:** a read-only current/proposed view is
+  loaded when opening the game page, even before installation.
+  An *exact* matching AMDNR wrapper already in Steam options is
+  recognized as already configured and never removed/repeated. Unknown
+  wrappers and unsupported launch-flag syntax still require manual
+  review. The proposed copy option is disabled until the reviewed
+  bridge is installed. No speculative NeuralHub Steam command is
+  generated by the legacy wrapper composer.
+- **Shared add-ons:** verified per-game optional components remain
+  available independently of native lmxxf, legacy Daniel, and
+  NeuralHub. Their managed-file ownership, backup and conflict checks
+  remain unchanged. Core `*-Runtime.zip` archives are classified as
+  runtime assets, *not* optional add-ons. The independent add-on action
+  never installs the legacy bridge or claims NeuralHub GPU rendering
+  has been validated.
+
+**Controlled model/config automation:** The Linux readiness report now
+checks the *original vendor-generated* `data/index.ini` and verifies
+the entire imported `nr-<sha256>.dll` against its declared SHA-256,
+file name, models and file version. This is read-only and skips unnecessary
+model downloads or imports when the vendor's existing data is valid.
+The NeuralHub 0.9 **VERIFY MODEL + CONFIGURE HIP** action
+requires a separate explicit configuration approval. It first verifies
+the vendor index and imported DLL, then uses the existing journaled,
+reversible `[Compute] Backend=HIP` editor in the isolated Proton
+prefix's `Danielblnc/NeuralHub/settings.ini`. It never rewrites the
+vendor's model index or invents a model path. It leaves game-local
+`neuralhub.ini`, installed games, Steam prefixes and Daniel 0.6
+unchanged; no proprietary NVIDIA model is silently downloaded.
+A previously created HIP recovery journal is preserved, rather than
+overwritten. The official manager remains responsible for importing
+user-owned NR DLLs, and real model weights are extracted on first
+in-game use.
+
+**The publisher states neural weights are extracted on first game start**:
+this verified import is not a GPU execution or neural-rendered-frame test.
+Working Daniel 0.6 installations and game folders are not changed by
+either of these launcher controls.
+
 > **Community ROCm bridge (experimental):** The optional **Experimental Linux ROCm Bridge**
 > screen can now download and verify AMDNR-Linux v0.3.7 by hassanm0301 and
 > invoke its original GPL setup/installation scripts after separate approvals.
@@ -353,6 +470,293 @@ release archive or any system files, bypass verification or alter other ROCm
 packages. An unexpected upstream script fails closed instead of being patched.
 This versioned adapter must be re-reviewed for any later upstream bridge version.
 End-to-end GPU/Proton compatibility is still unverified.
+
+## Proton bridge preflight and safe test procedure
+
+The **Advanced Bridge Diagnostics** page and
+`python3 Launcher/Avalonia/amdnr_launcher.py --bridge-discover-json --exe "/path/to/game.exe"`
+now include `proton_preflight`:
+
+- `blocked`: a local prerequisite is missing (AMD DRM GPU, accessible
+  `/dev/kfd`, GPU render node, or a candidate native x64 `d3dcompiler_47.dll`).
+  Fix these issues **before** preparing/installing the experimental bridge.
+- `needs_runtime_test`: local prerequisites were detected, but this is **not**
+  a pass. Confirm the game's actual Wine 11-based Proton runner, then test
+  runtime initialization, image output and rollback on your own hardware.
+- The check is read-only. Proton installations are enumerated, but the
+  actual per-game Proton selection cannot be inferred from these names.
+- A Steam `WINEDLLOVERRIDES` entry for `dxgi` with no verified managed
+  AMDNR record is **not silently removed**. The preview requires manual
+  review because that override may belong to another mod.
+
+To run offline regression tests before making changes to a game:
+
+```bash
+python3 -m unittest discover -s Launcher/Avalonia/tests -p 'test_*.py'
+dotnet build Launcher/Avalonia/Amdnr.Avalonia.csproj -c Release
+```
+
+For hardware testing, start with a disposable/offline single-player game
+directory and copy the reviewed Steam launch-option preview only after
+checking each override. Preserve game backups and the Proton prefix. Confirm
+that uninstall restores all managed files and that the game still launches
+without the wrapper. Do not treat successful staging, an accessible ROCm
+device, or a positive `proton_preflight` as proof of neural rendering.
+
+**NeuralHub 0.8/0.9 is not enabled by these changes.** The current reviewed
+v0.3.7 community bridge lacks required HIP APIs and Windows AMD D3D12
+extension behavior, so neither installing its Windows files nor changing
+a Proton flag makes it usable. Use a reviewed legacy Daniel build or lmxxf
+on a host that actually provides that runtime; those still require
+per-game GPU/Proton verification.
+
+### NeuralHub 0.9 Subnautica 2 experimental readiness (read-only)
+
+NeuralHub 0.9 is **not** the Daniel 0.6 three-DLL runtime: its
+publisher distributes an independent Windows setup executable and
+currently documents Windows 11, with Linux support planned. Its
+license also restricts redistribution and modification. Even though
+our AMDNR HIP7 bridge + patched vkd3d-proton have passed bidirectional
+D3D12/HIP **buffer** tests on RX 6900 XT under Proton-Wineland,
+those tests do **not** establish that NeuralHub 0.9 itself works.
+
+The safe first step on an already-modded game is the **read-only**
+0.9 preflight, which inventories the exact existing managed AMDNR
+installation, hooks, and separately prepared lmxxf HIP7 package.
+It never downloads, executes, unpacks, modifies, or installs a NeuralHub
+binary. No official installer is required for this step:
+
+```bash
+python3 Launcher/Avalonia/tools/neuralhub09_game_preflight.py \\
+  --exe "/mnt/Games/SteamLibrary/steamapps/common/Subnautica2/Subnautica2/Binaries/Win64/Subnautica2-Win64-Test.exe"
+```
+
+If the user independently obtains the publisher's official 0.9 installer,
+`--installer PATH` optionally reports its local SHA-256 and PE header.
+This is **not** a trusted signature or pinned publisher hash, and is
+never an authorization to run it in a real Steam prefix.
+The status remains `blocked_for_automatic_install` until a reviewed
+and legally permitted Proton integration and game-specific recovery path
+are implemented. Preserve modified `OptiScaler.ini` before any
+eventual managed removal. **Never** treat the prepared experimental
+lmxxf bridge package as if it were NeuralHub 0.9.
+
+### Proton cabinet.dll CreateDecompressor isolation
+
+The original 0.9 installer started and its parent returned zero in the
+disposable Proton-Wineland test, but its log reported
+`unimplemented function cabinet.dll.CreateDecompressor, aborting`.
+That is an **installer compatibility failure**, not success. The
+installer smoke now explicitly detects unimplemented Wine APIs even
+when a parent process exits successfully.
+
+Without rerunning the setup, isolate the Windows Compression API using
+a small locally compiled MinGW guest test. First check whether the
+`cabinet.dll` export is present **without invoking it**:
+
+```bash
+python3 Launcher/Avalonia/tools/proton_cabinet_compression_probe.py \\
+  --proton "$HOME/.steam/root/compatibilitytools.d/Proton-Wineland Latest/proton"
+```
+
+If export probing succeeds, **optionally** add `--call-api` to call
+`CreateDecompressor` with the MSZIP compression algorithm and immediately
+close the handle if created. An unimplemented Wine stub may abort the
+guest process; the script captures this failure as a JSON diagnostic.
+Both modes compile into a temporary directory, use independent disposable
+Proton compatdata, and do not load NeuralHub or write to the real game
+or installed Proton. No native replacement DLL is copied.
+
+An exported symbol is not enough: only a successful `--call-api` test
+shows that this isolated entry point can create a decompressor. It does
+not prove the full NeuralHub installer or GPU code can run.
+
+### Compare Proton runners for genuine Windows Compression API behavior
+
+A Wine build that exports `CreateDecompressor` may still only
+provide an incomplete stub: recent Wine source includes placeholder
+compression handlers. To avoid false positives, the optional
+`--roundtrip` stage uses the Windows Compression API in buffer mode
+to compress a repeated 4096-byte pattern with MSZIP (algorithm 2),
+requires the output to be **smaller** than input, then invokes
+`Decompress` and verifies the original bytes. This detects stub
+implementations that merely copy inputs. The guest produces a
+temporary marker file because Proton may not forward guest stdout.
+
+Use separately for any installed runner:
+
+```bash
+python3 Launcher/Avalonia/tools/proton_cabinet_compression_probe.py \\
+  --proton "$HOME/.local/share/Steam/compatibilitytools.d/GE-Proton11-13/proton" \\
+  --roundtrip
+```
+
+The test uses temporary compatdata and never starts NeuralHub or
+modifies installed Proton/game files. A successful roundtrip proves
+only this Compression API behavior, not installer or neural rendering
+compatibility.
+
+### NeuralHub 0.9 retained-prefix WebView2 experiment
+
+The first original NeuralHub 0.9 setup smoke exited zero but emitted an
+unimplemented `cabinet.dll.CreateDecompressor` failure from a Wine
+process. Separate x64 PE probes confirmed this export is missing in
+Wineland and GE-Proton11-13 (as well as CachyOS 11 and Valve Proton 11).
+This is a genuine missing API, but the setup's WebView2 child processes
+might be affected while the main installation completed independently.
+
+Wine bug #58921 reports a WebView2 rendering workaround: set Windows
+version to **win8 only for `msedgewebview2.exe`**, leaving the hosting
+application's Windows version alone. This is separate from changing the
+whole prefix to Windows 8 and does not repair the missing compression
+API. Sources: https://bugs.winehq.org/show_bug.cgi?id=58921 and
+https://github.com/MicrosoftEdge/WebView2Feedback/discussions/5756
+
+The **persistent** opt-in lab below keeps the original unmodified
+installer, independent Proton prefix, logs and installed-file inventory
+under `~/.cache/amdnr-linux/neuralhub09-webview-lab-v1/`. It does not
+change any real game files, installed Proton runners or Steam prefixes.
+The installer is hash-checked against the user's separately inventoried
+local file, **not** authenticated to the publisher.
+
+Preview first (does not launch vendor code):
+
+```bash
+python3 Launcher/Avalonia/tools/neuralhub09_persistent_proton_lab.py \\
+  --phase preview \\
+  --installer "/home/forgottensin/Pobrane/NeuralHub_v0.9.0_setup.exe" \\
+  --proton "$HOME/.steam/root/compatibilitytools.d/Proton-Wineland Latest/proton"
+```
+
+With explicit user consent, add `--phase install
+--approve-vendor-execution --acknowledge-host-access`.
+This first invokes `reg.exe` in the *lab prefix* to set Wine's
+`HKCU\Software\Wine\AppDefaults\msedgewebview2.exe` Version to
+`win8`, verifies it, then runs the **original** installer and preserves
+the prefix for inspection. The test's process output is retained only
+inside its lab; it may contain local paths. Never choose your actual
+game folder in the installer UI.
+
+After setup exits:
+
+```bash
+python3 Launcher/Avalonia/tools/neuralhub09_persistent_proton_lab.py \\
+  --phase inspect
+```
+
+Look at reported installation files and the log before concluding
+whether NeuralHub was installed or WebView2 initialized. An installer
+parent exit code of zero is not proof of success. The code **does not**
+automatically write global NeuralHub `[Compute] Backend=HIP`,
+run the manager against an existing game, or enable unsupported GPUs.
+
+**Security limitation:** Wine is not a security sandbox and may access
+host files through Z: or other mappings, despite the separate prefix.
+Run only with trusted vendor binaries and user consent; never as root.
+Persistent lab files are left in the named cache directory for user
+inspection and deliberate cleanup; no background tasks are scheduled.
+
+### NeuralHub 0.9 original Windows installer: isolated Proton smoke test
+
+After the read-only NeuralHub 0.9 preflight, a separate experimental
+tool can **preview** or, only with two explicit flags, run the **original
+unmodified** installer under Proton with an independent, temporary
+compatdata prefix. It never uses the real game's prefix or installs
+anything in the Subnautica 2 game folder. The initial local SHA-256
+`a8923446226db558c1c4662e0308b37ec9bf17f0c89a6fd70703e0b67f4d8df4`
+is an exact-match check against the user's preflighted installer,
+**not an authenticated publisher checksum**. Different downloads are
+refused pending separate review.
+
+**Important:** Wine is not a security sandbox. The installer may access
+other host user files via Wine's mapped drives even when HOME and the
+prefix are temporary. Running vendor code has broader risks than a
+read-only inspection. Save work before experiments, do not run as root,
+do not connect it to live Steam game files, and do not enter credentials
+or select a real game location inside its GUI.
+
+Preview without running anything:
+
+```bash
+python3 Launcher/Avalonia/tools/neuralhub09_proton_installer_smoke.py \\
+  --installer "/home/forgottensin/Pobrane/NeuralHub_v0.9.0_setup.exe" \\
+  --proton "$HOME/.steam/root/compatibilitytools.d/Proton-Wineland Latest/proton"
+```
+
+With informed user consent, append `--execute --acknowledge-host-access`
+to launch the original setup GUI in the disposable prefix. The process
+has a 180-second default timeout (`--timeout` accepts 30–600 seconds),
+and no installed files or prefix are kept afterward. The result only
+proves whether the *installer* launches and exits in Proton: a successful
+exit does NOT establish any NeuralHub GPU/kernel/texture compatibility.
+This is not the final automatic game installation integration.
+
+### Simplified Linux runtime selection
+
+The game screen now lists newer Daniel NeuralHub 0.8.0 and 0.9.0
+releases for visibility. They are **not installable**: the launcher
+shows a short compatibility message and keeps installation controls
+disabled rather than copying Windows-only files and reporting success.
+Normal users can choose a supported Daniel 0.4–0.6 or lmxxf runtime;
+the launcher automatically prepares its reviewed Linux bridge, installs
+it with existing approval/backup rules, and provides Steam launch-option
+instructions. It does not expose experimental HIP/ROCm toggles in the
+normal install flow.
+
+Newer runtime versions can become installable only when a reviewed
+Linux backend, exact release checksums, staging recipe, and required
+runtime integrations are added to the host/runtime registry. Detecting
+newer downloads alone must **never** grant compatibility or permit
+unverified Windows DLL injection. The optional HIP7 native build
+remains in Advanced for developers, not part of standard installation.
+
+### Launcher-managed experimental HIP 7 compatibility build
+
+The Linux launcher exposes a separate, **off by default** experimental HIP 7
+checkbox on the Advanced Bridge preparation page. The normal game install
+flow keeps the reviewed runtime setup automatic. With
+normal Prepare approval, the launcher itself applies the reviewed seven-function
+HIP generator extension, builds both Wine PE and native Unix halves using the
+upstream `linux/build.sh`, verifies PE/ELF headers, and updates only the **isolated
+prepared-source copy's** local binary checksum manifest. It then invokes the
+already-reviewed upstream staging manager. The original verified release cache,
+upstream GitHub repository, system ROCm libraries, Steam settings, and Windows
+launcher sources are not changed by the feature.
+
+Reviewed packages and experimental packages use separate cache directories:
+`package-amdnr-<host>-<runtime>` for reviewed builds and
+`package-amdnr-<host>-<runtime>-experimental-hip7` for local HIP7 builds.
+Preparing one does **not** delete or overwrite the other. The Advanced page
+uses the selected variant for its status and explicitly approved install.
+
+Inspect a locally compiled experimental package without installing anything:
+
+```bash
+python3 Launcher/Avalonia/amdnr_launcher.py --bridge-status-json \
+  --bridge-runtime lmxxf --bridge-host-version 0.3.5.8.29 \
+  --bridge-experimental-hip7
+```
+
+This advanced build requires a locally configured ROCm SDK (matching upstream
+HIP 7 headers), Wine 11 build headers/tools (`winegcc` and `winebuild`),
+MinGW, Vulkan headers, a C compiler and Python 3.12+ with the upstream
+preparation dependencies. A missing tool fails preparation without installing
+game files. The reviewed 0.3.7 bridge binaries are preserved when compilation
+fails. The experimental build is installed only through the usual separate
+game-install approval.
+
+The same opt-in flow is available as:
+
+```bash
+python3 Launcher/Avalonia/amdnr_launcher.py --bridge-prepare "/path/to/d3dcompiler_47.dll" \
+  --bridge-host-version 0.3.5.8.29 --bridge-runtime lmxxf --bridge-experimental-hip7
+```
+
+**Important:** this adds *HIP entrypoint forwarding*, not NeuralHub's missing
+Windows AMD D3D12 driver extension. It does not install Daniel 0.8/0.9,
+validate dynamic symbol resolution on a specific ROCm version, or demonstrate
+neural inference. Treat it as experimental bridge groundwork, not a fully
+compatible NeuralHub release.
 
 ## Experimental AMDNR-Linux ROCm bridge
 
@@ -989,3 +1393,171 @@ Complete end-to-end 0.8.0 support therefore requires a genuinely working
 Linux HIP/D3D12 bridge and real GPU validation, not just copying ZIP files.
 The launcher reports this blocker for the selected version without changing
 the game's files. Runtime availability is distinct from file installation.
+
+
+### Standalone Wine HIP smoke test (no game installation)
+
+After successful launcher-managed `--bridge-experimental-hip7` preparation,
+use the optional test below to verify **Windows PE -> Wine Unix-call -> Linux
+HIP -> GPU**. It compiles a tiny Windows executable with `winegcc` and runs it
+in a new disposable Wine prefix; it never edits games, Steam settings or an
+existing Proton prefix. Use a Wine 11 host when available, since the bridge's
+Unix-call interface has not been validated with older Wine. Wine/ROCm failures
+are reported instead of declaring the compatibility work complete.
+
+```bash
+python3 Launcher/Avalonia/tools/hip7_wine_smoke.py \
+  --package "$HOME/.cache/amdnr-linux/community-bridge/0.3.7/package-amdnr-0.3.5.8.29-lmxxf-experimental-hip7"
+```
+
+To test the **actual Proton-Wineland runner** without touching existing Steam
+compatdata, pass its script path:
+
+```bash
+python3 Launcher/Avalonia/tools/hip7_wine_smoke.py \\
+  --package "$HOME/.cache/amdnr-linux/community-bridge/0.3.7/package-amdnr-0.3.5.8.29-lmxxf-experimental-hip7" \\
+  --proton "$HOME/.steam/root/compatibilitytools.d/Proton-Wineland Latest/proton"
+```
+
+The Proton mode invokes `proton run` with private
+`STEAM_COMPAT_DATA_PATH`, `WINEPREFIX`, home and cache directories, and
+`SteamAppId=0`. It keeps the HIP DLL beside the test PE and appends the
+private ROCm library directory. Because Proton can suppress guest stdout,
+the test executable writes `hip7-smoke-pass.txt` beside itself **only after**
+successful GPU memory round-trip verification. The Python harness requires
+this marker plus exit code zero to report `passed: true`, so a zero exit
+code or PE/ROCm library load alone cannot produce a false pass. The specific Proton runner may need Steam
+runtime facilities unavailable outside Steam; failure does not invalidate
+the already passed system Wine 11 test. Do not select an existing game prefix.
+
+To isolate the **D3D12 shared-buffer export** stage under Proton-Wineland,
+run the new opt-in diagnostic in a disposable prefix:
+
+```bash
+python3 Launcher/Avalonia/tools/proton_d3d12_hip_probe.py \\
+  --proton "$HOME/.steam/root/compatibilitytools.d/Proton-Wineland Latest/proton"
+```
+
+This first mode compiles a minimal Windows D3D12 PE, creates a 64 KiB
+committed shared buffer and calls `ID3D12Device::CreateSharedHandle`.
+The final JSON `stage` identifies where it fails even if the Proton
+runner redirects Windows stdout. When sharing the committed resource
+returns no usable handle, the test independently tries a shared D3D12
+heap (no HIP import) and returns its HRESULT and handle alongside the
+resource result in `shared_handle_details`. This distinguishes an
+all-sharing failure from a committed-resource-specific limitation. A
+usable heap handle does **not** make the resource test pass or enable
+the optional resource import path automatically. The C probe requires Wine's D3D12
+headers (`d3d12.h`) for `winegcc` and can fail to compile on hosts
+without those headers. That is a tooling failure, not proof of a GPU
+interop failure.
+
+**Diagnostic comparison with the already prepared AMDNR v0.3.7 private
+vkd3d-proton pair:** if Proton-Wineland's system D3D12
+`CreateSharedHandle` returns a null handle or `E_NOTIMPL`, first try
+the *same* command with `--package` pointing to the verified
+experimental-HIP7 package. This temporarily copies that package's
+`d3d12.dll` and `d3d12core.dll` **beside the disposable test PE** and
+selects native DLL loading through `WINEDLLOVERRIDES`. It does not
+replace Proton's DLLs or write to any real game directory.
+The JSON `private_vkd3d_requested` and `private_vkd3d_load_log`
+fields identify the selected path and report Wine's actual DLL
+loading. A passing test requires a non-null shared-resource handle;
+a shared-heap handle alone does not count. This is a comparison of
+two vkd3d builds, *not* an actual HIP import, and it does not
+authorize installing the private pair into a real game.
+
+**Experimental follow-up only after shared-handle success:** append
+`--package <verified-experimental-HIP7-package> --import-hip` to check
+`hipImportExternalMemory`, `hipExternalMemoryGetMappedBuffer` and a
+HIP GPU-to-host readback on the imported buffer.
+
+After that stage succeeds on hardware, append **`--d3d12-readback`**
+*in addition to* `--import-hip`. This extra opt-in stage performs a
+D3D12 COPY-queue transfer from the HIP-written shared GPU buffer to a
+separate D3D12 readback allocation, waits on a D3D12 fence (10-second
+in-guest bound), maps the readback and checks the same 16 bytes.
+It reports `d3d12_readback_requested` and
+`D3D12 readback of HIP imported memory passed: 0` on success.
+After the HIP→D3D12 readback succeeds, an additional opt-in
+`--bidirectional` stage (requires **both** `--import-hip` and
+`--d3d12-readback`) writes a distinct 16-byte `0xa5` pattern into
+a D3D12 UPLOAD resource, copies it into the same shared GPU buffer
+on a D3D12 COPY queue, waits for completion on a D3D12 fence, then
+reads the imported GPU buffer through HIP and checks all 16 bytes.
+The final marker is `Bidirectional D3D12 HIP shared buffer passed: 0`.
+This establishes a sequential D3D12→HIP **buffer** data path, not
+general concurrent access/ownership rules, timeline external semaphores
+or NeuralHub texture/kernel rendering. The reverse-direction mode is
+off by default and creates no permanent Proton/game changes.
+
+The older `--import-hip`-only test remains unchanged. This test
+does **not** establish correct cross-API ownership transfer, external
+GPU semaphore synchronization, textured resources or NeuralHub
+rendering. An explicit `--d3d12-readback` without `--import-hip` is
+refused before compilation. This uses the private
+ROCm library and paired Wine Unix-call bridge, but **does not** verify
+a D3D12 readback of data written by HIP, nor NeuralHub rendering. GPU
+imports are higher risk than a read-only extension probe, so the import
+stage is never run by default. Both modes use disposable Proton prefixes
+and do not modify any existing game files or Steam settings. These
+preflight diagnostics do **not** automatically install a vkd3d patch.
+
+To diagnose whether the **selected Proton runner exposes Vulkan's
+external-memory-FD device extension to Windows applications**, run the
+independent, disposable guest-Vulkan probe:
+
+```bash
+python3 Launcher/Avalonia/tools/proton_vulkan_fd_probe.py \\
+  --proton "$HOME/.steam/root/compatibilitytools.d/Proton-Wineland Latest/proton"
+```
+
+It compiles a minimal Windows Vulkan 1.0 PE, enumerates Vulkan physical
+devices **through Proton**, and checks for `VK_KHR_external_memory_fd`.
+Unlike inspecting Linux `vulkaninfo` or string-matching Proton DLLs,
+this checks what the actual Windows guest is allowed to see. The JSON
+field `vulkan_fd_exposed_to_guest` reports true/false. A reported
+`hidden:` status is a valid negative result, not a harness failure.
+This makes no changes to Proton, games, or existing prefixes.
+
+**Scope:** Extension visibility is necessary for one known D3D12→HIP
+interop design, but it does not demonstrate a working D3D12 shared
+resource, a Linux file descriptor, or NeuralHub rendering. An absent
+extension may require a version-pinned Wine/winevulkan patch; the
+launcher must not modify the installed Proton binary without verifying
+the exact version and maintaining rollback. A third-party research
+implementation has experimental opt-in patches for Wine and
+vkd3d-proton, but they have not been verified against Proton-Wineland
+Latest or an RX 6900 XT; no such patches are installed by this probe.
+
+For the **additional HIP7 export test**, append `--extended` to the same
+Proton-Wineland smoke command. This opt-in path checks
+`hipMemset2DAsync`, `hipMemsetD16Async` (with synchronized CPU readback),
+and creates/destroys a pitched 2D texture object through
+`hipCreateTextureObject` and `hipDestroyTextureObject`. It also exercises
+the already-tested `hipMallocPitch`, `hipMemcpy2D` and `hipMemset2D`.
+HIP descriptor layouts are fixed x86-64 ABI definitions based on AMD's
+ROCm HIP 7 headers; structural compile checks catch mismatched sizes.
+The JSON `extended_status` field identifies the last extended GPU stage
+(e.g. `hipCreateTextureObject: 98`). A GPU verification marker is written
+only after every extended stage succeeds. Existing basic mode remains
+unchanged. This is a texture **object lifecycle** test, not a texture fetch
+kernel or AMD D3D12 interop test. A failed stage means further investigation
+is required, not permission to install NeuralHub 0.8/0.9.
+
+The test confirms the C ABI for `hipInit`, `hipGetDeviceCount`,
+`hipSetDevice`, `hipMallocPitch`, `hipMemset2D`, `hipMemcpy2D`
+and `hipFree`, including a 32-byte GPU-to-host round-trip.
+The tool copies the verified Windows HIP DLL beside its disposable test
+executable so Windows DLL search can find it, and points `WINEDLLPATH` to
+the paired Unix library by setting `WINEDLLPATH` to its **parent directory**
+(`amdnr-linux`), since Wine adds `x86_64-unix` during resolution.
+Because the PE has Wine's builtin marker,
+the test requests builtin-first loading for the Unix-call interface.
+If Wine cannot load the DLL, it reports the Windows loader error and
+filtered `+module,+loaddll` diagnostics as `relevant_wine_log` so
+the first failure is not lost among prefix setup messages. If it fails,
+send the printed JSON output for diagnosis. Passing does not establish texture descriptor ABI,
+NeuralHub 0.8/0.9 runtime loading, AMD-specific D3D12 interop, or in-game
+neural rendering. Do not inject experimental DLLs into online multiplayer
+or anti-cheat games.
