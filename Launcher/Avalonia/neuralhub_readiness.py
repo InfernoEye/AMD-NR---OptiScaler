@@ -9,6 +9,9 @@ remain explicit, independent blockers.
 from __future__ import annotations
 
 import json
+import configparser
+import hashlib
+import stat
 from pathlib import Path
 import re
 
@@ -44,6 +47,71 @@ def _folders(folder: Path) -> list[Path]:
             key=lambda entry: entry.name)
     except OSError:
         return []
+
+
+
+def inspect_vendor_model_import() -> dict:
+    """Verify the publisher-written index and imported DLL without mutation.
+
+    Only the marked isolated lab's fixed AppData path is examined. A matching
+    index and DLL proves import, not extracted weights or in-game rendering.
+    """
+    from tools import neuralhub09_persistent_proton_lab as lab
+    result = {"verified": False, "model_version": None,
+              "models": [], "sha256": None}
+    root = lab.lab_location()
+    try:
+        lab._safe_lab(root)
+        marker = lab._read_marker(root)
+        if marker.get("installer_sha256") != hub.OFFICIAL_SETUP_SHA256:
+            return result
+        prefix = root / "compatdata/pfx"
+        data = (prefix / "drive_c/users/steamuser/AppData/Local" /
+                "Danielblnc/NeuralHub/data")
+        current = prefix
+        if current.is_symlink():
+            return result
+        for part in data.relative_to(prefix).parts:
+            current = current / part
+            if current.is_symlink():
+                return result
+        index = data / "index.ini"
+        if index.is_symlink() or not index.is_file() or index.stat().st_size > 8192:
+            return result
+        parser = configparser.ConfigParser(interpolation=None, strict=True)
+        parser.optionxform = str
+        parser.read_string(index.read_text(encoding="utf-8-sig"))
+        if not parser.has_section("nr"):
+            return result
+        section = parser["nr"]
+        digest = section.get("Sha256", "")
+        filename = section.get("File", "")
+        version = section.get("FileVersion", "")
+        if not re.fullmatch(r"[a-f0-9]{64}", digest):
+            return result
+        if filename != f"nr-{digest}.dll" or not re.fullmatch(
+                r"[0-9]+(?:\\.[0-9]+){3}", version):
+            return result
+        models = [part.strip() for part in section.get("Models", "").split(",")]
+        if not models or any(part not in ("HT", "CC") for part in models) or len(models) != len(set(models)):
+            return result
+        dll = data / filename
+        if dll.is_symlink() or not dll.is_file():
+            return result
+        info = dll.stat()
+        if not stat.S_ISREG(info.st_mode) or not 1 <= info.st_size <= 512 * 1024 * 1024:
+            return result
+        sha = hashlib.sha256()
+        with dll.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                sha.update(chunk)
+        if sha.hexdigest() != digest:
+            return result
+        result.update({"verified": True, "model_version": version,
+                       "models": models, "sha256": digest})
+    except (OSError, ValueError, UnicodeError, configparser.Error):
+        pass
+    return result
 
 
 def inspect(cache: Path | None = None) -> dict:
@@ -144,6 +212,8 @@ def inspect(cache: Path | None = None) -> dict:
         if model is None or actual["version_components"] > model["version_components"]:
             model = actual
 
+    vendor_import = inspect_vendor_model_import()
+
     # A bridge receipt verifies output bytes, NOT their ability to drive the GPU.
     package = community_bridge.prepared_path(
         "lmxxf", community_bridge.DEFAULT_HOST_VERSION,
@@ -169,8 +239,8 @@ def inspect(cache: Path | None = None) -> dict:
          "available": bridge_verified or dedicated_verified,
          "description": ("Original dedicated NeuralHub 0.9 experimental PE/Unix HIP7 bridge; "
                          "actual HIP GPU execution unverified")},
-        {"id": "vendor_model_import", "available": False,
-         "description": "NeuralHub vendor's actual model import and data index not validated"},
+        {"id": "vendor_model_import", "available": vendor_import["verified"],
+         "description": "Publisher-generated index and imported DLL hash verified; weights extracted only on first game use"},
         {"id": "gpu_rendering", "available": False,
          "description": "NeuralHub texture/model execution and Subnautica 2 rendering not validated"},
     ]
@@ -185,6 +255,10 @@ def inspect(cache: Path | None = None) -> dict:
         "gfx1030_host_code_object_count": gfx1030_code_object_count,
         "hip_fat_inventory_error": hip_fat_inventory_error,
         "owned_nr_model_available": model is not None,
+        "vendor_model_import_verified": vendor_import["verified"],
+        "vendor_model_import_file_version": vendor_import["model_version"],
+        "vendor_model_import_models": vendor_import["models"],
+        "vendor_model_import_sha256": vendor_import["sha256"],
         "owned_nr_model_file_version": model["file_version"] if model else None,
         "cc_model_source_eligible": model["cc_model_eligible"] if model else False,
         "experimental_hip7_package_verified": bridge_verified,
@@ -202,5 +276,7 @@ def inspect(cache: Path | None = None) -> dict:
             if model is None
             else "Prepare and validate the experimental HIP7 bridge in the launcher"
             if not (bridge_verified or dedicated_verified)
-            else "NeuralHub model import and live GPU rendering remain unsupported"),
+            else "Model import verified; first real in-game NeuralHub GPU rendering remains unverified"
+            if vendor_import["verified"]
+            else "Open the publisher NeuralHub manager and import the owned NR DLL"),
     }
