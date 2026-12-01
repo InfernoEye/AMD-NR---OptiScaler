@@ -20,7 +20,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tools.proton_d3d12_hip_probe import verify_package
-from tools import hip_gpu_arch
+from tools import hip_gpu_arch, neuralhub09_hip7_bridge as dedicated
 
 KERNEL = r"""
 #include <hip/hip_runtime.h>
@@ -47,6 +47,7 @@ typedef int (WINAPI *hip_module_load_data_t)(void **, const void *);
 typedef int (WINAPI *hip_module_get_t)(void **, void *, const char *);
 typedef int (WINAPI *hip_module_launch_t)(void *, unsigned int, unsigned int, unsigned int,
     unsigned int, unsigned int, unsigned int, unsigned int, void *, void **, void **);
+typedef int (WINAPI *hip_occupancy_t)(int *, void *, int, size_t);
 typedef int (WINAPI *hip_module_unload_t)(void *);
 typedef int (WINAPI *hip_sync_t)(void);
 typedef int (WINAPI *hip_copy_t)(void *, const void *, size_t, int);
@@ -57,7 +58,7 @@ static void stage(const char *text, int code) {
 }
 #define REQUIRE(label, call) do { int e = (call); if (e) { stage(label, e); return 1; } } while (0)
 int main(int argc, char **argv) {
-    if (argc != 3) { stage("missing compiled HSACO or selected PCI", -1); return 1; }
+    if (argc != 3 && argc != 4) { stage("missing compiled HSACO or selected PCI", -1); return 1; }
     HMODULE h = LoadLibraryA("amdhip64_7.dll");
     if (!h) { stage("load Windows HIP bridge", (int)GetLastError()); return 1; }
     hip_init_t init = (hip_init_t)GetProcAddress(h, "hipInit");
@@ -130,6 +131,16 @@ int main(int argc, char **argv) {
     void *function = NULL;
     REQUIRE("hipModuleGetFunction", get(&function, module, "amdnr_hip_compute"));
     if (!function) { stage("hipModuleGetFunction returned null", -1); return 1; }
+    if (argc == 4) {
+        hip_occupancy_t occupancy = (hip_occupancy_t)GetProcAddress(h,
+            "hipModuleOccupancyMaxActiveBlocksPerMultiprocessor");
+        if (!occupancy) { stage("missing HIP occupancy export", -1); return 1; }
+        int blocks = 0;
+        REQUIRE("hipModuleOccupancyMaxActiveBlocksPerMultiprocessor",
+                occupancy(&blocks, function, 64, 0));
+        if (blocks <= 0) { stage("invalid HIP occupancy result", blocks); return 1; }
+        fprintf(stderr, "HIP occupancy blocks: %d\n", blocks);
+    }
     const uint32_t seed = 41;
     void *args[] = { &dev, (void *)&seed };
     REQUIRE("hipModuleLaunchKernel(selected GPU)", launch(
@@ -150,7 +161,8 @@ int main(int argc, char **argv) {
 """
 
 
-def probe(proton: Path, package: Path, *, gpu_arch: str = "auto",
+def probe(proton: Path, package: Path | None, *, gpu_arch: str = "auto",
+          native_hip: Path | None = None,
           hipcc: str = "hipcc", winegcc: str = "winegcc", timeout: int = 180) -> dict:
     # The GPU identity comes from local DRM/ROCm, never a guess based on
     # a marketing name or the user manually typing an ISA code.
@@ -163,7 +175,25 @@ def probe(proton: Path, package: Path, *, gpu_arch: str = "auto",
     proton = Path(proton).expanduser().resolve(strict=True)
     if proton.name != "proton" or not proton.is_file() or not os.access(proton, os.X_OK):
         raise ValueError("Select an executable Proton launcher named proton.")
-    dll, unix, hip = verify_package(Path(package))
+    standalone = native_hip is not None
+    if standalone:
+        if package is not None:
+            raise ValueError("Choose either a legacy package or the dedicated bridge.")
+        report = dedicated.status()
+        if not report["ready"]:
+            raise ValueError("Dedicated HIP7 bridge receipt is missing or invalid.")
+        root = dedicated.destination()
+        dll = root / "amdhip64_7.dll"
+        hip = native_hip.expanduser().resolve(strict=True)
+        if not hip.is_file() or not hip.name.startswith("libamdhip64.so.7"):
+            raise ValueError("Select the installed native ROCm HIP7 shared library.")
+        with hip.open("rb") as stream:
+            if stream.read(4) != b"\x7fELF":
+                raise ValueError("Native HIP7 library is not ELF.")
+    else:
+        if package is None:
+            raise ValueError("Select a verified HIP7 package or native HIP7 library.")
+        dll, unix, hip = verify_package(Path(package))
     if not shutil.which(hipcc) or not shutil.which(winegcc):
         raise ValueError("Kernel acceptance check requires installed hipcc and winegcc.")
     with tempfile.TemporaryDirectory(prefix="amdnr-hip7-kernel-") as work:
@@ -195,6 +225,16 @@ def probe(proton: Path, package: Path, *, gpu_arch: str = "auto",
             if stream.read(2) != b"MZ":
                 raise ValueError("winegcc did not emit an x64 PE guest.")
         shutil.copy2(dll, scratch / "amdhip64_7.dll")
+        if standalone:
+            layout = scratch / "bridge"
+            unix_dir = layout / "x86_64-unix"
+            pe_dir = layout / "x86_64-windows"
+            unix_dir.mkdir(parents=True)
+            pe_dir.mkdir()
+            for name in ("amdhip64_7.so", "libamdnr_signal_guard.so"):
+                shutil.copy2(root / name, unix_dir / name)
+            shutil.copy2(dll, pe_dir / dll.name)
+            unix = unix_dir / "amdhip64_7.so"
         compat = scratch / "compatdata"
         compat.mkdir(mode=0o700)
         env = os.environ.copy()
@@ -220,7 +260,8 @@ def probe(proton: Path, package: Path, *, gpu_arch: str = "auto",
         # system graphics selector picked, not hardcoded HIP device 0.
         guest_pci = selection["pci"] or "sole"
         finished = subprocess.run(
-            [str(proton), "run", str(exe), guest_hsaco, guest_pci],
+            [str(proton), "run", str(exe), guest_hsaco, guest_pci] +
+            (["occupancy"] if standalone else []),
             cwd=scratch, env=env, capture_output=True, text=True,
             timeout=timeout, check=False)
         marker = scratch / "hip7-kernel-stage.txt"
@@ -236,6 +277,8 @@ def probe(proton: Path, package: Path, *, gpu_arch: str = "auto",
             "gpu_selection": selection["selection"],
             "windows_hip_module_launch": True,
             "hip_kernel_execution_verified": passed,
+            "occupancy_verified": passed and standalone,
+            "dedicated_bridge": standalone,
             "neuralhub_rendering_verified": False, "game_files_modified": False,
             "temporary_prefix": True, "proton": str(proton),
             "stderr_tail": finished.stderr[-2500:],
@@ -245,14 +288,16 @@ def probe(proton: Path, package: Path, *, gpu_arch: str = "auto",
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--proton", type=Path, required=True)
-    p.add_argument("--package", type=Path, required=True)
+    modes = p.add_mutually_exclusive_group(required=True)
+    modes.add_argument("--package", type=Path)
+    modes.add_argument("--native-hip", type=Path, help="Use verified dedicated bridge with installed ROCm HIP7 library")
     p.add_argument("--arch", default="auto", help="auto selects the only ROCm GPU; explicit gfx target must be present")
     p.add_argument("--hipcc", default="hipcc")
     p.add_argument("--winegcc", default="winegcc")
     args = p.parse_args()
     try:
         result = probe(args.proton, args.package, gpu_arch=args.arch,
-                       hipcc=args.hipcc, winegcc=args.winegcc)
+                       hipcc=args.hipcc, winegcc=args.winegcc, native_hip=args.native_hip)
     except (ValueError, OSError, subprocess.TimeoutExpired) as error:
         print(json.dumps({"passed": False, "error": str(error)}))
         return 1
