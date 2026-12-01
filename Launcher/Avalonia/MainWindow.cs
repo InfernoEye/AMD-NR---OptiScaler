@@ -1977,6 +1977,12 @@ public sealed class MainWindow : Window
         corePanel.Children.Add(proxyRow);
         var proxyStatus = Text("Auto selects a free supported proxy. DXGI/D3D12 are reserved by the bridge; ASI requires a separate loader.", 12, MutedBrush);
         corePanel.Children.Add(proxyStatus);
+        corePanel.Children.Add(Text(
+            "Linux injection: OptiScaler loads through the selected proxy DLL (Auto chooses a free supported slot). " +
+            "DXGI remains DXVK's graphics implementation; D3D12 uses the bridge's patched compatibility DLL. " +
+            "OptiScaler can still hook graphics calls through another proxy. " +
+            "Direct dxgi.dll and d3d12.dll injection are not supported by this bridge; " +
+            "OptiScaler.asi requires a separate compatible ASI loader.", 12, MutedBrush));
         var installedVersion = Text("Checking installed AMDNR host…", 12, MutedBrush);
         corePanel.Children.Add(installedVersion);
         var updateHint = Text("", 12, AccentBrush);
