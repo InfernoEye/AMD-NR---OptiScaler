@@ -629,7 +629,8 @@ class BridgeTests(unittest.TestCase):
                         name for name, _, _ in bridge.NEURALHUB_HIP_EXPORTS]})):
             result = bridge.rebuild_private_hip7_bridge(src)
         self.assertEqual(result["source"], "locally_compiled_experimental")
-        self.assertEqual(len(result["exports"]), 7)
+        self.assertEqual(set(result["exports"]),
+                         {name for name, _, _ in bridge.NEURALHUB_HIP_EXPORTS})
         self.assertEqual([bridge.file_hash(src / name) for name in
                           bridge._ALL_RELEASE_BINARIES[:2]], original_dx12)
         manifest = (src / "BINARY-SHA256SUMS").read_text()
