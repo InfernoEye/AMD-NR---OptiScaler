@@ -2870,9 +2870,11 @@ def main() -> int:
     parser.add_argument("--neuralhub-manager-x11", action="store_true",
                         help="Run the original NeuralHub manager through Wine's X11 display backend to avoid a blank WebView2 window; requires DISPLAY")
     parser.add_argument("--neuralhub-fresh-webview-profile", action="store_true",
-                        help="Back up and refresh only the isolated manager's EBWebView browser profile before launching it")
+                        help="Delete only the isolated manager's EBWebView browser profile without backup; never touches imported model data")
     parser.add_argument("--neuralhub-webview-software", action="store_true",
                         help="Disable WebView2 Chromium GPU compositing for a blank white NeuralHub manager window, in isolated lab only")
+    parser.add_argument("--neuralhub-host-webview-disable-gpu", action="store_true",
+                        help="Experimental: pass --edge-webview-switches=--disable-gpu directly to original NeuralHub manager; verify Chromium process flags")
     parser.add_argument("--neuralhub-webview-debug-port", type=int, metavar="PORT",
                         help="Opt-in localhost WebView2 DevTools for the real NeuralHub UI; sensitive, can control manager process")
     parser.add_argument("--neuralhub-webview-win7", action="store_true",
@@ -2987,6 +2989,7 @@ def main() -> int:
                     force_x11=args.neuralhub_manager_x11,
                     fresh_webview_profile=args.neuralhub_fresh_webview_profile,
                     software_webview=args.neuralhub_webview_software,
+                    host_webview_software_switch=args.neuralhub_host_webview_disable_gpu,
                     webview_debug_port=args.neuralhub_webview_debug_port,
                     webview_win7=args.neuralhub_webview_win7)
             elif args.neuralhub_lab_import:
