@@ -23,8 +23,6 @@ import subprocess
 import sys
 import tempfile
 import time
-from datetime import datetime, timezone
-import uuid
 
 KNOWN_LOCAL_SHA256 = "a8923446226db558c1c4662e0308b37ec9bf17f0c89a6fd70703e0b67f4d8df4"
 KNOWN_LOCAL_SIZE = 30925039
@@ -301,11 +299,11 @@ def _native_cabinet(candidate: Path) -> dict:
     return info
 
 
-def refresh_webview_profile(root: Path) -> Path | None:
-    """Back up only the isolated manager's browser data before a new launch.
+def refresh_webview_profile(root: Path) -> bool:
+    """Remove only isolated NeuralHub WebView2 cache, never model/runtime files.
 
-    The official NeuralHub/data index, imported model, runtime and game
-    prefixes are deliberately outside the affected directory.
+    Explicitly destructive: browser-local preferences/session data may be lost.
+    The original publisher's imported NeuralHub/data store is elsewhere.
     """
     _safe_lab(root)
     _read_marker(root)
@@ -323,8 +321,8 @@ def refresh_webview_profile(root: Path) -> Path | None:
             raise ValueError("Refusing symlinked WebView profile parent.")
     if profile.is_symlink():
         raise ValueError("Refusing symlinked WebView profile.")
-    # Do not reset the profile while the original vendor manager or its browser
-    # processes are alive. Check the process command lines, not merely names.
+    # Do not remove browser state when NeuralHub or its WebView2 children are
+    # running. Do not terminate vendor processes or alter unrelated prefixes.
     proc = Path("/proc")
     for entry in proc.iterdir():
         if not entry.name.isdecimal():
@@ -336,17 +334,15 @@ def refresh_webview_profile(root: Path) -> Path | None:
         if (b"neuralhub.exe" in cmd or
             (b"msedgewebview2.exe" in cmd and b"com.danielblnc.neuralhub" in cmd)):
             raise ValueError("NeuralHub/WebView2 is still running; close it "
-                             "before refreshing its browser profile.")
+                             "before clearing its browser profile.")
     if not profile.exists():
-        return None
+        return False
     if not profile.is_dir():
         raise ValueError("Unexpected NeuralHub browser profile type.")
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%SZ")
-    backup = profile.with_name(f"EBWebView.backup-{stamp}-{uuid.uuid4().hex[:8]}")
-    if backup.exists() or backup.is_symlink():
-        raise ValueError("WebView browser backup destination already exists.")
-    profile.rename(backup)
-    return backup
+    shutil.rmtree(profile)
+    if profile.exists():
+        raise ValueError("NeuralHub WebView2 profile still exists after cleanup.")
+    return True
 
 
 def run_installed_manager(*, approved: bool = False,
@@ -414,15 +410,14 @@ def run_installed_manager(*, approved: bool = False,
         env.pop("WAYLAND_DISPLAY", None)
         env.pop("WAYLAND_SOCKET", None)
         env["XDG_SESSION_TYPE"] = "x11"
-    # Explicit, reversible recovery for repeatable white WebView2 windows.
-    # Run after X11 validation but before invoking the publisher's manager.
-    # The GUI enables this by default; CLI users opt in with a separate flag.
-    webview_backup = None
+    # The Avalonia GUI explicitly requests disposable browser-profile clearing.
+    # This never touches NeuralHub/data, its imported DLL or runtime files.
+    webview_cleared = False
     if fresh_webview_profile:
-        webview_backup = refresh_webview_profile(root)
-        print("WebView2 profile refresh: " +
-              (f"backed up to {webview_backup}" if webview_backup else
-               "no existing profile"), file=sys.stderr, flush=True)
+        webview_cleared = refresh_webview_profile(root)
+        print("WebView2 browser profile: " +
+              ("cleared without backup" if webview_cleared else
+               "was already absent"), file=sys.stderr, flush=True)
     destination = manager.parent / "cabinet.dll"
     staged = False
     source_report = None
@@ -526,7 +521,7 @@ def run_installed_manager(*, approved: bool = False,
         "manager": str(manager),
         "forced_x11": force_x11,
         "fresh_webview_profile": fresh_webview_profile,
-        "webview_profile_backup": str(webview_backup) if webview_backup else None,
+        "webview_profile_cleared": webview_cleared,
         "software_webview": software_webview,
         "webview_win7_attempted": webview_win7,
         "webview_debug_port": webview_debug_port,
