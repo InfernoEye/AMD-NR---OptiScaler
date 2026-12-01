@@ -2087,7 +2087,7 @@ public sealed class MainWindow : Window
         var neuralHubSourceStatus = Text(
             "No action taken yet. Start with CHECK MODEL STATUS above.",
             12, MutedBrush);
-        neuralHubSourceStatus.IsVisible = false;
+        neuralHubSourceStatus.IsVisible = true;
         neuralHubQuick.Children.Add(neuralHubSourceStatus);
         panel.Children.Add(Panel(neuralHubQuick, new Thickness(14)));
         panel.Children.Add(new Expander
@@ -3430,7 +3430,8 @@ public sealed class MainWindow : Window
             neuralHubInteropConsent.IsVisible = isNeuralHub09;
             neuralHubInterop.IsVisible = isNeuralHub09;
             neuralHubSource.IsVisible = isNeuralHub09;
-            neuralHubSourceStatus.IsVisible = isNeuralHub09;
+            // The guided NeuralHub setup is independent of the legacy runtime picker.
+            neuralHubSourceStatus.IsVisible = true;
             if (catalogLoaded && !syncingInstalledRuntime) await Check();
         };
         replaceAddonNow.Click += async (_, _) => await RunInstall(approveReplacement: true);
