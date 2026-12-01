@@ -1933,11 +1933,19 @@ public sealed class MainWindow : Window
     {
         var selection = _exe;
         var panel = new StackPanel { Spacing = 12 };
-        panel.Children.Add(Text("LEGACY AMDNR  /  LINUX SETUP", 19, AccentBrush, FontWeight.Bold));
+        var corePanel = new StackPanel { Spacing = 11 };
+        corePanel.Children.Add(Text("AMDNR / OPTISCALER  ·  SHARED GAME HOST",
+            19, AccentBrush, FontWeight.Bold));
+        corePanel.Children.Add(Text(
+            "Main game host and Linux ROCm/HIP bridge. Choose the reviewed AMDNR " +
+            "host independently of its neural compute runtime below. These " +
+            "installation controls manage the selected host/runtime pair.",
+            13, MutedBrush));
+        panel.Children.Add(Text("LEGACY DANIEL  /  0.6.0 AND OLDER",
+            19, AccentBrush, FontWeight.Bold));
         panel.Children.Add(Text(
-            "AMDNR with the ROCm/HIP bridge is the default for Linux + Proton. " +
-            "Install the reviewed legacy runtime (0.6.0 and older). " +
-            "Shared per-game add-ons are managed separately below.",
+            "Optional legacy Daniel three-pass-DLL runtime for the shared AMDNR " +
+            "host. Use Native lmxxf in the host panel to switch back.",
             13, MutedBrush));
 
         if (_backend is null || string.IsNullOrWhiteSpace(selection) || !File.Exists(selection))
@@ -1948,36 +1956,54 @@ public sealed class MainWindow : Window
             return;
         }
         var gameExe = selection!;
-        panel.Children.Add(Text("AMDNR VERSION", 12, AccentBrush, FontWeight.Bold));
+        corePanel.Children.Add(Text("AMDNR HOST VERSION", 12, AccentBrush, FontWeight.Bold));
         var hostPicker = new ComboBox
         {
             ItemsSource = new[] { "0.3.5.8.29" },
             SelectedItem = "0.3.5.8.29",
             HorizontalAlignment = HorizontalAlignment.Left, MinWidth = 210,
         };
-        panel.Children.Add(hostPicker);
+        corePanel.Children.Add(hostPicker);
         var installedVersion = Text("Checking installed AMDNR host…", 12, MutedBrush);
-        panel.Children.Add(installedVersion);
+        corePanel.Children.Add(installedVersion);
         var updateHint = Text("", 12, AccentBrush);
-        panel.Children.Add(updateHint);
+        corePanel.Children.Add(updateHint);
         var chooseLatest = Button("SELECT LATEST REVIEWED AMDNR");
         chooseLatest.IsVisible = false;
-        panel.Children.Add(chooseLatest);
-        panel.Children.Add(Text("LEGACY NEURAL RUNTIME  /  0.6.0 AND OLDER", 12, MutedBrush, FontWeight.Bold));
+        corePanel.Children.Add(chooseLatest);
+        panel.Children.Add(Text("DANIEL VERSION", 12, MutedBrush, FontWeight.Bold));
         var runtimePicker = new ComboBox
         {
             ItemsSource = new[] { "lmxxf", "0.6.0" },
             SelectedItem = "lmxxf",
             HorizontalAlignment = HorizontalAlignment.Left, MinWidth = 210,
         };
-        panel.Children.Add(runtimePicker);
+        // Keep the backend-facing runtime selection separate from what the
+        // user sees: native lmxxf belongs with AMDNR, not in Daniel's menu.
+        var legacyPicker = new ComboBox
+        {
+            PlaceholderText = "Choose a Daniel runtime",
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        panel.Children.Add(legacyPicker);
+        var selectedLegacyStatus = Text(
+            "Native AMDNR lmxxf selected.", 12, MutedBrush);
+        panel.Children.Add(selectedLegacyStatus);
         panel.Children.Add(Text(
-            "Select a reviewed legacy runtime. NeuralHub has its own selector on the right.", 12, MutedBrush));
+            "Only reviewed versions compatible with this AMDNR host are shown.",
+            12, MutedBrush));
+        var nativeRuntime = Button("USE NATIVE AMDNR (lmxxf)", true);
+        corePanel.Children.Add(nativeRuntime);
+        var activeRuntimeStatus = Text(
+            "Selected compute runtime: native AMDNR lmxxf", 13, ForegroundBrush);
+        corePanel.Children.Add(activeRuntimeStatus);
         var runtimeByHost = new Dictionary<string, string[]>(StringComparer.Ordinal);
         string Host() => hostPicker.SelectedItem as string ?? "0.3.5.8.29";
         string Runtime() => runtimePicker.SelectedItem as string ?? "lmxxf";
         bool RuntimeAvailable() => runtimeByHost.TryGetValue(Host(), out var allowed) &&
             allowed.Contains(Runtime());
+        bool NativeAvailable() => runtimeByHost.TryGetValue(Host(), out var allowed) &&
+            allowed.Contains("lmxxf");
         string[] DisplayRuntimes(string host) => runtimeByHost.TryGetValue(host, out var allowed)
             ? allowed : Array.Empty<string>();
         var extraAddonOptions = new StackPanel { Spacing = 5 };
@@ -1994,7 +2020,7 @@ public sealed class MainWindow : Window
             Foreground = ForegroundBrush, IsChecked = false, IsVisible = false,
         };
         var state = Text("Checking existing bridge and prepared packages…", 13, ForegroundBrush);
-        panel.Children.Add(state);
+        corePanel.Children.Add(state);
         var neuralHubReadiness = Text("", 12, MutedBrush);
         neuralHubReadiness.IsVisible = false;
         // Keep the 0.9 manager workflow distinct from normal AMDNR installs.
@@ -2098,14 +2124,14 @@ public sealed class MainWindow : Window
                       "and approve verified dependency preparation if needed.",
             IsChecked = false, Foreground = ForegroundBrush, IsVisible = false,
         };
-        panel.Children.Add(compilerSource);
-        panel.Children.Add(compilerApproval);
+        corePanel.Children.Add(compilerSource);
+        corePanel.Children.Add(compilerApproval);
         var replaceApproval = new CheckBox
         {
             Content = "Back up and replace existing AMDNR/ReShade hooks if needed.",
             Foreground = ForegroundBrush, IsChecked = false, IsVisible = false,
         };
-        panel.Children.Add(replaceApproval);
+        corePanel.Children.Add(replaceApproval);
         var addonConflicts = Text("", 12, MutedBrush);
         // An explicit action replaces the old approve-checkbox-then-Apply flow.
         // Clicking it approves only the previewed, replaceable unmanaged files.
@@ -2114,7 +2140,8 @@ public sealed class MainWindow : Window
         replaceAddonNow.IsEnabled = false;
         var applyAddons = Button("APPLY SHARED ADD-ON CHANGES", true);
         var addonFeedback = Text("", 13, ForegroundBrush);
-        bool addonCatalogueLoaded = false;        var actions = new WrapPanel { ItemSpacing = 10, LineSpacing = 8 };
+        bool addonCatalogueLoaded = false;
+        var actions = new WrapPanel { ItemSpacing = 10, LineSpacing = 8 };
         var install = Button("INSTALL AMDNR", true);
         var uninstall = Button("UNINSTALL AMDNR");
         var updateHost = Button("UPDATE / CHANGE VERSION", true);
@@ -2130,18 +2157,18 @@ public sealed class MainWindow : Window
         actions.Children.Add(install);
         actions.Children.Add(updateHost);
         actions.Children.Add(uninstall);
-        panel.Children.Add(actions);
+        corePanel.Children.Add(actions);
         var forcePanel = new StackPanel { Spacing = 7 };
         forcePanel.Children.Add(confirmForce);
         forcePanel.Children.Add(forceUninstall);
-        panel.Children.Add(new Expander
+        corePanel.Children.Add(new Expander
         {
             Header = "Advanced: force remove AMDNR",
             IsExpanded = false,
             Content = forcePanel,
         });
         var feedback = Text("", 13, ForegroundBrush);
-        panel.Children.Add(feedback);
+        corePanel.Children.Add(feedback);
 
         var steamPanel = new StackPanel { Spacing = 8, IsVisible = false };
         steamPanel.Children.Add(Text("STEAM LAUNCH OPTIONS", 12, AccentBrush, FontWeight.Bold));
@@ -2167,7 +2194,11 @@ public sealed class MainWindow : Window
         var copy = Button("COPY FINAL OPTIONS", true);
         copy.IsEnabled = false;
         steamPanel.Children.Add(copy);
-        panel.Children.Add(steamPanel);
+        var steamBox = Panel(steamPanel, new Thickness(14));
+        var steamHelp = Text(
+            "Read-only. Current options are read from Steam where possible; " +
+            "otherwise paste them for safe review. A matching existing AMDNR " +
+            "wrapper is preserved, not reinserted.", 12, MutedBrush);
         var advanced = new StackPanel { Spacing = 6 };
         advanced.Children.Add(refresh);
         var moreAddons = Button("MANAGE OTHER COMPONENTS / ADD-ONS");
@@ -2176,9 +2207,9 @@ public sealed class MainWindow : Window
         var details = Button("ADVANCED BRIDGE DIAGNOSTICS / RECOVERY");
         details.Click += (_, _) => ShowCommunityBridge();
         advanced.Children.Add(details);
-        panel.Children.Add(new Expander
+        corePanel.Children.Add(new Expander
         {
-            Header = "Advanced settings and other add-ons",
+            Header = "Advanced bridge diagnostics / add-on tools",
             IsExpanded = false,
             Content = advanced,
         });
@@ -2222,7 +2253,15 @@ public sealed class MainWindow : Window
         Grid.SetColumn(modernCard, 1);
         columns.Children.Add(legacyCard);
         columns.Children.Add(modernCard);
+        _content.Children.Add(Panel(corePanel, new Thickness(16)));
         _content.Children.Add(columns);
+
+        var sharedSteam = new StackPanel { Spacing = 9 };
+        sharedSteam.Children.Add(Text("STEAM LAUNCH OPTIONS  /  SHARED GAME INTEGRATION",
+            16, AccentBrush, FontWeight.Bold));
+        sharedSteam.Children.Add(steamHelp);
+        sharedSteam.Children.Add(steamPanel);
+        _content.Children.Add(Panel(sharedSteam, new Thickness(16)));
 
         var sharedAddons = new StackPanel { Spacing = 10 };
         sharedAddons.Children.Add(Text("SHARED GAME ADD-ONS  /  LEGACY + NEURALHUB",
@@ -2233,6 +2272,10 @@ public sealed class MainWindow : Window
             "experimental NeuralHub rendering backend is not guaranteed. " +
             "Applying add-ons does not install NeuralHub or change the legacy runtime.",
             12, MutedBrush));
+        sharedAddons.Children.Add(Text(
+            "Core AMDNR host files and legacy *-Runtime.zip packages are " +
+            "not optional add-ons. Their installed files remain managed by " +
+            "their original owners.", 12, MutedBrush));
         sharedAddons.Children.Add(extraAddonOptions);
         sharedAddons.Children.Add(backupModifiedApproval);
         sharedAddons.Children.Add(addonConflicts);
@@ -2285,8 +2328,11 @@ public sealed class MainWindow : Window
                     hostPicker.ItemsSource = versions;
                     hostPicker.SelectedItem = versions.Contains(Host()) ? Host() : versions[0];
                     runtimePicker.ItemsSource = DisplayRuntimes(Host());
+                    legacyPicker.ItemsSource = DisplayRuntimes(Host())
+                        .Where(x => x != "lmxxf" && x != "latest").ToArray();
                     runtimePicker.SelectedItem = runtimeByHost[Host()].Contains("lmxxf")
                         ? "lmxxf" : runtimeByHost[Host()][0];
+                    legacyPicker.SelectedItem = Runtime() == "lmxxf" ? null : Runtime();
                 }
                 finally { syncingInstalledRuntime = false; }
                 catalogLoaded = true;
@@ -2381,8 +2427,9 @@ public sealed class MainWindow : Window
                 // release catalog, so they can be unchecked and removed.
                 foreach (var component in installed)
                 {
-                    if (component.Asset.Contains("lmxxf", StringComparison.OrdinalIgnoreCase))
-                        continue; // Core native runtime belongs to bridge uninstall.
+                    if (component.Asset.Contains("lmxxf", StringComparison.OrdinalIgnoreCase) ||
+                        component.Asset.EndsWith("-Runtime.zip", StringComparison.OrdinalIgnoreCase))
+                        continue; // Core neural runtimes are never optional add-ons.
                     if (!supported.Any(x => x.Asset.Equals(component.Asset,
                             StringComparison.OrdinalIgnoreCase)))
                         supported.Add(new ReleaseEntry(component.Tag ?? "",
@@ -2439,6 +2486,15 @@ public sealed class MainWindow : Window
 
         void Buttons()
         {
+            var active = Runtime();
+            activeRuntimeStatus.Text = "Selected compute runtime: " +
+                (active == "lmxxf" ? "native AMDNR lmxxf" : 
+                    active == "latest" ? "latest reviewed Daniel" : "Daniel " + active);
+            selectedLegacyStatus.Text = active == "lmxxf"
+                ? "Native AMDNR lmxxf selected. Choose a Daniel version here to switch."
+                : "Selected legacy runtime: " + active;
+            nativeRuntime.Content = active == "lmxxf"
+                ? "NATIVE AMDNR (lmxxf)  ·  SELECTED" : "USE NATIVE AMDNR (lmxxf)";
             bool addOnsSelected = selectedAddons.Any(x =>
                 (x.Option.IsChecked == true) != installedAddons.ContainsKey(x.Release.Asset));
             bool removalModified = selectedAddons.Any(x =>
@@ -2471,7 +2527,8 @@ public sealed class MainWindow : Window
             forceUninstall.IsEnabled = !busy && bridgeInstalled && confirmForce.IsChecked == true;
             refresh.IsEnabled = !busy;
             hostPicker.IsEnabled = !busy && catalogLoaded;
-            runtimePicker.IsEnabled = !busy && catalogLoaded;
+            legacyPicker.IsEnabled = !busy && catalogLoaded;
+            nativeRuntime.IsEnabled = !busy && catalogLoaded && NativeAvailable();
             applyAddons.IsEnabled = !busy && addonCatalogueLoaded && addOnsSelected &&
                 !addonPreviewBusy && (!addonHasBlockedConflicts || removeFirst) &&
                 !addonRequiresReplacement &&
@@ -2573,8 +2630,11 @@ public sealed class MainWindow : Window
                         {
                             hostPicker.SelectedItem = actualInstalledHost;
                             runtimePicker.ItemsSource = DisplayRuntimes(actualInstalledHost);
+                            legacyPicker.ItemsSource = DisplayRuntimes(actualInstalledHost)
+                                .Where(x => x != "lmxxf" && x != "latest").ToArray();
                             runtimePicker.SelectedItem = runtimeByHost[actualInstalledHost]
                                 .Contains(actualInstalledRuntime) ? actualInstalledRuntime : runtimeByHost[actualInstalledHost][0];
+                            legacyPicker.SelectedItem = Runtime() == "lmxxf" ? null : Runtime();
                         }
                         installationSynced = true;
                     }
@@ -2863,7 +2923,10 @@ public sealed class MainWindow : Window
                 var options = runtimeByHost.TryGetValue(Host(), out var allowed)
                     ? allowed : new[] { "lmxxf" };
                 runtimePicker.ItemsSource = DisplayRuntimes(Host());
+                legacyPicker.ItemsSource = DisplayRuntimes(Host())
+                    .Where(x => x != "lmxxf" && x != "latest").ToArray();
                 runtimePicker.SelectedItem = DisplayRuntimes(Host()).Contains(previous) ? previous : options[0];
+                legacyPicker.SelectedItem = Runtime() == "lmxxf" ? null : Runtime();
             }
             finally { syncingInstalledRuntime = false; }
             await Check();
@@ -3445,9 +3508,29 @@ public sealed class MainWindow : Window
             neuralHubSource.IsVisible = is09;
         }
         neuralVersionPicker.SelectionChanged += (_, _) => UpdateNeuralHubView();
+        legacyPicker.SelectionChanged += (_, _) =>
+        {
+            if (syncingInstalledRuntime) return;
+            if (legacyPicker.SelectedItem is string choice &&
+                runtimeByHost.TryGetValue(Host(), out var allowed) &&
+                allowed.Contains(choice))
+                runtimePicker.SelectedItem = choice;
+        };
+        nativeRuntime.Click += (_, _) =>
+        {
+            if (busy || !catalogLoaded || !NativeAvailable()) return;
+            runtimePicker.SelectedItem = "lmxxf";
+        };
         runtimePicker.SelectionChanged += async (_, _) =>
         {
-            if (catalogLoaded && !syncingInstalledRuntime) await Check();
+            if (!catalogLoaded || syncingInstalledRuntime) return;
+            syncingInstalledRuntime = true;
+            try
+            {
+                legacyPicker.SelectedItem = Runtime() == "lmxxf" ? null : Runtime();
+            }
+            finally { syncingInstalledRuntime = false; }
+            await Check();
         };
         UpdateNeuralHubView();
         replaceAddonNow.Click += async (_, _) => await RunInstall(approveReplacement: true, addonsOnly: true);
