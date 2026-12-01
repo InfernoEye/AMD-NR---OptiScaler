@@ -115,8 +115,11 @@ def build(*, approved: bool = False) -> dict:
     archive = bridge.fetch_verified()
     with tempfile.TemporaryDirectory(prefix=".neuralhub09-hip7-", dir=base) as temp:
         scratch = Path(temp)
-        bridge.safe_extract(archive, scratch)
-        source = scratch / bridge.SOURCE_ROOT
+        # The upstream extractor refuses an existing output directory;
+        # use a new child, not TemporaryDirectory's already-created root.
+        extraction = scratch / "verified-source"
+        bridge.safe_extract(archive, extraction)
+        source = extraction / bridge.SOURCE_ROOT
         if not (source / "linux/bridge/generate.py").is_file():
             raise ValueError("Verified release contains no original HIP7 generator.")
         result = bridge.rebuild_private_hip7_bridge(source)
