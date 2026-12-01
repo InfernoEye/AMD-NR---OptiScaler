@@ -2170,8 +2170,8 @@ public sealed class MainWindow : Window
         var feedback = Text("", 13, ForegroundBrush);
         corePanel.Children.Add(feedback);
 
-        var steamPanel = new StackPanel { Spacing = 8, IsVisible = false };
-        steamPanel.Children.Add(Text("STEAM LAUNCH OPTIONS", 12, AccentBrush, FontWeight.Bold));
+        var steamPanel = new StackPanel { Spacing = 8 };
+        steamPanel.Children.Add(Text("CURRENT STEAM OPTIONS / REVIEW", 12, AccentBrush, FontWeight.Bold));
         var steamStatus = Text("", 12, MutedBrush);
         steamPanel.Children.Add(steamStatus);
         var current = new TextBox
@@ -2185,6 +2185,9 @@ public sealed class MainWindow : Window
         steamPanel.Children.Add(reviewOptions);
         var cleaned = Text("", 12, MutedBrush);
         steamPanel.Children.Add(cleaned);
+        var optionContext = Text(
+            "Read-only preview; no game settings have been changed.", 12, MutedBrush);
+        steamPanel.Children.Add(optionContext);
         var finalOptions = new TextBox
         {
             IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
@@ -2194,7 +2197,6 @@ public sealed class MainWindow : Window
         var copy = Button("COPY FINAL OPTIONS", true);
         copy.IsEnabled = false;
         steamPanel.Children.Add(copy);
-        var steamBox = Panel(steamPanel, new Thickness(14));
         var steamHelp = Text(
             "Read-only. Current options are read from Steam where possible; " +
             "otherwise paste them for safe review. A matching existing AMDNR " +
@@ -2536,8 +2538,18 @@ public sealed class MainWindow : Window
             if (bridgeInstalled) install.Content = "APPLY ADD-ON CHANGES";
         }
 
+        string steamReadStatus = "unavailable";
         async Task PreviewSteam(string? manual = null)
         {
+            if (manual is not null && steamReadStatus is not ("found" or "empty") &&
+                string.IsNullOrWhiteSpace(manual))
+            {
+                steamStatus.Text = "Steam's actual launch options could not be read. " +
+                    "Paste them into the field above before reviewing; " +
+                    "an empty field does not prove Steam options are empty.";
+                copy.IsEnabled = false;
+                return;
+            }
             var args = new List<string> { "--bridge-steam-preview-json", "--exe", gameExe };
             if (manual is not null)
             {
@@ -2563,12 +2575,24 @@ public sealed class MainWindow : Window
                     ? item.EnumerateArray().Select(x => x.GetString() ?? "").ToArray()
                     : Array.Empty<string>();
                 string status = Get("steam_status");
-                if (manual is null && (status == "found" || status == "empty"))
-                    current.Text = Get("existing");
+                if (manual is null)
+                {
+                    steamReadStatus = status;
+                    if (status == "found" || status == "empty")
+                        current.Text = Get("existing");
+                }
                 finalText = Get("preview");
                 finalOptions.Text = string.IsNullOrWhiteSpace(finalText)
-                    ? "Manual review needed — paste the active Steam options above."
+                    ? "No safe automatic change. Review the current options and warnings below."
                     : finalText;
+                var composeStatus = Get("compose_status");
+                optionContext.Text = composeStatus == "already_configured"
+                    ? "Current reviewed AMDNR command is already configured. No change is needed."
+                    : !bridgeInstalled
+                        ? "Proposed legacy bridge wrapper only; it is not installed yet. " +
+                          "Do not apply this preview until the bridge is installed."
+                        : "Review the proposed command before copying it into Steam. " +
+                          "No Steam settings are changed automatically.";
                 var removed = GetArray("removed");
                 var kept = GetArray("kept");
                 var warnings = GetArray("review");
@@ -2585,12 +2609,10 @@ public sealed class MainWindow : Window
                     "manual" => "Previewing your manually entered options.",
                     _ => "Steam options could not be read reliably. Paste the active options above."
                 };
-                copy.IsEnabled = !string.IsNullOrWhiteSpace(finalText);
-                steamPanel.IsVisible = true;
+                copy.IsEnabled = bridgeInstalled && !string.IsNullOrWhiteSpace(finalText);
             }
             catch (Exception ex)
             {
-                steamPanel.IsVisible = true;
                 steamStatus.Text = "Steam launch preview unavailable: " + ex.Message;
                 copy.IsEnabled = false;
             }
@@ -2693,7 +2715,7 @@ public sealed class MainWindow : Window
                     : "Compiler to verify: " + compiler;
                 if (compiler is null && !ready) compilerApproval.IsChecked = false;
                 Buttons();
-                if (bridgeInstalled) await PreviewSteam();
+                await PreviewSteam();
             }
             catch (Exception ex)
             {
@@ -3565,7 +3587,6 @@ public sealed class MainWindow : Window
                 feedback.Text = "AMDNR Linux bridge and " + removed.Count +
                     " managed components removed. Earlier installations remain only " +
                     "in recovery snapshots. Remove the old wrapper from Steam launch options.";
-                steamPanel.IsVisible = false;
                 await Check();
                 await LoadOptionalAddons();
             }
@@ -3613,7 +3634,6 @@ public sealed class MainWindow : Window
                     : "Force removal completed. Managed components removed: " +
                       removed.Count + ". Modified files and prior AMDNR installations were " +
                       "retained in recovery snapshots. Remove the bridge Steam launch option manually.";
-                steamPanel.IsVisible = false;
                 await Check();
                 await LoadOptionalAddons();
             }
@@ -3637,7 +3657,15 @@ public sealed class MainWindow : Window
         replaceApproval.IsCheckedChanged += (_, _) => Buttons();
         backupModifiedApproval.IsCheckedChanged += (_, _) => Buttons();
         refresh.Click += async (_, _) => { await Check(); await LoadOptionalAddons(); };
-        reviewOptions.Click += async (_, _) => await PreviewSteam(current.Text ?? "");
+        reviewOptions.Click += async (_, _) =>
+        {
+            if (steamReadStatus is "found" or "empty")
+                await PreviewSteam(current.Text ?? "");
+            else if (!string.IsNullOrWhiteSpace(current.Text))
+                await PreviewSteam(current.Text);
+            else
+                await PreviewSteam();
+        };
         copy.Click += async (_, _) =>
         {
             if (!string.IsNullOrWhiteSpace(finalText))
@@ -3645,6 +3673,7 @@ public sealed class MainWindow : Window
         };
         _ = LoadHosts();
         _ = LoadOptionalAddons();
+        _ = PreviewSteam();
         _ = RefreshNeuralReadiness();
 
         async Task RefreshNeuralReadiness()
