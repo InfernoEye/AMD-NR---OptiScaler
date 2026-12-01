@@ -189,7 +189,7 @@ class DCompWineRunnerTests(unittest.TestCase):
         self.assertTrue(any("WebView2 failed" in x.get("vendor_manager_log_tail", "")
                             for x in result["vendor_logs_by_windows_user"]))
         self.assertEqual(runner._digest(self.src_manager), old_hash)
-        self.assertFalse(old.exists())
+        self.assertEqual(old.read_text(), "source vendor log unchanged")
 
     def test_inspect_clone_refuses_unknown_directory_without_exec(self):
         root = runner.location()
