@@ -163,7 +163,7 @@ public sealed class MainWindow : Window
         // It guarantees the final controls can scroll well above the window edge.
         // Insets belong to the content, not the scroll viewer: keep the
         // vertical scrollbar at the workspace's right edge.
-        const double leftInset = 28, rightInset = 103, scrollbarReserve = 16;
+        const double leftInset = 28, rightInset = 51.5, scrollbarReserve = 16;
         var scrollBody = new StackPanel
         {
             Spacing = 0,
