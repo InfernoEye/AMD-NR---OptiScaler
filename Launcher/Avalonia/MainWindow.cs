@@ -3733,7 +3733,8 @@ public sealed class MainWindow : Window
                     "\nImported NR model: " + (Verified("vendor_model_import_verified") ?
                         "verified" : "not verified") +
                     " · HIP7 package: " +
-                    (Verified("experimental_hip7_package_verified") ? "verified files" : "missing") +
+                    (Verified("neuralhub_dedicated_hip7_bridge_verified") ? "dedicated bridge verified" :
+                        Verified("experimental_hip7_package_verified") ? "experimental package verified" : "missing") +
                     "\nIn-game NeuralHub rendering: NOT VERIFIED (installation blocked).";
             }
             catch (Exception ex)
