@@ -232,6 +232,26 @@ python3 Launcher/Avalonia/tools/neuralhub09_dcomp_wine_runner.py \
   --acknowledge-host-access
 \`\`\`
 
+A normally exited Wine command is **not proof** that the GUI opened.
+On the user's complete WoW64/DComp build the vendor manager command
+returned code 0 with an entirely empty wine log and no verified window.
+The launcher now returns `dcomp_manager_exit_unverified` instead of a
+misleading successful-manager status. Before rebuilding/rerunning, use
+the read-only inspector to compare the actual publisher manager log
+across Windows user directories and discover WebView2 Crashpad reports:
+
+```sh
+python3 Launcher/Avalonia/tools/neuralhub09_dcomp_wine_runner.py --inspect
+```
+
+This does not execute Wine, initialize the original Proton lab, or read
+browser cookies; it scans known vendor logs and crash-report filenames
+in the separately cloned prefix. If new-user logs appear outside the
+original `users/steamuser` tree, that may indicate a genuine
+Proton-to-standalone-Wine user-profile mapping problem. A manager with
+no fresh vendor log likely exited before its normal startup. Neither
+hypothesis is yet verified for this user's latest silent run.
+
 Close the NeuralHub GUI to return status JSON. The original single-architecture build was attempted by the
 user. The `windows-version.log` printed two instances of
 `wine: failed to load C:\\windows\\syswow64\\ntdll.dll error c0000135`
