@@ -184,8 +184,8 @@ class NeuralHubReadinessTests(unittest.TestCase):
         filename = f"nr-{sha}.dll"
         (data / filename).write_bytes(content)
         (data / "index.ini").write_text(
-            "[nr]\\nFile=" + filename + "\\nSha256=" + sha +
-            "\\nFileVersion=310.9.16.0\\nModels=HT, CC\\n")
+            "[nr]\nFile=" + filename + "\nSha256=" + sha +
+            "\nFileVersion=310.9.16.0\nModels=HT, CC\n")
         with (patch.object(lab, "lab_location", return_value=root),
               patch.object(lab, "_safe_lab"),
               patch.object(hub, "fetch_official_setup") as download):
@@ -215,8 +215,8 @@ class NeuralHubReadinessTests(unittest.TestCase):
             "lab": lab.LAB_NAME,
             "installer_sha256": hub.OFFICIAL_SETUP_SHA256}))
         (data / "index.ini").write_text(
-            "[nr]\\nFile=../../other.dll\\nSha256=" + "a" * 64 +
-            "\\nFileVersion=310.9.16.0\\nModels=HT, CC\\n")
+            "[nr]\nFile=../../other.dll\nSha256=" + "a" * 64 +
+            "\nFileVersion=310.9.16.0\nModels=HT, CC\n")
         with (patch.object(lab, "lab_location", return_value=root),
               patch.object(lab, "_safe_lab")):
             self.assertFalse(readiness.inspect_vendor_model_import()["verified"])
