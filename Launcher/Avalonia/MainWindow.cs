@@ -2143,12 +2143,8 @@ public sealed class MainWindow : Window
         };
         corePanel.Children.Add(replaceApproval);
         var addonConflicts = Text("", 12, MutedBrush);
-        // An explicit action replaces the old approve-checkbox-then-Apply flow.
-        // Clicking it approves only the previewed, replaceable unmanaged files.
-        var replaceAddonNow = Button("BACK UP & REPLACE FILES", true);
-        replaceAddonNow.IsVisible = false;
-        replaceAddonNow.IsEnabled = false;
-        var applyAddons = Button("APPLY SHARED ADD-ON CHANGES", true);
+        // A single, stable action authorizes backed-up replacement of eligible files.
+        var applyAddons = Button("APPLY CHANGES", true);
         var addonFeedback = Text("", 13, ForegroundBrush);
         bool addonCatalogueLoaded = false;
         var actions = new WrapPanel { ItemSpacing = 10, LineSpacing = 8 };
@@ -2281,7 +2277,8 @@ public sealed class MainWindow : Window
             "Managed per-game components are available independently of either runtime. " +
             "Their ZIPs and file ownership are verified, but compatibility with the " +
             "experimental NeuralHub rendering backend is not guaranteed. " +
-            "Applying add-ons does not install NeuralHub or change the legacy runtime.",
+            "Apply installs checked and removes unchecked components, backing up replaceable or modified files. " +
+            "It does not change the selected runtime.",
             12, MutedBrush));
         sharedAddons.Children.Add(Text(
             "Core AMDNR host files and legacy *-Runtime.zip packages are " +
@@ -2290,7 +2287,6 @@ public sealed class MainWindow : Window
         sharedAddons.Children.Add(extraAddonOptions);
         sharedAddons.Children.Add(backupModifiedApproval);
         sharedAddons.Children.Add(addonConflicts);
-        sharedAddons.Children.Add(replaceAddonNow);
         sharedAddons.Children.Add(applyAddons);
         sharedAddons.Children.Add(addonFeedback);
         var top = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), ColumnSpacing = 16 };
@@ -2365,67 +2361,6 @@ public sealed class MainWindow : Window
                 Buttons();
             }
         }
-        bool addonPreviewBusy = false;
-        bool addonRequiresReplacement = false;
-        bool addonHasBlockedConflicts = false;
-        async Task ReviewPendingAddons()
-        {
-            if (_backend is null || busy || addonPreviewBusy) return;
-            addonPreviewBusy = true;
-            addonRequiresReplacement = false;
-            addonHasBlockedConflicts = false;
-            var messages = new List<string>();
-            try
-            {
-                foreach (var (release, checkbox) in selectedAddons)
-                {
-                    if (checkbox.IsChecked != true || installedAddons.ContainsKey(release.Asset))
-                        continue;
-                    try
-                    {
-                        var preview = await _backend.PreviewComponentAsync(
-                            gameExe, release.Tag, release.Asset);
-                        if (preview.SafetyLimitExceeded)
-                        {
-                            addonHasBlockedConflicts = true;
-                            messages.Add(release.Name + ": package exceeds extraction limits.");
-                        }
-                        else if (preview.ManagedConflicts.Count > 0)
-                        {
-                            addonHasBlockedConflicts = true;
-                            messages.Add(release.Name + ": files owned by bridge/other add-ons: " +
-                                string.Join(", ", preview.ManagedConflicts.Take(5)) +
-                                ". Uncheck the old component and Apply; the installer rechecks after removal.");
-                        }
-                        else if (preview.ConflictCount > preview.ReplaceableCount)
-                        {
-                            addonHasBlockedConflicts = true;
-                            messages.Add(release.Name + ": non-replaceable paths: " +
-                                string.Join(", ", preview.Conflicts.Take(5)));
-                        }
-                        else if (preview.ConflictCount > 0)
-                        {
-                            addonRequiresReplacement = true;
-                            messages.Add(release.Name + ": " + preview.ConflictCount +
-                                " existing files can be backed up and replaced: " +
-                                string.Join(", ", preview.Conflicts.Take(5)));
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        addonHasBlockedConflicts = true;
-                        messages.Add(release.Name + ": preview failed: " + ex.Message);
-                    }
-                }
-                replaceAddonNow.IsVisible = addonRequiresReplacement;
-                addonConflicts.Text = string.Join("\n", messages);
-            }
-            finally
-            {
-                addonPreviewBusy = false;
-                Buttons();
-            }
-        }
         async Task LoadOptionalAddons()
         {
             if (_backend is null) return;
@@ -2473,11 +2408,7 @@ public sealed class MainWindow : Window
                         Content = release.Name + (existing ? " (installed)" : ""),
                         Foreground = ForegroundBrush, IsChecked = existing,
                     };
-                    toggle.IsCheckedChanged += async (_, _) =>
-                    {
-                        Buttons();
-                        await ReviewPendingAddons();
-                    };
+                    toggle.IsCheckedChanged += (_, _) => Buttons();
                     extraAddonOptions.Children.Add(toggle);
                     if (release.Asset.StartsWith("AMDNR-Mochi-", StringComparison.OrdinalIgnoreCase))
                         extraAddonOptions.Children.Add(Text(
@@ -2492,7 +2423,6 @@ public sealed class MainWindow : Window
                 if (!backupModifiedApproval.IsVisible)
                     backupModifiedApproval.IsChecked = false;
                 Buttons();
-                await ReviewPendingAddons();
             }
             catch (Exception ex)
             {
@@ -2517,12 +2447,6 @@ public sealed class MainWindow : Window
                 ? "NATIVE AMDNR (lmxxf)  ·  SELECTED" : "USE NATIVE AMDNR (lmxxf)";
             bool addOnsSelected = selectedAddons.Any(x =>
                 (x.Option.IsChecked == true) != installedAddons.ContainsKey(x.Release.Asset));
-            bool removalModified = selectedAddons.Any(x =>
-                x.Option.IsChecked != true &&
-                installedAddons.TryGetValue(x.Release.Asset, out var item) &&
-                item.Modified.Count > 0);
-            bool removeFirst = selectedAddons.Any(x =>
-                x.Option.IsChecked != true && installedAddons.ContainsKey(x.Release.Asset));
             install.IsEnabled = !busy && catalogLoaded && !migrationPending &&
                 !bridgeInstalled && NativeAvailable();
             legacyInstall.IsEnabled = !busy && catalogLoaded && !migrationPending &&
@@ -2533,10 +2457,6 @@ public sealed class MainWindow : Window
                 bridgeInstalled && actualInstalledRuntime is not null && actualInstalledRuntime != "lmxxf" &&
                 actualInstalledHost is not null && runtimeByHost.TryGetValue(actualInstalledHost, out var nativeOptions) &&
                 nativeOptions.Contains("lmxxf");
-            replaceAddonNow.IsEnabled = !busy && addonCatalogueLoaded &&
-                !addonPreviewBusy && addonRequiresReplacement &&
-                (!addonHasBlockedConflicts || removeFirst) &&
-                (!removalModified || backupModifiedApproval.IsChecked == true);
             updateHost.IsVisible = true;
             chooseLatest.IsVisible = bridgeInstalled && catalogLoaded &&
                 actualInstalledHost is not null && actualInstalledHost != latestHost;
@@ -2555,10 +2475,11 @@ public sealed class MainWindow : Window
                 runtimeByHost.TryGetValue(Host(), out var compatible) &&
                 compatible.Contains("latest");
             nativeRuntime.IsEnabled = !busy && catalogLoaded && NativeAvailable();
-            applyAddons.IsEnabled = !busy && addonCatalogueLoaded && addOnsSelected &&
-                !addonPreviewBusy && (!addonHasBlockedConflicts || removeFirst) &&
-                !addonRequiresReplacement &&
-                (!removalModified || backupModifiedApproval.IsChecked == true);
+            applyAddons.IsEnabled = !busy && addonCatalogueLoaded && addOnsSelected;
+            foreach (var (_, option) in selectedAddons)
+                option.IsEnabled = !busy;
+            addonConflicts.Text = "Apply backs up replaceable files automatically. " +
+                "Unsafe or other managed-file conflicts remain protected.";
             install.Content = "INSTALL AMDNR";
         }
 
@@ -2750,7 +2671,7 @@ public sealed class MainWindow : Window
             }
         }
 
-        async Task RunInstall(bool approveReplacement = false, bool addonsOnly = false)
+        async Task RunInstall(bool addonsOnly = false)
         {
             if (busy || (!addonsOnly && migrationPending)) return;
             if (!addonsOnly && !RuntimeAvailable())
@@ -2760,14 +2681,6 @@ public sealed class MainWindow : Window
             }
             if (addonsOnly && !selectedAddons.Any(x =>
                     (x.Option.IsChecked == true) != installedAddons.ContainsKey(x.Release.Asset))) return;
-            bool removeFirst = selectedAddons.Any(x =>
-                x.Option.IsChecked != true && installedAddons.ContainsKey(x.Release.Asset));
-            if (addonsOnly && (addonPreviewBusy || (addonHasBlockedConflicts && !removeFirst) ||
-                (addonRequiresReplacement && !approveReplacement)))
-            {
-                feedback.Text = "Review add-on file conflicts and approve safe backups first.";
-                return;
-            }
             if (!addonsOnly && !bridgeInstalled && conflicts && replaceApproval.IsChecked != true)
             {
                 feedback.Text = "Approve backup and replacement of old hooks first.";
@@ -2825,10 +2738,6 @@ public sealed class MainWindow : Window
                     if (!installedAddons.TryGetValue(release.Asset, out var previous)) continue;
                     try
                     {
-                        if (previous.Modified.Count > 0 &&
-                            backupModifiedApproval.IsChecked != true)
-                            throw new InvalidOperationException(
-                                "Approve preservation of modified files before removal.");
                         await _backend.RemoveComponentAsync(gameExe, release.Asset,
                             backupModified: previous.Modified.Count > 0);
                         added.Add("Removed " + release.Name);
@@ -2844,8 +2753,8 @@ public sealed class MainWindow : Window
                     if (checkbox.IsChecked != true || installedAddons.ContainsKey(release.Asset)) continue;
                     try
                     {
-                        // Preview validates archive contents and the destination;
-                        // never overwrite unrelated files without a separate review.
+                        // Recheck each selected package at Apply time. The user
+                        // authorizes backed-up replacement, never unsafe ownership conflicts.
                         var preview = await _backend.PreviewComponentAsync(
                             gameExe, release.Tag, release.Asset);
                         if (preview.SafetyLimitExceeded || preview.ManagedConflicts.Count > 0 ||
@@ -2858,12 +2767,6 @@ public sealed class MainWindow : Window
                             continue;
                         }
                         var replacement = preview.ConflictCount > 0;
-                        if (replacement && !approveReplacement)
-                        {
-                            skipped.Add(release.Name + ": existing files need backup approval: " +
-                                string.Join(", ", preview.Conflicts.Take(5)));
-                            continue;
-                        }
                         await _backend.InstallComponentAsync(
                             gameExe, release.Tag, release.Asset, replaceConflicts: replacement);
                         added.Add("Installed " + release.Name);
@@ -2892,7 +2795,6 @@ public sealed class MainWindow : Window
             finally
             {
                 busy = false;
-                await ReviewPendingAddons();
                 Buttons();
             }
         }
@@ -3642,7 +3544,6 @@ public sealed class MainWindow : Window
             await Check();
         };
         UpdateNeuralHubView();
-        replaceAddonNow.Click += async (_, _) => await RunInstall(approveReplacement: true, addonsOnly: true);
         uninstall.Click += async (_, _) =>
         {
             if (busy || !bridgeInstalled) return;
