@@ -38,9 +38,16 @@ contains `--disable-gpu`: the vendor app or WebView2 may ignore this
 option, and passing it is not proof of software rendering. No vendor
 binary, Wine runner, model files or game prefix are changed.
 
-Browser-profile clearing fixed a manual launch once but did not yet
-reliably fix the Avalonia white window; do not treat it as a guaranteed
-WebView2 graphics workaround.
+On 2026-12-01, the terminal manager launch with both a fresh browser
+profile and `--neuralhub-host-webview-disable-gpu` rendered the authentic
+NeuralHub 0.9 UI. Running WebView2 processes showed `--disable-gpu`
+and `--disable-gpu-compositing`, confirming the host-switch path was
+applied. The Avalonia **OPEN NEURALHUB 0.9** button now includes this
+switch along with the fresh-profile cleanup (no backup). The exact
+independent cause of the earlier white windows remains unproven;
+confirm the Avalonia path by testing it after updating the branch.
+This changes the WebView2 GUI graphics path only, not the AMD HIP7
+compute bridge or in-game neural rendering status.
 
 The model-store shortcut opens only the existing
 `~/.cache/amdnr-linux/neuralhub09-webview-lab-v1/compatdata/pfx/drive_c/users/steamuser/AppData/Local/Danielblnc/NeuralHub/data`
