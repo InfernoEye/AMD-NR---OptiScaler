@@ -113,8 +113,11 @@ def prepare(proton: Path, native_hip: Path, output: Path, *, approved=False,
     if any(p.is_symlink() for p in (output, *output.parents)) or output.exists():
         raise ValueError("Choose a new non-symlinked output directory.")
     original = proton.parent / "files/lib/wine/x86_64-windows/cabinet.dll"
-    if not proton.is_file() or digest(original) != cabinet.ORIGINAL_SHA:
-        raise ValueError("Unreviewed Proton Cabinet; this build is not supported yet.")
+    if not proton.is_file() or not original.is_file() or original.stat().st_size>64*1024**2:
+        raise ValueError("Selected Proton has no usable Cabinet DLL.")
+    original_bytes = original.read_bytes()
+    cabinet.export_table(original_bytes)
+    original_sha = hashlib.sha256(original_bytes).hexdigest()
     if not native_hip.name.startswith("libamdhip64.so.7") or not native_hip.is_file():
         raise ValueError("Select the installed native ROCm HIP7 library.")
     with native_hip.open("rb") as f:
@@ -126,7 +129,7 @@ def prepare(proton: Path, native_hip: Path, output: Path, *, approved=False,
     if not wine_include.is_dir():
         raise ValueError("Wine headers missing; select --wine-include.")
     report = {"status": "preview", "output": str(output), "proton": str(proton),
-              "cabinet_sha256": cabinet.ORIGINAL_SHA, "native_hip": str(native_hip),
+              "cabinet_sha256": original_sha, "native_hip": str(native_hip),
               "hip_dependencies": {k: str(v) for k, v in dependencies(native_hip).items()},
               "game_files_modified": False, "prefix_modified": False,
               "rendering_verified": False, "install_ready": False}
@@ -179,6 +182,8 @@ def prepare(proton: Path, native_hip: Path, output: Path, *, approved=False,
         proxy = bundle / "cabinet"
         run([sys.executable, str(ROOT / "tools/neuralhub_lzms/build_cabinet_proxy.py"),
              "--original", str(original), "--bridge", str(lz), "--output", str(proxy)])
+        if digest(proxy / "cabinet_original.dll") != original_sha:
+            raise ValueError("Selected Proton Cabinet changed during preparation.")
         proxy_unix = proxy / "x86_64-unix/amdnr_lzms.so"
         lz_libs = stage_libs(proxy_unix, proxy / "native-libs")
         run(["patchelf", "--force-rpath", "--set-rpath",
