@@ -537,6 +537,14 @@ def status(exe: Path | None = None, runtime: str = "lmxxf",
         "steam_options_unchanged": True,
     }
     if exe is not None:
+        if modern:
+            try:
+                import neuralhub_steam
+                from neuralhub_provision import status as provision_status
+                ctx = neuralhub_steam.resolve(exe, proton=proton, appid=appid)
+                report["vendor_provision"] = provision_status(cache_dir(), ctx, host, runtime, model=model)
+            except (OSError, ValueError, RuntimeError) as error:
+                report["vendor_provision"] = {"phase": "unavailable", "error": str(error)}
         from bridge_migration import pending_snapshot
         pending = pending_snapshot(exe)
         report["migration_pending"] = pending is not None
@@ -1498,10 +1506,29 @@ def prepare_neuralhub(exe: Path, approved: bool, runtime: str, host: str, *,
     if not approved:
         raise ValueError("NeuralHub preparation requires explicit approval.")
     ctx = neuralhub_steam.resolve(exe, proton=proton, appid=appid)
-    assets = neuralhub_game.prepare(cache_dir(), ctx, host, runtime, model=model,
-                                    compiler=compiler, approved=approved)
-    return {"prepared": True, "host_version": host, "selected_runtime": runtime,
-            "package": assets["workspace"], "steam_modified": False, "rendering_verified": False}
+    from neuralhub_provision import provision
+    from neuralhub_transition import operation, require_idle
+    with operation(cache_dir(), exe):
+        require_idle(exe)
+        result = provision(cache_dir(), ctx, host, runtime, model=model, compiler=compiler, approved=approved)
+    return {**result, "host_version": host, "selected_runtime": runtime,
+            "steam_modified": False, "rendering_verified": False}
+
+
+def launch_neuralhub_manager(exe: Path, approved: bool, runtime: str, host: str, *,
+                             proton=None, appid=None, model=None, compiler=None) -> dict:
+    import neuralhub_steam
+    from neuralhub_provision import launch_manager
+    from neuralhub_transition import operation, require_idle
+    host, runtime = validate_pair(host, runtime)
+    if not is_neuralhub(runtime):
+        raise ValueError("Select a Daniel release above 0.6.0.")
+    ctx = neuralhub_steam.resolve(exe, proton=proton, appid=appid)
+    with operation(cache_dir(), exe):
+        require_idle(exe)
+        result = launch_manager(cache_dir(), ctx, host, runtime, model=model, compiler=compiler, approved=approved)
+    return {**result, "host_version": host, "selected_runtime": runtime,
+            "steam_modified": False, "rendering_verified": False}
 
 
 def install(exe: Path, approved: bool, runtime: str = "lmxxf", *,
