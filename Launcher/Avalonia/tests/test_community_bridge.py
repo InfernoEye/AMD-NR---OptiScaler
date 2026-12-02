@@ -265,6 +265,44 @@ class BridgeTests(unittest.TestCase):
                 b"x" * (256 * 1024 + 1), "https://api.github.com/releases"))
 
 
+    def test_dynamic_host_discovery_persistence_and_staging(self):
+        def release(host, prerelease=False):
+            return {"tag_name": "Alpha" + host, "prerelease": prerelease,
+                    "assets": [
+                        {"name": f"AMDNR-v{host}.zip", "size": 1234,
+                         "digest": "sha256:" + "a" * 64},
+                        {"name": "AMDNR-lmxxf-0.4.6.2.zip", "size": 5678,
+                         "digest": "sha256:" + "b" * 64}]}
+        releases = [release("0.3.5.8.30"), release("0.3.5.8.100"),
+                    release("0.3.5.8.101", prerelease=True)]
+        bad = release("0.3.5.8.102")
+        bad["assets"][0].pop("digest")
+        releases.append(bad)
+        with patch.dict(bridge.HOST_SPECS, clear=False):
+            with patch.object(bridge.urllib.request, "urlopen",
+                              return_value=io.BytesIO(json.dumps(releases).encode())):
+                discovered = bridge.refresh_host_specs()
+            self.assertEqual(set(discovered), {"0.3.5.8.30", "0.3.5.8.100"})
+            self.assertEqual(bridge.hosts_catalog()["default"], "0.3.5.8.100")
+            self.assertEqual(bridge.compatible_runtimes("0.3.5.8.30"), ("lmxxf",))
+            for host in discovered:
+                del bridge.HOST_SPECS[host]
+            bridge.load_discovered_hosts()
+            self.assertEqual(bridge.HOST_SPECS["0.3.5.8.30"]["lmxxf_size"], 5678)
+            self.assertEqual(bridge.hosts_catalog()["default"], "0.3.5.8.100")
+            src = self.root / "source"
+            (src / "linux").mkdir(parents=True)
+            manager = src / "linux/manage.py"
+            manager.write_text(bridge.UPSTREAM_HOST_ENTRY + "\n" +
+                               bridge.UPSTREAM_LMXXF_ENTRY + "\n}\n")
+            setup = src / "linux/setup.py"
+            setup.write_text(bridge.UPSTREAM_DEFAULT_HOST + "\n")
+            self.assertTrue(bridge.apply_current_amdnr_pin(src, "0.3.5.8.30"))
+            self.assertIn('"0.3.5.8.30": runtimes.Download(', manager.read_text())
+            self.assertIn('"'+ "b" * 64 + '", 5678)', manager.read_text())
+            self.assertIn('RELEASE_VERSION = "0.3.5.8.30"', setup.read_text())
+            self.assertFalse(bridge.apply_current_amdnr_pin(src, "0.3.5.8.30"))
+
     def test_version_catalog_supports_reviewed_hosts_with_host_specific_runtimes(self):
         catalog = bridge.hosts_catalog()
         versions = {item["version"]: item for item in catalog["hosts"]}
