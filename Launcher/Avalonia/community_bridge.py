@@ -243,7 +243,7 @@ def validate_pair(host: str, runtime: str) -> tuple[str, str]:
 
 def hosts_catalog() -> dict:
     versions = sorted(HOST_SPECS, key=lambda version: (
-        tuple(int(part) for part in re.findall(r"\\d+", version)),
+        tuple(int(part) for part in re.findall(r"[0-9]+", version)),
         1 if "R" not in version else 2), reverse=True)
     return {"default": versions[0],
             "bridge_version": VERSION, "hosts": [
