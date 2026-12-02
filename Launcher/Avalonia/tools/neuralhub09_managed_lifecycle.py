@@ -108,8 +108,7 @@ class Lifecycle:
                 or record.get("control_identity")!=game.identity(control)):
             raise ValueError("Lifecycle identity changed.")
         game.manifest(record.get("hashes"))
-        if set(game.manifest(record.get("cabinet_hashes")))!=set(prefix.NAMES):
-            raise ValueError("Incomplete Cabinet manifest.")
+        prefix.inventory_names(game.manifest(record.get("cabinet_hashes")))
         registry.valid_value(record["registry_before"])
         if not isinstance(record.get("options"),(str,dict)):
             raise ValueError("Missing launch options in lifecycle receipt.")
