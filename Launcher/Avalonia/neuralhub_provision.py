@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import sys
@@ -20,6 +21,8 @@ from tools import neuralhub09_cabinet_transaction as files
 
 STATE = "vendor-provision.json"
 STAGE = "vendor-game"
+IMPORT = "model-import"
+IMPORT_WINDOWS = r"S:\nvngx_dlssnr.dll"
 
 
 def workspace_for(cache, ctx, host, runtime, *, model=None, compiler=None):
@@ -54,12 +57,96 @@ def _target(workspace, ctx):
     return workspace / STAGE / ctx.executable.name
 
 
+def _import_source(cache, model=None):
+    """Reuse verified owned source cache; otherwise discover installed games."""
+    nr = prep.nr
+    if model is not None:
+        return nr.verify_host_link_model(Path(model))
+    model_cache = cache / "neuralhub-nr-input"
+    prep._guard(model_cache)
+    candidates = []
+    if model_cache.is_dir():
+        for folder in sorted(model_cache.glob("nvidia-nr-*")):
+            try:
+                source = folder / nr.MODEL_NAME
+                data = nr.inventory(source)
+                prep._guard(source)
+                if data["cc_model_eligible"] and nr._verified_cache(folder, data):
+                    candidates.append(data)
+            except (OSError, ValueError):
+                continue
+    if candidates:
+        selected = max(candidates, key=lambda x: x["version_components"])
+        return nr.verify_host_link_model(Path(selected["input"]))
+    for candidate in nr.find_in_installed_steam_games():
+        if candidate["cc_model_eligible"]:
+            prepared = nr.prepare(Path(candidate["input"]), model_cache)
+            return nr.verify_host_link_model(Path(prepared["location"]) / nr.MODEL_NAME)
+    return None
+
+
+def prepare_import_drive(cache, workspace, model=None):
+    """Expose one private, verified source DLL in the manager prefix only."""
+    from uuid import uuid4
+    folder = workspace / IMPORT
+    prep._guard(folder)
+    folder.mkdir(mode=0o700, exist_ok=True)
+    target = folder / prep.nr.MODEL_NAME
+    identity = None
+    if target.exists() and model is None:
+        try:
+            identity = prep.nr.verify_host_link_model(target)
+        except (OSError, ValueError):
+            pass
+    if identity is None:
+        source = _import_source(cache, model)
+        if source is not None:
+            if target.exists() or target.is_symlink():
+                prep._guard(target)
+                if not target.is_file():
+                    raise ValueError("Invalid previous NR import file.")
+                if prep.check.digest(target) != source["sha256"]:
+                    target.rename(folder / ("previous-" + uuid4().hex + ".dll"))
+            if not target.exists():
+                pending = folder / (".model-" + uuid4().hex)
+                try:
+                    files.copy_new(Path(source["input"]), pending)
+                    if prep.check.digest(pending) != source["sha256"]:
+                        raise ValueError("NR source changed while staging import.")
+                    pending.rename(target)
+                finally:
+                    pending.unlink(missing_ok=True)
+            identity = prep.nr.verify_host_link_model(target, expected={
+                "sha256": source["sha256"], "file_version": source["file_version"]})
+    # Never point the manager at an unverified stale DLL.
+    if identity is None and (target.exists() or target.is_symlink()):
+        prep._guard(target)
+        target.rename(folder / ("unverified-" + uuid4().hex + ".dll"))
+    dos = workspace / prep.lab.LAB_NAME / "compatdata/pfx/dosdevices"
+    prep._guard(dos)
+    dos.mkdir(mode=0o700, exist_ok=True)
+    drive = dos / "s:"
+    if drive.is_symlink():
+        if drive.resolve() != folder:
+            drive.rename(dos / (".amdnr-previous-s-" + uuid4().hex))
+    elif drive.exists():
+        raise ValueError("S: in the manager prefix is not a drive mapping.")
+    if not drive.is_symlink():
+        drive.symlink_to(folder, target_is_directory=True)
+    files.sync_dir(dos)
+    return {"import_ready": identity is not None, "import_path": IMPORT_WINDOWS,
+            "model_version": identity["file_version"] if identity else None}
+
+
 def status(cache, ctx, host, runtime, *, model=None, compiler=None):
     workspace = workspace_for(cache, ctx, host, runtime, model=model, compiler=compiler)
     record = _read(workspace, ctx, host, runtime)
     return {"phase": record["phase"] if record else "not_started",
             "workspace": str(workspace), "deployment_target": str(_target(workspace, ctx)),
-            "model_source": str(model) if model else None}
+            "model_source": str(model) if model else None,
+            "import_ready": bool(record and record.get("import_ready")),
+            "import_path": IMPORT_WINDOWS,
+            "model_version": record.get("model_version") if record else None}
 
 
 def _progress(message):
@@ -123,6 +210,7 @@ def provision(cache, ctx, host, runtime, *, model=None, compiler=None, approved=
         if not target.exists():
             files.copy_new(ctx.executable, target)
         prep.check.checked(target.parent, target.name)
+        record.update(prepare_import_drive(cache, workspace, model))
         _write(workspace, record, "manager_ready")
         _progress("NeuralHub ready. In its manager select this staging game, not the live game: " + str(target))
         return status(cache, ctx, host, runtime, model=model, compiler=compiler)
@@ -140,8 +228,12 @@ def launch_manager(cache, ctx, host, runtime, *, model=None, compiler=None, appr
             raise ValueError("Install NeuralHub and dependencies first.")
         target = _target(workspace, ctx)
         prep.check.checked(target.parent, target.name)
-        if model:
-            _progress("Import your selected NVIDIA NR source in NeuralHub: " + str(model))
+        record.update(prepare_import_drive(cache, workspace, model))
+        _write(workspace, record, record["phase"])
+        if record["import_ready"]:
+            _progress("In NeuralHub click Import nvngx_dlssnr.dll, open This PC > S:, select nvngx_dlssnr.dll.")
+        else:
+            _progress("No verified local NR source found. Import your own nvngx_dlssnr.dll manually.")
         result = prep.lab.run_installed_manager(approved=True, acknowledge_host_access=True,
                     timeout=3600, wine_bundle=workspace / prep.LINUX_BUNDLE,
                     workspace=workspace, setup_identity=tuple(record["setup"]), deployment_target=target)
