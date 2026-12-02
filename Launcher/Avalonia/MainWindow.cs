@@ -2926,14 +2926,12 @@ public sealed class MainWindow : Window
                     neuralPreparationStatus.Text += Environment.NewLine + Environment.NewLine +
                         (neuralImportReady ? "NR model ready (" + neuralImportVersion + ")." : "The launcher checks the local model cache when you launch NeuralHub.") +
                         Environment.NewLine + "1. Click Import nvngx_dlssnr.dll in NeuralHub." +
-                        Environment.NewLine + "2. Open This PC (My Computer) > S: and select nvngx_dlssnr.dll." +
-                        Environment.NewLine + @"   File: S:\nvngx_dlssnr.dll" +
-                        Environment.NewLine + @"   If S: is missing: C:\AMDNR-Import\nvngx_dlssnr.dll" +
-                        Environment.NewLine + "3. In Add Game, open This PC > G: and select " + neuralDeploymentWindows + "." +
-                        Environment.NewLine + @"   If G: is empty, paste C:\AMDNR-Game\" + Path.GetFileName(neuralDeploymentTarget) + " into the file name field." +
-                        Environment.NewLine + "Both paths refer to the same protected deployment folder. Install the loader there, then close the manager." +
-                        Environment.NewLine + "Linux fallback path: " + neuralDeploymentTarget +
-                        Environment.NewLine + "If S: is empty, choose your own NR source DLL.";
+                        Environment.NewLine + @"2. Open This PC > C: > AMDNR-Import and select nvngx_dlssnr.dll." +
+                        Environment.NewLine + @"   File: C:\AMDNR-Import\nvngx_dlssnr.dll" +
+                        Environment.NewLine + "3. In Add Game, open This PC > C: > AMDNR-Game and select " + Path.GetFileName(neuralDeploymentTarget) + "." +
+                        Environment.NewLine + "   File: " + neuralDeploymentWindows +
+                        Environment.NewLine + "Install the NeuralHub loader there, then close the manager." +
+                        Environment.NewLine + "If the import folder is empty, choose your own NR source DLL.";
                 }
             }
             catch (Exception ex)
@@ -2987,7 +2985,7 @@ public sealed class MainWindow : Window
             neuralProgress.IsVisible = true;
             neuralFeedback.Text = restoring ? "Restoring the managed game files and Proton settings…"
                 : preparing ? "Installing NeuralHub and compiling Linux compatibility dependencies…"
-                : launchingManager ? @"In NeuralHub: import from S: or C:\AMDNR-Import. Then Add Game: " + neuralDeploymentWindows + @" (fallback C:\AMDNR-Game\" + Path.GetFileName(neuralDeploymentTarget) + ")"
+                : launchingManager ? @"In NeuralHub: import C:\AMDNR-Import\nvngx_dlssnr.dll. Then Add Game: " + neuralDeploymentWindows
                 : "Verifying the vendor deployment and integrating with AMDNR…";
             _status.Text = neuralFeedback.Text;
             var acceptProgress = true;
