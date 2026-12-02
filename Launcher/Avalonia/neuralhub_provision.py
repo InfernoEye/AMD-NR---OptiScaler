@@ -261,7 +261,8 @@ def launch_manager(cache, ctx, host, runtime, *, model=None, compiler=None, appr
             _progress("No verified local NR source found. Import your own nvngx_dlssnr.dll manually.")
         result = prep.lab.run_installed_manager(approved=True, acknowledge_host_access=True,
                     timeout=3600, wine_bundle=workspace / prep.LINUX_BUNDLE,
-                    workspace=workspace, setup_identity=tuple(record["setup"]), deployment_target=target)
+                    workspace=workspace, setup_identity=tuple(record["setup"]), deployment_target=target,
+                    import_folder=workspace / IMPORT)
         if result["status"] != "vendor_manager_exited":
             raise ValueError("NeuralHub manager did not exit successfully: " + result["status"])
         if record["phase"] != "prepared":
