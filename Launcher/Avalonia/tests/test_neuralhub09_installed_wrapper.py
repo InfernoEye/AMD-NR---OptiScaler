@@ -134,6 +134,40 @@ class InstalledWrapperTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, want):
                     runtime.check_command(argv, environment, record)
 
+    def test_steam_bootstrap_for_nested_unreal_executable(self):
+        install = self.root / "steamapps/common/Subnautica2"
+        actual = install / "Subnautica2/Binaries/Win64/Subnautica2-Win64-Shipping.exe"
+        actual.parent.mkdir(parents=True)
+        actual.write_bytes(b"game")
+        bootstrap = install / "Subnautica2.exe"
+        bootstrap.write_bytes(b"bootstrap")
+        record = {"executable": str(actual), "prefix": str(self.prefix), "proton": str(self.proton)}
+        env = {"STEAM_COMPAT_DATA_PATH": str(self.prefix.parent)}
+        cmd = ["/usr/bin/env", str(self.proton), "waitforexitandrun", str(bootstrap), "--original-argument"]
+        runtime.check_command(cmd, env, record)
+        self.assertEqual(cmd[-2:], [str(bootstrap), "--original-argument"])
+        unrelated = install.parent / "OtherGame/OtherGame.exe"
+        unrelated.parent.mkdir()
+        unrelated.write_bytes(b"other game")
+        with self.assertRaisesRegex(ValueError, "different game executable"):
+            runtime.check_command([*cmd[:3], str(unrelated)], env, record)
+        alias = install / "outside.exe"
+        alias.symlink_to(unrelated)
+        with self.assertRaisesRegex(ValueError, "different game executable"):
+            runtime.check_command([*cmd[:3], str(alias)], env, record)
+
+    def test_startup_error_is_written_to_wrapper_log(self):
+        env = {"PATH": os.defpath, "STEAM_COMPAT_DATA_PATH": str(self.prefix.parent)}
+        other = self.game / "Other.exe"
+        other.write_bytes(b"other")
+        process = subprocess.run([str(self.installed / "run.sh"), str(self.proton), "run", str(other)],
+                                 env=env, capture_output=True, text=True, timeout=15)
+        self.assertNotEqual(process.returncode, 0)
+        self.assertIn("different game executable", process.stderr)
+        log = (self.installed / "launch.log").read_text()
+        self.assertIn("AMDNR NeuralHub launch blocked:", log)
+        self.assertIn(str(other), log)
+
     def test_tampering_with_bridge_cabinet_game_or_runner_blocks_activation(self):
         for path in (self.installed / runtime.HIP, self.installed / 'hip/x86_64-unix/amdhip64_7.so',
                      self.installed / 'cabinet/x86_64-unix/amdnr_lzms.so', self.game / 'version.dll',
