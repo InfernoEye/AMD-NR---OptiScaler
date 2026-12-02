@@ -214,10 +214,19 @@ def provision(cache, ctx, host, runtime, *, model=None, compiler=None, approved=
                       "setup_url": spec[0]}
             _write(workspace, record, "preparing")
         if record["phase"] in ("manager_ready", "manager_closed", "prepared"):
-            prep.launch.verify(workspace / prep.LINUX_BUNDLE, ctx.proton)
-            prep.lab.installed_manager(workspace / prep.lab.LAB_NAME, workspace=workspace,
-                                       setup_identity=tuple(record["setup"]))
-            return status(cache, ctx, host, runtime, model=model, compiler=compiler)
+            try:
+                prep.launch.verify(workspace / prep.LINUX_BUNDLE, ctx.proton)
+                prep.lab.installed_manager(workspace / prep.lab.LAB_NAME, workspace=workspace,
+                                           setup_identity=tuple(record["setup"]))
+                target = _target(workspace, ctx)
+                prep.check.checked(target.parent, target.name)
+            except (OSError, ValueError, RuntimeError) as error:
+                _progress("Refreshing incomplete cached NeuralHub preparation: " + str(error))
+                _write(workspace, record, "preparing")
+            else:
+                record.update(prepare_import_drive(cache, workspace, model))
+                _write(workspace, record, record["phase"])
+                return status(cache, ctx, host, runtime, model=model, compiler=compiler)
         name, digest, size = record["setup"]
         assets = workspace.parent.parent / "neuralhub-assets"
         archive = prep.acquire.ensure_cached(assets, prep.community.ARCHIVE,
@@ -275,7 +284,7 @@ def launch_manager(cache, ctx, host, runtime, *, model=None, compiler=None, appr
         target = _target(workspace, ctx)
         prep.check.checked(target.parent, target.name)
         record.update(prepare_import_drive(cache, workspace, model))
-        _write(workspace, record, record["phase"])
+        _write(workspace, record, "manager_ready")
         if record["import_ready"]:
             _progress(r"In NeuralHub click Import nvngx_dlssnr.dll, open This PC > S:, select nvngx_dlssnr.dll. Fallback: C:\AMDNR-Import\nvngx_dlssnr.dll.")
         else:
@@ -286,8 +295,9 @@ def launch_manager(cache, ctx, host, runtime, *, model=None, compiler=None, appr
                     import_folder=workspace / IMPORT)
         if result["status"] != "vendor_manager_exited":
             raise ValueError("NeuralHub manager did not exit successfully: " + result["status"])
-        if record["phase"] != "prepared":
-            _write(workspace, record, "manager_closed")
+        # A reopened manager may have changed its model or deployment.
+        # Assemble again from the genuine vendor output on completion.
+        _write(workspace, record, "manager_closed")
         return status(cache, ctx, host, runtime, model=model, compiler=compiler)
 
 
