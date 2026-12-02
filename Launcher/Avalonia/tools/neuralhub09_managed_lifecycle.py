@@ -290,7 +290,7 @@ class Lifecycle:
         files.atomic_json(self.receipt,record)
         return record
 
-    def restore(self,*,preserve_replaced_configs=False):
+    def restore(self,*,preserve_replaced_configs=False,force_owned=False):
         """Undo installed changes using persistent evidence, without prepared assets.
 
         Opt in only after user approval to back up and remove regular files at
@@ -316,7 +316,7 @@ class Lifecycle:
                 raise ValueError("Required registry journal is missing.")
             if has_game:
                 saved,_ = game.recovery_plan(self.root,self.game_journal,record["hashes"],transaction=transaction,
-                                             backup=backup,preserve_replaced_configs=preserve_replaced_configs)
+                                             backup=backup,preserve_replaced_configs=preserve_replaced_configs,force_owned=force_owned)
                 self._check_component_phase(phase,"game",saved)
             if has_prefix:
                 saved = prefix.recovery_plan(self.system,self.prefix_journal,transaction=transaction,
@@ -332,7 +332,7 @@ class Lifecycle:
             if has_game:
                 restored = game.recover(self.root,self.game_journal,record["hashes"],self.guard,
                                         transaction=transaction,backup=backup,
-                                        preserve_replaced_configs=preserve_replaced_configs)
+                                        preserve_replaced_configs=preserve_replaced_configs,force_owned=force_owned)
                 preserved = restored["preserved_configs"]
             if self.reg.get(registry.VALUE)!=before:
                 raise ValueError("Original Cabinet registry value not restored.")
