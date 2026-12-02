@@ -240,6 +240,14 @@ def launch_environment(root: Path, original: dict[str, str], proxy: str) -> dict
     return result
 
 
+def steam_install_root(exe: Path) -> Path | None:
+    """Identify one Steam installation, not the entire common directory."""
+    for parent in exe.parents:
+        if parent.parent.name == "common" and parent.parent.parent.name == "steamapps":
+            return parent
+    return None
+
+
 def check_command(argv: list[str], env: dict[str, str], record: dict) -> None:
     # Steam may put its Linux Runtime/reaper in front of Proton. Match the
     # installed runner and its next two command tokens without rebuilding argv.
@@ -260,9 +268,16 @@ def check_command(argv: list[str], env: dict[str, str], record: dict) -> None:
     index = match[0]
     if index + 2 >= len(argv) or argv[index + 1] not in {"run", "waitforexitandrun"}:
         raise ValueError("Unsupported Proton invocation; use Steam's unmodified %command%.")
-    target = Path(argv[index + 2])
-    if target.resolve(strict=True) != exe:
-        raise ValueError("Steam command selects a different game executable than the Cabinet override.")
+    target = Path(argv[index + 2]).resolve(strict=True)
+    if target != exe:
+        # Unreal and other games may launch a root bootstrap executable which
+        # spawns the actual Win64 executable. Do not rewrite Steam's argv or
+        # broaden the executable-scoped Cabinet registry override.
+        install = steam_install_root(exe)
+        if (install is None or not target.is_file() or target.suffix.casefold() != ".exe"
+                or not target.is_relative_to(install)):
+            raise ValueError(f"Steam command selects a different game executable: {target}; expected {exe} or an executable in its Steam installation.")
+        log_launch(exe.parent, f"Steam bootstrap executable: {target.name}; Cabinet remains scoped to {exe.name}.")
 
 
 def log_launch(root: Path, message: str) -> None:
@@ -301,4 +316,6 @@ if __name__ == "__main__":
     try:
         main(sys.argv[1:])
     except (OSError, ValueError, TypeError, KeyError) as error:
-        sys.exit(f"AMDNR NeuralHub launch blocked: {error}")
+        message = f"AMDNR NeuralHub launch blocked: {error}"
+        log_launch(Path(__file__).absolute().parent.parent, message)
+        sys.exit(message)
