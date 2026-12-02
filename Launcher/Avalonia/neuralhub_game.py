@@ -92,7 +92,9 @@ def prepared(cache: Path, host: str, runtime: str, *, exe: Path | None,
     try:
         from neuralhub_prepare import verify_prepared
         ctx = neuralhub_steam.resolve(exe, proton=proton, appid=appid)
-        from neuralhub_provision import workspace_for as provision_workspace
+        from neuralhub_provision import workspace_for as provision_workspace, status as provision_status
+        if provision_status(cache, ctx, host, runtime, model=model, compiler=compiler)["phase"] != "prepared":
+            return False
         path = provision_workspace(cache, ctx, host, runtime, model=model, compiler=compiler)
         verify_prepared(path, host, runtime, proton=ctx.proton, model=model)
         return True
