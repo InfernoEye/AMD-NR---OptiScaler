@@ -2925,6 +2925,7 @@ public sealed class MainWindow : Window
                         Environment.NewLine + "1. Click Import nvngx_dlssnr.dll in NeuralHub." +
                         Environment.NewLine + "2. Open This PC (My Computer) > S: and select nvngx_dlssnr.dll." +
                         Environment.NewLine + @"   File: S:\nvngx_dlssnr.dll" +
+                        Environment.NewLine + @"   If S: is missing: C:\AMDNR-Import\nvngx_dlssnr.dll" +
                         Environment.NewLine + "3. Install to this staging executable (not the live game): " + neuralDeploymentTarget +
                         Environment.NewLine + "If S: is empty, choose your own NR source DLL.";
                 }
