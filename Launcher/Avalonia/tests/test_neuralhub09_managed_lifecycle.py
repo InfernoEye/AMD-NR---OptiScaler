@@ -330,6 +330,26 @@ class ManagedLifecycleTests(unittest.TestCase):
         self.recover().restore()
         self.assertEqual(list(log.parent.iterdir()), [log])
 
+    def test_force_quarantine_detaches_game_when_prefix_is_unavailable(self):
+        from bridge_force_remove import quarantine_neuralhub
+        tx = self.tx()
+        record = tx.install()
+        binary = self.game / "VERSION.DLL"
+        (self.game / "version.dll").rename(binary)
+        binary.write_bytes(b"modified loader")
+        unrelated = self.game / "save.dat"
+        unrelated.write_bytes(b"save")
+        result = quarantine_neuralhub(self.game / "fixture.exe", record, "prefix unavailable")
+        self.assertEqual(result["issues"], [])
+        snapshot = Path(result["forced_quarantine"])
+        self.assertEqual((snapshot / "original/VERSION.DLL").read_bytes(), b"modified loader")
+        self.assertFalse(binary.exists())
+        self.assertFalse(tx.control.exists())
+        self.assertFalse(tx.game_journal.exists())
+        self.assertTrue(tx.prefix_journal.exists())
+        self.assertEqual(unrelated.read_bytes(), b"save")
+        self.assertEqual((self.game / "resource/shared.bin").read_bytes(), self.assets["resource/shared.bin"])
+
     def test_force_removes_replaced_binary_but_preserves_borrowed_and_unrelated_files(self):
         tx = self.tx()
         tx.install()
