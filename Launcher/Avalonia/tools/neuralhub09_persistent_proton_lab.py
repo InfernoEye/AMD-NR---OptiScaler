@@ -420,7 +420,47 @@ def configure_game_drive(root: Path, executable: Path) -> str:
         if drive.exists():
             raise ValueError("G: in the manager prefix is not a drive mapping.")
         drive.symlink_to(folder, target_is_directory=True)
+    # C: is the fixed Wine system drive. Use the same private deployment
+    # directory, not a second executable whose installed loader we cannot capture.
+    c_root = dos.parent / "drive_c"
+    if any(p.is_symlink() for p in (c_root, *c_root.parents)):
+        raise ValueError("Invalid manager C: directory.")
+    c_root.mkdir(exist_ok=True)
+    fallback = c_root / "AMDNR-Game"
+    if fallback.is_symlink() and fallback.resolve() != folder:
+        fallback.rename(c_root / (".amdnr-previous-game-" + uuid4().hex))
+    if not fallback.is_symlink():
+        if fallback.exists():
+            fallback.rename(c_root / (".amdnr-previous-game-" + uuid4().hex))
+        fallback.symlink_to(folder, target_is_directory=True)
     return "G:\\" + executable.name
+
+
+def verify_game_drive(proton: Path, env: dict, root: Path, executable: Path,
+                      *, verb: str) -> dict:
+    """Check both aliases with the actual manager launch mode."""
+    paths = {
+        "g": "G:\\" + executable.name,
+        "c": "C:\\AMDNR-Game\\" + executable.name,
+    }
+    verified = {}
+    for key, target in paths.items():
+        try:
+            result = _run_logged(
+                [str(proton), verb, "cmd.exe", "/d", "/c", "dir", target],
+                env, root, "neuralhub-game-drive-" + key + ".log", 30)
+            alias = (root / "compatdata/pfx" /
+                     ("dosdevices/g:" if key == "g" else "drive_c/AMDNR-Game"))
+            verified[key] = (result["status"] == "exited" and result["returncode"] == 0
+                             and executable.name.casefold() in result.get("output_tail", "").casefold()
+                             and alias.is_symlink() and alias.resolve() == executable.parent.resolve())
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            verified[key] = False
+            print("NeuralHub game drive probe: " + str(error), file=sys.stderr, flush=True)
+        print("NeuralHub " + target + (" verified inside Wine." if verified[key]
+              else " not verified; see neuralhub-game-drive-" + key + ".log."),
+              file=sys.stderr, flush=True)
+    return verified
 
 
 def configure_import_drive(env: dict, root: Path, folder: Path) -> None:
@@ -669,9 +709,15 @@ def run_installed_manager(*, approved: bool = False,
         manager_verb = "run"
         if import_folder is not None:
             manager_verb, import_drive_probe = import_drive_launch_mode(proton, env, root, import_folder)
+        game_drive_probe = None
         if deployment_target is not None:
-            # Refresh mapping after the optional import-drive Proton probe.
+            # Refresh mappings after S: probing; verify in the selected Wine mode.
             configure_game_drive(root, deployment_target)
+            game_drive_probe = verify_game_drive(proton, env, root, deployment_target, verb=manager_verb)
+            configure_game_drive(root, deployment_target)
+            print("In Add Game, paste C:\\AMDNR-Game\\" + deployment_target.name +
+                  " (or G:\\" + deployment_target.name + "). Do not browse the Linux root.",
+                  file=sys.stderr, flush=True)
         manager_command = [str(proton), manager_verb, str(manager)]
         if host_webview_software_switch:
             manager_command.append("--edge-webview-switches=--disable-gpu")
@@ -713,6 +759,7 @@ def run_installed_manager(*, approved: bool = False,
         "manager": str(manager),
         "import_drive_verified": import_drive_probe is not None,
         "import_drive_probe": import_drive_probe,
+        "game_drive_probe": game_drive_probe,
         "forced_x11": force_x11,
         "fresh_webview_profile": fresh_webview_profile,
         "webview_profile_cleared": webview_cleared,
