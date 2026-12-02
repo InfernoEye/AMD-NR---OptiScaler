@@ -90,14 +90,20 @@ def _import_source(cache, model=None):
                 record = json.loads(prep.check.checked(workspace, prep.RECEIPT, maximum=262144).read_text())
                 if record.get("schema") != 2 or record.get("status") != "prepared":
                     continue
-                identity = prep.initial.model_identity(record["model"])
+                identity = prep.initial.payload_model({"schema": 2, "amdnr": record["host_version"],
+                                                      "runtime": record["runtime_version"], "model": record["model"]})
                 source = workspace / prep.PAYLOAD / "files" / prep.check.PRIVATE / "data" / ("nr-" + identity["sha256"] + ".dll")
                 previous.append(nr.verify_host_link_model(source, expected=identity))
             except (OSError, ValueError, KeyError, TypeError):
                 continue
     if previous:
         return max(previous, key=lambda x: tuple(map(int, x["file_version"].split("."))))
-    for candidate in nr.find_in_installed_steam_games():
+    try:
+        discovered = nr.find_in_installed_steam_games()
+    except (OSError, ValueError) as error:
+        _progress("Automatic NR discovery did not complete: " + str(error))
+        return None
+    for candidate in discovered:
         if candidate["cc_model_eligible"]:
             prepared = nr.prepare(Path(candidate["input"]), model_cache)
             return nr.verify_host_link_model(Path(prepared["location"]) / nr.MODEL_NAME)
