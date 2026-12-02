@@ -294,7 +294,9 @@ def launch_manager(cache, ctx, host, runtime, *, model=None, compiler=None, appr
                     workspace=workspace, setup_identity=tuple(record["setup"]), deployment_target=target,
                     import_folder=workspace / IMPORT)
         if result["status"] != "vendor_manager_exited":
-            raise ValueError("NeuralHub manager did not exit successfully: " + result["status"])
+            run = result.get("run", {})
+            raise ValueError("NeuralHub manager did not exit successfully: " + result["status"] +
+                             f"; exit={result.get('vendor_manager_exit_code')}; log={run.get('log', 'unavailable')}")
         # A reopened manager may have changed its model or deployment.
         # Assemble again from the genuine vendor output on completion.
         _write(workspace, record, "manager_closed")
