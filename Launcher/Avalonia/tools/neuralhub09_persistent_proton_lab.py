@@ -350,6 +350,7 @@ def run_installed_manager(*, approved: bool = False,
                           timeout: int = 1800,
                           native_cabinet: Path | None = None,
                           wine_bundle: Path | None = None,
+                          auto_wine_bundle: bool = False,
                           force_x11: bool = False,
                           fresh_webview_profile: bool = False,
                           software_webview: bool = False,
@@ -380,6 +381,28 @@ def run_installed_manager(*, approved: bool = False,
     _safe_lab(root)
     if native_cabinet is not None and wine_bundle is not None:
         raise ValueError("Select either the local Wine bridge or the legacy native Cabinet, not both.")
+    # The GUI opts into automatic preparation; explicit CLI bundles remain supported.
+    if auto_wine_bundle:
+        if native_cabinet is not None or wine_bundle is not None:
+            raise ValueError("Automatic bundle preparation cannot be combined with explicit Cabinet inputs.")
+        from tools import neuralhub09_linux_prepare as linux
+        from tools import neuralhub09_launch_options as launch
+        candidates = set()
+        for directory in (Path("/opt/rocm/lib"), Path("/opt/rocm/lib64"),
+                          Path("/usr/lib"), Path("/usr/lib64")):
+            for candidate in directory.glob("libamdhip64.so.7*"):
+                if candidate.is_file():
+                    candidates.add(candidate.resolve())
+        if len(candidates) != 1:
+            raise ValueError("Expected one installed native ROCm HIP7 library; found "
+                             + str(len(candidates)) + ".")
+        native_hip = next(iter(candidates))
+        key = hashlib.sha256((str(proton.resolve()) + "\\n" +
+                              checksum(native_hip)).encode()).hexdigest()[:24]
+        wine_bundle = root.parent / "neuralhub09-linux-bundles" / key
+        if not wine_bundle.exists():
+            linux.prepare(proton, native_hip, wine_bundle, approved=True)
+        launch.verify(wine_bundle, proton)
     env = _environment(root)
     # The observed exit 53 / NTSTATUS 0xc0000135 indicates a missing DLL.
     # Trace the actual Wine loader for this original manager run only; the
