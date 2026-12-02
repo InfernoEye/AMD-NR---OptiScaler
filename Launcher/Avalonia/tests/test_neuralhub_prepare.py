@@ -107,6 +107,15 @@ class PreparationTests(unittest.TestCase):
         self.model.write_bytes(b"MZ" + b"owned source" * 30)
         self.compiler = self.root / "d3dcompiler_47.dll"
         self.compiler.write_bytes(b"reviewed owned compiler fixture")
+        # These are offline assembly fixtures; metadata contract is tested
+        # independently in AssetsTests. Do not query GitHub during CI.
+        for name, prefix, suffix in (("host_asset", "AMDNR-v", ".zip"),
+                                     ("setup_asset", "NeuralHub_v", "_setup.exe")):
+            def asset(version, prefix=prefix, suffix=suffix):
+                return (prefix + version + suffix, ("https://github.com/fixture", "1" * 64, 10, 10))
+            mock = patch.object(prepare.acquire, name, side_effect=asset)
+            mock.start()
+            self.addCleanup(mock.stop)
 
     def test_preview_has_no_files_or_executable_effects(self):
         with patch.object(prepare.acquire, "acquire") as download, patch.object(prepare.lab, "execute") as run:
