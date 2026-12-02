@@ -19,6 +19,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tools import neuralhub09_r30_preflight as check
+from tools.neuralhub_pe_imports import inspect_pe
 import neuralhub_nr_input as nr
 
 BASELINE_HOST_VERSION = "0.3.5.8.30"
@@ -89,11 +90,21 @@ def verify_payload_model(root: Path, receipt: dict, model: dict) -> None:
             raise ValueError("Private model index does not match the verified CC model.")
 
 
+def validate_loader(path: Path) -> Path:
+    """Check the selected official archive loader, not a historical binary digest."""
+    info = inspect_pe(path)
+    required = {"GetFileVersionInfoA", "GetFileVersionInfoW", "GetFileVersionInfoSizeA", "GetFileVersionInfoSizeW", "VerQueryValueA", "VerQueryValueW"}
+    if info["architecture"] != "x86_64" or not required <= set(info["exports"]):
+        raise ValueError(f"AMDNR loader is not a compatible x64 version.dll proxy: {path}")
+    return path
+
+
 def plan(runtime: Path, vendor: Path, *, model: dict | None = None,
          runtime_version: str = HOST_LINK_RUNTIME) -> dict[str, Path]:
     if not re.fullmatch(r"[0-9]{1,6}(?:\.[0-9]{1,6}){2}", runtime_version):
         raise ValueError("Invalid NeuralHub runtime directory version.")
-    files = {"version.dll": check.checked(runtime, "OptiScaler.dll", check.R30)}
+    loader = check.checked(runtime, "OptiScaler.dll", check.R30 if model is None else None)
+    files = {"version.dll": loader if model is None else validate_loader(loader)}
     host = vendor / "runtime" / f"v{runtime_version}"
     private = check.PRIVATE + "/"
     files[private + "neuralhub_host.dll"] = check.checked(host, "neuralhub_host.dll", check.HOST)
