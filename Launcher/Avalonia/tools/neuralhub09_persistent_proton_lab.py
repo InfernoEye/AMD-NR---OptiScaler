@@ -401,6 +401,41 @@ def prepare_manager_bundle(root: Path, proton: Path, *, library_dirs=None) -> Pa
     return bundle
 
 
+def configure_import_drive(env: dict, root: Path, folder: Path) -> None:
+    """Proton owns S: and removes manual aliases without gamedrive enabled.
+
+    Bind its library/install-path discovery to the private model directory
+    for this manager session only, after the isolated env has been built.
+    """
+    folder = folder.absolute()
+    if (folder != root.parent / "model-import"
+            or any(p.is_symlink() for p in (folder, *folder.parents))
+            or not folder.is_dir() or ":" in str(folder)):
+        raise ValueError("Invalid private NeuralHub model import directory.")
+    env.update({
+        "PROTON_SET_GAME_DRIVE": "1",
+        "STEAM_COMPAT_LIBRARY_PATHS": str(folder),
+        "STEAM_COMPAT_INSTALL_PATH": str(folder),
+    })
+
+
+def verify_import_drive(proton: Path, env: dict, root: Path, folder: Path) -> dict:
+    """Verify Windows can actually access S: after Proton initializes."""
+    # Do not rely on a POSIX symlink created before Proton starts.
+    model = folder / "nvngx_dlssnr.dll"
+    target = r"S:\nvngx_dlssnr.dll" if model.is_file() else "S:\\"
+    command = 'if exist "' + target + '" (echo AMDNR_IMPORT_DRIVE_READY) else (exit /b 1)'
+    result = _run_logged([str(proton), "run", "cmd.exe", "/d", "/c", command],
+                         env, root, "neuralhub-import-drive.log", 120)
+    drive = root / "compatdata/pfx/dosdevices/s:"
+    if (result["status"] != "exited" or result["returncode"] != 0
+            or "AMDNR_IMPORT_DRIVE_READY" not in result.get("output_tail", "")
+            or not drive.is_symlink() or drive.resolve() != folder.resolve()):
+        raise ValueError("Proton did not expose the private S: model drive. See " + result["log"])
+    print("NeuralHub S: drive verified inside Wine: " + target, file=sys.stderr, flush=True)
+    return result
+
+
 def run_installed_manager(*, approved: bool = False,
                           acknowledge_host_access: bool = False,
                           timeout: int = 1800,
@@ -414,7 +449,8 @@ def run_installed_manager(*, approved: bool = False,
                           webview_win7: bool = False,
                           workspace: Path | None = None,
                           setup_identity: tuple[str, str, int] | None = None,
-                          deployment_target: Path | None = None) -> dict:
+                          deployment_target: Path | None = None,
+                          import_folder: Path | None = None) -> dict:
     """Run the real >0.6 NeuralHub vendor manager in its isolated Proton lab.
 
     Use the locally generated Wine Cabinet/LZMS proxy for compatibility.
@@ -450,6 +486,10 @@ def run_installed_manager(*, approved: bool = False,
             raise ValueError("Automatic bundle preparation cannot be combined with explicit Cabinet inputs.")
         wine_bundle = prepare_manager_bundle(root, proton)
     env = _environment(root) if workspace is None else _isolated_environment(root)
+    if import_folder is not None:
+        if workspace is None:
+            raise ValueError("Model import drive requires a private provisioning workspace.")
+        configure_import_drive(env, root, import_folder)
     # The observed exit 53 / NTSTATUS 0xc0000135 indicates a missing DLL.
     # Trace the actual Wine loader for this original manager run only; the
     # installer and all real Steam prefixes keep their existing diagnostics.
@@ -492,6 +532,7 @@ def run_installed_manager(*, approved: bool = False,
         print("WebView2 browser profile: " +
               ("cleared without backup" if webview_cleared else
                "was already absent"), file=sys.stderr, flush=True)
+    import_drive_probe = None
     version_changed = False
     proxy_links = []
     proxy_work = None
@@ -571,6 +612,8 @@ def run_installed_manager(*, approved: bool = False,
             print("In NeuralHub, import your owned NR model and install to the staging game executable: " +
                   str(deployment_target) + ". Close the manager when finished. Do not select the live game.",
                   file=sys.stderr, flush=True)
+        if import_folder is not None:
+            import_drive_probe = verify_import_drive(proton, env, root, import_folder)
         manager_command = [str(proton), "run", str(manager)]
         if host_webview_software_switch:
             manager_command.append("--edge-webview-switches=--disable-gpu")
@@ -610,6 +653,8 @@ def run_installed_manager(*, approved: bool = False,
                    "vendor_manager_timeout"),
         "vendor_manager_exit_code": run["returncode"],
         "manager": str(manager),
+        "import_drive_verified": import_drive_probe is not None,
+        "import_drive_probe": import_drive_probe,
         "forced_x11": force_x11,
         "fresh_webview_profile": fresh_webview_profile,
         "webview_profile_cleared": webview_cleared,
