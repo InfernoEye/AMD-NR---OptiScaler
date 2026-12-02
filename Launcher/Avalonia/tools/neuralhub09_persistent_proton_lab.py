@@ -349,6 +349,7 @@ def run_installed_manager(*, approved: bool = False,
                           acknowledge_host_access: bool = False,
                           timeout: int = 1800,
                           native_cabinet: Path | None = None,
+                          wine_bundle: Path | None = None,
                           force_x11: bool = False,
                           fresh_webview_profile: bool = False,
                           software_webview: bool = False,
@@ -376,6 +377,9 @@ def run_installed_manager(*, approved: bool = False,
     if (proton.name != "proton" or proton.is_symlink() or
             not proton.is_file() or not os.access(proton, os.X_OK)):
         raise ValueError("Original lab Proton runner is no longer available.")
+    _safe_lab(root)
+    if native_cabinet is not None and wine_bundle is not None:
+        raise ValueError("Select either the local Wine bridge or the legacy native Cabinet, not both.")
     env = _environment(root)
     # The observed exit 53 / NTSTATUS 0xc0000135 indicates a missing DLL.
     # Trace the actual Wine loader for this original manager run only; the
@@ -456,7 +460,34 @@ def run_installed_manager(*, approved: bool = False,
         existing = env.get("WINEDLLOVERRIDES", "")
         env["WINEDLLOVERRIDES"] = existing + (";" if existing else "") + "cabinet=n,b"
     version_changed = False
+    proxy_links = []
+    proxy_work = None
     try:
+        if wine_bundle is not None:
+            from tools import neuralhub09_launch_options as launch
+            from tools import neuralhub09_cabinet_transaction as cabinet
+            from tools import neuralhub09_managed_game as managed
+            bundle, _ = launch.verify(wine_bundle, proton)
+            sources = cabinet.sources_for(bundle)
+            # Adjacent DLLs only; never replace the lab's system32 or Proton.
+            # Native-first with builtin fallback keeps Proton bootstrap viable.
+            for name in cabinet.NAMES:
+                if any(p.name.casefold() == name.casefold() for p in manager.parent.iterdir()):
+                    raise ValueError("Existing manager Cabinet component: " + name)
+            proxy_work = tempfile.TemporaryDirectory(prefix=".manager-cabinet-", dir=manager.parent)
+            for name in (*cabinet.NAMES[1:], cabinet.NAMES[0]):
+                source = sources[name]
+                saved = Path(proxy_work.name)/name
+                cabinet.copy_new(source,saved)
+                if cabinet.digest(saved)!=cabinet.digest(source):
+                    raise ValueError("Cabinet source changed during staging.")
+                target = manager.parent/name
+                os.link(saved,target)
+                proxy_links.append((target,saved,managed.identity(saved),cabinet.digest(saved)))
+            env["WINEDLLPATH"] = str(bundle/"cabinet")
+            env["WINEDLLOVERRIDES"] = "cabinet=n,b;cabinet_original=n,b;amdnr_lzms=b,n"
+            print("Using locally generated Wine Cabinet proxy for manager session.",file=sys.stderr,flush=True)
+
         if webview_win7:
             # The setup established Win8 for msedgewebview2.exe only.
             # Require that exact baseline before an opt-in Win7 experiment.
@@ -524,6 +555,15 @@ def run_installed_manager(*, approved: bool = False,
             # Windows DLL staged in the isolated manager directory.
             if staged:
                 destination.unlink()
+            if proxy_work is not None:
+                try:
+                    for target,saved,identity,digest in proxy_links:
+                        if target.is_symlink() or not target.is_file() or managed.identity(target)!=identity or cabinet.digest(target)!=digest:
+                            raise ValueError("Manager proxy externally changed; refusing removal: "+str(target))
+                    for target,saved,identity,digest in reversed(proxy_links):
+                        target.unlink()
+                finally:
+                    proxy_work.cleanup()
     passed = run["status"] == "exited" and run["returncode"] == 0
     return {
         "status": ("vendor_manager_exited" if passed else
@@ -544,6 +584,7 @@ def run_installed_manager(*, approved: bool = False,
         "likely_missing_dll": (run.get("returncode") in (53, -1073741515)
                                and not run.get("wine_unimplemented_function_errors", [])),
         "inventory": inventory(root),
+        "wine_cabinet_proxy_used": wine_bundle is not None,
         "native_cabinet_used": bool(source_report),
         "native_cabinet_sha256": (source_report["sha256"] if source_report else None),
         "native_cabinet_removed_after_run": not destination.exists() if staged else None,
