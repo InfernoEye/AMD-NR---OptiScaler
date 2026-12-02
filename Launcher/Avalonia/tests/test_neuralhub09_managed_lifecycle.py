@@ -137,6 +137,51 @@ class ManagedLifecycleTests(unittest.TestCase):
             (self.system / name).write_bytes(source.read_bytes())
         return {name: managed.prefix.state(self.system / name) for name in managed.prefix.NAMES}
 
+    def test_live_install_recovers_and_retires_orphaned_prefix(self):
+        tx = self.tx()
+        old = managed.prefix.stage(self.system, tx.prefix_journal, self.sources,
+                                   lambda: None, transaction="a" * 32)
+        with self.assertRaisesRegex(ValueError, "Existing prefix transaction"):
+            tx.preflight()
+        installed = tx.install(replace_orphan=True)
+        retired = installed["metadata"]["retired_prefix"]
+        self.assertTrue(retired["original_restored"])
+        saved = Path(retired["journal"])
+        self.assertEqual(managed.files.read_json(saved/"receipt.json")["transaction"], old["transaction"])
+        self.assertEqual(managed.files.read_json(saved/"receipt.json")["phase"], "restored")
+        self.assertNotEqual(installed["transaction"], old["transaction"])
+        self.recover().restore()
+        self.assert_recovery(tx)
+        self.assertTrue(saved.exists())
+
+    def test_live_install_retires_unrecoverable_prefix_without_losing_backups(self):
+        tx = self.tx()
+        managed.prefix.stage(self.system, tx.prefix_journal, self.sources,
+                             lambda: None, transaction="b" * 32)
+        alias = self.system / "amdnr_lzms.dll"
+        alias.unlink()
+        alias.write_bytes(b"externally replaced compatibility file")
+        before = {name: managed.prefix.state(self.system/name) for name in managed.prefix.NAMES}
+        installed = tx.install(replace_orphan=True)
+        retired = installed["metadata"]["retired_prefix"]
+        self.assertFalse(retired["original_restored"])
+        saved = Path(retired["journal"])
+        self.assertTrue((saved/"originals/cabinet.dll").is_symlink())
+        self.assertEqual(alias.read_bytes(), self.sources["amdnr_lzms.dll"].read_bytes())
+        self.recover().restore()
+        self.assertEqual(before, {name: managed.prefix.state(self.system/name) for name in before})
+        self.assertTrue(saved.is_dir())
+
+    def test_live_install_never_retires_active_game_transaction(self):
+        tx = self.tx()
+        first = tx.install()
+        with self.assertRaisesRegex(ValueError, "Existing managed lifecycle"):
+            tx.install(replace_orphan=True)
+        self.assertEqual(managed.files.read_json(tx.prefix_journal/"receipt.json")["transaction"],
+                         first["transaction"])
+        self.recover().restore()
+        self.assert_recovery(tx)
+
     def test_identical_cabinet_is_borrowed_without_prefix_file_writes(self):
         before = self.prepare_borrowed_cabinet()
         tx = self.tx()
