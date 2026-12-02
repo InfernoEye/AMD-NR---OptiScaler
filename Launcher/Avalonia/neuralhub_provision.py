@@ -159,6 +159,26 @@ def prepare_import_drive(cache, workspace, model=None):
     if not drive.is_symlink():
         drive.symlink_to(folder, target_is_directory=True)
     files.sync_dir(dos)
+    # An ordinary C: path remains available even if a Proton fork ignores
+    # its game-drive settings. Stage a separate verified copy inside the lab.
+    fallback = dos.parent / "drive_c/AMDNR-Import"
+    prep._guard(fallback)
+    fallback.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fallback_model = fallback / prep.nr.MODEL_NAME
+    prep._guard(fallback_model)
+    if fallback_model.exists() and (identity is None or prep.check.digest(fallback_model) != identity["sha256"]):
+        if not fallback_model.is_file():
+            raise ValueError("Invalid previous C: model import file.")
+        fallback_model.rename(workspace / ("previous-c-model-" + uuid4().hex + ".dll"))
+    if identity is not None and not fallback_model.exists():
+        pending = fallback / (".model-" + uuid4().hex)
+        try:
+            files.copy_new(target, pending)
+            if prep.check.digest(pending) != identity["sha256"]:
+                raise ValueError("NR fallback copy changed during staging.")
+            pending.rename(fallback_model)
+        finally:
+            pending.unlink(missing_ok=True)
     return {"import_ready": identity is not None, "import_path": IMPORT_WINDOWS,
             "model_version": identity["file_version"] if identity else None}
 
@@ -256,7 +276,7 @@ def launch_manager(cache, ctx, host, runtime, *, model=None, compiler=None, appr
         record.update(prepare_import_drive(cache, workspace, model))
         _write(workspace, record, record["phase"])
         if record["import_ready"]:
-            _progress("In NeuralHub click Import nvngx_dlssnr.dll, open This PC > S:, select nvngx_dlssnr.dll.")
+            _progress(r"In NeuralHub click Import nvngx_dlssnr.dll, open This PC > S:, select nvngx_dlssnr.dll. Fallback: C:\AMDNR-Import\nvngx_dlssnr.dll.")
         else:
             _progress("No verified local NR source found. Import your own nvngx_dlssnr.dll manually.")
         result = prep.lab.run_installed_manager(approved=True, acknowledge_host_access=True,
