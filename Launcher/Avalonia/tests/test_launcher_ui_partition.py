@@ -55,6 +55,15 @@ class RuntimeFamilyUiTests(unittest.TestCase):
         self.assertIn('actualInstalledRuntime != version || actualInstalledHost != host', lifecycle)
         self.assertIn('rendering is not verified', lifecycle)
 
+    def test_neuralhub_approval_survives_intermediate_steps(self):
+        lifecycle = self.setup.split("async Task ManageNeuralHub(string action)", 1)[1].split(
+            "async Task RunInstall", 1)[0]
+        self.assertIn("var provisioning = preparing || launchingManager;", lifecycle)
+        self.assertIn("if (!provisioning) neuralApproval.IsChecked = false;", lifecycle)
+        self.assertNotIn("\n                neuralApproval.IsChecked = false;", lifecycle)
+        self.assertIn("neuralProton.TextChanged += (_, _) => neuralApproval.IsChecked = false;", self.setup)
+        self.assertIn("neuralModel.TextChanged += (_, _) => neuralApproval.IsChecked = false;", self.setup)
+
     def test_shared_steam_preview_loads_after_managed_status_for_both_families(self):
         preview = self.setup.split("async Task PreviewSteam", 1)[1].split(
             "async Task Check()", 1)[0]
