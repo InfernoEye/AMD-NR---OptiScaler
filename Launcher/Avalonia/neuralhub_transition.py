@@ -153,6 +153,12 @@ def recover(exe: Path, journal: dict) -> dict:
         else:
             raise ValueError("Unknown install occupies the game after the switch; no files were removed.")
     _save(exe, journal, "rolling_back")
+    from bridge_migration import pending_snapshot, recover_pending
+    if pending_snapshot(exe) is not None:
+        restored = recover_pending(exe)
+        if restored.get("blocked"):
+            raise ValueError("Original conflicting files remain in the migration snapshot: " +
+                             ", ".join(restored["blocked"][:8]))
     _install(exe, old, source)
     _clear(exe)
     return {"recovered": True, "completed_switch": False, "steam_modified": False}
