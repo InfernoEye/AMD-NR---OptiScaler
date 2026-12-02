@@ -104,9 +104,11 @@ def cabinet_scope(prefix: Path, exe: str) -> None:
         raise ValueError(f"The executable-scoped Cabinet registry override is missing or changed: {exe}")
 
 
-def check_prefix_hip(system: Path, expected: str) -> None:
-    # Wine checks System32 independently of WINEDLLPATH. Never overwrite a
-    # pre-existing HIP DLL, but refuse to start with a different copy present.
+def check_prefix_hip(system: Path, expected: str, *, required: bool = False) -> None:
+    # New installations own a System32 copy for AMDNR driver discovery.
+    # Historical activation receipts still allow an absent prefix copy.
+    if required:
+        checked_file(system / HIP_DLL, expected)
     for path in system.iterdir():
         if path.name.casefold() == HIP_DLL:
             checked_file(path, expected)
@@ -120,7 +122,7 @@ def verify(root: Path) -> dict:
     required_keys = {"schema", "executable", "prefix", "prefix_identity", "proton", "proton_sha256",
                      "proxy", "game_files", "files", "prefix_cabinet"}
     if (not isinstance(record, dict) or set(record) != required_keys or
-            type(record["schema"]) is not int or record["schema"] != 1 or
+            type(record["schema"]) is not int or record["schema"] not in (1, 2) or
             any(not isinstance(record[name], str) for name in ("executable", "proton", "prefix")) or
             not valid_digest(record["proton_sha256"])):
         raise ValueError("Invalid NeuralHub activation receipt.")
@@ -166,7 +168,7 @@ def verify(root: Path) -> dict:
     if actual != set(files) | {RECEIPT} or not os.access(bundle / "run.sh", os.X_OK):
         raise ValueError("Missing or untracked game-local activation files.")
     system = checked_path(prefix / "drive_c/windows/system32", directory=True)
-    check_prefix_hip(system, game_files[HIP_DLL])
+    check_prefix_hip(system, game_files[HIP_DLL], required=record["schema"] == 2)
     for path in system.iterdir():
         if path.name.casefold() in cabinet and path.name not in cabinet:
             raise ValueError(f"Conflicting prefix Cabinet file: {path}")
