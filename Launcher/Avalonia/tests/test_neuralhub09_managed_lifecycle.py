@@ -330,6 +330,23 @@ class ManagedLifecycleTests(unittest.TestCase):
         self.recover().restore()
         self.assertEqual(list(log.parent.iterdir()), [log])
 
+    def test_force_removes_replaced_binary_but_preserves_borrowed_and_unrelated_files(self):
+        tx = self.tx()
+        tx.install()
+        binary = self.game / "version.dll"
+        binary.unlink()
+        binary.write_bytes(b"changed proxy")
+        wrapper = self.game / "amdnr-linux/run.sh"
+        wrapper.write_bytes(b"changed wrapper")
+        unrelated = self.game / "save.dat"
+        unrelated.write_bytes(b"save")
+        result = self.recover().restore(force_owned=True)
+        for name, value in (("version.dll", b"changed proxy"), ("amdnr-linux/run.sh", b"changed wrapper")):
+            self.assertFalse((self.game / name).exists())
+            self.assertEqual(Path(result["preserved_configs"][name]).read_bytes(), value)
+        self.assertEqual(unrelated.read_bytes(), b"save")
+        self.assert_recovery(tx)
+
     def test_approved_repair_preserves_changed_proxy(self):
         for replace_inode in (False, True):
             with self.subTest(replace_inode=replace_inode):
