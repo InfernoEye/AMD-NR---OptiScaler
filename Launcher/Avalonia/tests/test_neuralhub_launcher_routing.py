@@ -195,6 +195,26 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual((self.root / "cabinet_original.dll").read_bytes(), b"old original")
         self.assertEqual((self.root / "AMDHIP64_7.DLL").read_bytes(), b"old HIP")
 
+    def test_force_remove_abandons_switch_instead_of_reinstalling(self):
+        switch = self.root / transition.MARKER
+        switch.write_text("broken switch journal")
+        (self.root / "unrelated.dat").write_bytes(b"game data")
+        with patch.object(modern, "active", return_value=True), patch.object(modern, "restore", return_value={"removed": True}) as restore, patch.object(transition, "recover") as recover:
+            result = bridge.remove(self.exe, True, restore_previous=False, force=True)
+        restore.assert_called_once_with(self.exe, force=True)
+        recover.assert_not_called()
+        self.assertTrue(result["removed"])
+        self.assertFalse(switch.exists())
+        self.assertEqual(Path(result["abandoned_switch"]).read_text(), "broken switch journal")
+        self.assertEqual((self.root / "unrelated.dat").read_bytes(), b"game data")
+
+    def test_force_remove_continues_after_addon_failure(self):
+        with patch.object(cli, "_component_records", return_value={"broken.zip": {}}), patch.object(cli, "remove_component", side_effect=ValueError("broken addon")), patch.object(modern, "active", return_value=True), patch.object(modern, "restore", return_value={"removed": True}) as restore:
+            result = bridge.remove(self.exe, True, restore_previous=False, force=True)
+        restore.assert_called_once_with(self.exe, force=True)
+        self.assertTrue(result["partial"])
+        self.assertIn("broken addon", result["issues"][0])
+
     def test_interrupted_switch_restores_old_runtime(self):
         old = {"host": self.host, "runtime": "lmxxf", "proxy": "winmm.dll"}
         new = {"host": self.host, "runtime": "0.9.0", "proxy": "version.dll"}
