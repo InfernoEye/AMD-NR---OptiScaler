@@ -1401,15 +1401,19 @@ def recover_migration(exe: Path, approved: bool) -> dict:
         raise ValueError("Migration recovery requires explicit user approval.")
     import neuralhub_game
     from neuralhub_transition import operation, pending_switch, recover
-    from bridge_migration import recover_pending
+    from bridge_migration import recover_pending, pending_snapshot
     with operation(cache_dir(), exe):
         if journal := pending_switch(exe):
             return recover(exe, journal)
         if neuralhub_game.active(exe):
             record = neuralhub_game.state(exe)
-            if record.get("phase") == "staged":
+            pending = pending_snapshot(exe)
+            if record.get("phase") == "staged" and pending is None:
                 raise ValueError("Use Repair or Uninstall for a completed NeuralHub installation.")
-            return {**neuralhub_game.restore(exe), "recovered": True}
+            result = neuralhub_game.restore(exe)
+            if pending is not None:
+                result["migration_restoration"] = recover_pending(exe)
+            return {**result, "recovered": True}
         return recover_pending(exe)
 
 
@@ -1524,16 +1528,13 @@ def install(exe: Path, approved: bool, runtime: str = "lmxxf", *,
             raise ValueError("NeuralHub requires its dedicated HIP7 bundle and version.dll proxy.")
         if pending_snapshot(exe):
             raise ValueError("Recover the unfinished migration before installing NeuralHub.")
-        conflicts = game_conflicts(exe)
-        if conflicts:
-            raise ValueError("Restore existing managed hooks before installing NeuralHub, or use "
-                             "Change Runtime for a managed bridge. Unrelated files were not moved.\n" +
-                             "\n".join(conflicts))
+        if status(exe).get("community_installed"):
+            raise ValueError("Use Change Runtime to retire the active managed bridge and restore its prefix.")
         ctx = neuralhub_steam.resolve(exe, proton=proton, appid=appid)
         assets = neuralhub_game.prepare(cache_dir(), ctx, host, runtime, model=model,
                                         compiler=compiler, approved=approved)
-        if game_conflicts(exe):
-            raise ValueError("Game hook files changed during preparation; no NeuralHub files installed.")
+        if status(exe).get("community_installed"):
+            raise ValueError("An active managed bridge appeared during preparation; use Change Runtime.")
         return neuralhub_game.install(ctx, host, runtime, assets)
 
 
