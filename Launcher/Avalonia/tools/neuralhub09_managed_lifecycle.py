@@ -166,7 +166,7 @@ class Lifecycle:
         verify("Launch options",lambda: self._check_preview(record,required=True))
         return problems
 
-    def _install_plan(self):
+    def _install_plan(self, *, replace_orphan=False):
         record = self._record()
         if record is not None and record["phase"]!="restored":
             raise ValueError("Existing managed lifecycle; recover it first.")
@@ -183,6 +183,9 @@ class Lifecycle:
             raise ValueError("Existing registry or launch journal.")
         planned = game.plan(self.root,self.payload,self.hashes,allow_wrapper_dir=True)
         expected = prefix.source_hashes(self.sources)
+        if replace_orphan and files.exists(self.prefix_journal):
+            retired = prefix.retire_orphan(self.system,self.prefix_journal,self.guard)
+            self.metadata = {**self.metadata, "retired_prefix": retired}
         prefix.plan(self.system,self.prefix_journal,expected=expected)
         return record,planned,expected
 
@@ -193,10 +196,10 @@ class Lifecycle:
             record,_,_ = self._install_plan()
             return record
 
-    def install(self,stop=None):
+    def install(self,stop=None,*,replace_orphan=False):
         with lock(self.root),lock(self.reg.prefix):
             self.guard()
-            _,(owned,borrowed,dirs),cabinet_hashes = self._install_plan()
+            _,(owned,borrowed,dirs),cabinet_hashes = self._install_plan(replace_orphan=replace_orphan)
             before = registry.valid_value(self.reg.get(registry.VALUE))
             self.guard()
             control = self.receipt.parent
