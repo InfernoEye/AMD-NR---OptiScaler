@@ -39,17 +39,19 @@ class RuntimeFamilyUiTests(unittest.TestCase):
         self.assertIn('neuralVersionPicker.ItemsSource = hostCatalog.NeuralHub', self.setup)
         self.assertNotIn('new[] { "0.8.0", "0.9.0" }', self.setup)
         self.assertIn('neuralPreparationKnown && neural?.Installable == true', controls)
-        self.assertIn('neuralSetup.IsEnabled = neuralWritable && neuralApproval.IsChecked == true', controls)
+        self.assertIn('neuralSetup.IsEnabled = neuralWritable && (neuralProvisionPhase is "manager_closed" or "prepared") && neuralApproval.IsChecked == true', controls)
+        self.assertIn('neuralManager.IsEnabled = neuralWritable && managerReady', controls)
         self.assertIn('actualInstalledHost == Host() && actualInstalledRuntime == neural?.Version', controls)
-        self.assertIn('neuralSetup.Content = sameNeuralPair ? "REPAIR NEURALHUB"', controls)
+        self.assertIn('neuralSetup.Content = sameNeuralPair && neuralPrepared ? "3. REPAIR NEURALHUB"', controls)
         self.assertIn('bridgeStatusKnown && migrationPending', controls)
         self.assertIn('neuralRemoveApproval.IsChecked == true', controls)
-        for action, button in (("prepare", "Prepare"), ("setup", "Setup"),
+        for action, button in (("prepare", "Prepare"), ("manager", "Manager"), ("setup", "Setup"),
                                ("remove", "Remove"), ("recover", "Recover")):
             self.assertIn(f'neural{button}.Click += async (_, _) => await ManageNeuralHub("{action}")',
                           self.setup)
         self.assertIn('RunWithProgressAsync(args, progress)', lifecycle)
-        self.assertIn('IsPrepared(receipt.RootElement, host, version)', lifecycle)
+        self.assertIn('phase is not ("manager_ready" or "manager_closed" or "prepared")', lifecycle)
+        self.assertIn('"--bridge-launch-neuralhub-manager"', lifecycle)
         self.assertIn('actualInstalledRuntime != version || actualInstalledHost != host', lifecycle)
         self.assertIn('rendering is not verified', lifecycle)
 
