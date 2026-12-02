@@ -128,6 +128,35 @@ class RoutingTests(unittest.TestCase):
             transition._install(self.exe, choice, None)
         self.assertTrue(install.call_args.kwargs["replace_existing"])
 
+    def test_ambiguous_migration_history_retains_all_backup_bytes(self):
+        import bridge_migration as migration
+        base = self.root / migration.SNAPSHOTS
+        for name in ("first", "second"):
+            snapshot = base / name
+            (snapshot / "original").mkdir(parents=True)
+            (snapshot / "original/version.dll").write_text(name)
+            (snapshot / migration.MANIFEST).write_text(json.dumps({
+                "format": 1, "status": "installed", "root": str(self.root),
+                "files": ["version.dll"],
+            }))
+        retained = migration.retain_ambiguous_history(self.exe)
+        self.assertEqual(len(retained), 2)
+        self.assertIsNone(migration.latest_installed_snapshot(self.exe))
+        for name in ("first", "second"):
+            self.assertEqual((base / name / "original/version.dll").read_text(), name)
+
+    def test_new_migration_retires_previous_without_deleting_it(self):
+        import bridge_migration as migration
+        (self.root / "version.dll").write_text("first")
+        first = Path(migration.snapshot_existing(self.exe)["snapshot"])
+        migration.mark_installed(first)
+        (self.root / "version.dll").write_text("second")
+        second = Path(migration.snapshot_existing(self.exe)["snapshot"])
+        migration.mark_installed(second)
+        self.assertEqual(migration.latest_installed_snapshot(self.exe), second)
+        self.assertEqual((first / "original/version.dll").read_text(), "first")
+        self.assertEqual((second / "original/version.dll").read_text(), "second")
+
     def test_interrupted_switch_restores_old_runtime(self):
         old = {"host": self.host, "runtime": "lmxxf", "proxy": "winmm.dll"}
         new = {"host": self.host, "runtime": "0.9.0", "proxy": "version.dll"}
