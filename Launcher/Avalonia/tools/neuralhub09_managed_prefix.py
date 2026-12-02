@@ -63,6 +63,48 @@ def plan(system,journal,*,expected=None):
     return before
 
 
+def retire_orphan(system, journal, guard):
+    """Retire an abandoned prefix transaction, retaining its original bytes.
+
+    Called by the approved live installer under both root locks after checking
+    that there is no active game lifecycle. Restore prior Cabinet files if
+    possible; otherwise retain the old journal and use the actual current
+    DLLs as the baseline for the next transaction.
+    """
+    from uuid import uuid4
+    if not files.exists(journal):
+        return None
+    if journal.is_symlink() or any(p.is_symlink() for p in journal.parents):
+        raise ValueError("Redirected prefix journal: " + str(journal))
+    guard()
+    history = journal.parent / ".amdnr-neuralhub-prefix-history"
+    if history.is_symlink() or (history.exists() and not history.is_dir()):
+        raise ValueError("Unsafe prefix recovery history: " + str(history))
+    history.mkdir(mode=0o700, exist_ok=True)
+    snapshot = history / uuid4().hex
+    snapshot.mkdir(mode=0o700)
+    report = {"journal": str(snapshot / journal.name), "original_restored": False,
+              "previous_transaction": None}
+    try:
+        record = files.read_json(journal / "receipt.json", 262144)
+        transaction = record["transaction"]
+        report["previous_transaction"] = transaction
+        recover(system, journal, None, guard, transaction=transaction)
+        report["original_restored"] = True
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
+        report["recovery_note"] = str(error)
+    guard()
+    files.atomic_json(snapshot / "retirement.json", report)
+    journal.rename(snapshot / journal.name)
+    files.sync_dir(snapshot)
+    files.sync_dir(journal.parent)
+    print("Retained abandoned Cabinet transaction at " + report["journal"] +
+          ("; previous DLLs restored." if report["original_restored"] else
+           "; current DLLs will be backed up/replaced as needed."),
+          file=sys.stderr, flush=True)
+    return report
+
+
 def source_hashes(sources):
     if sources is None or set(sources)!=set(NAMES):
         raise ValueError("Invalid Cabinet source inventory.")
