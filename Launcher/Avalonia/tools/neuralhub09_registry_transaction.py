@@ -49,6 +49,7 @@ class Registry:
     def get(self, name):
         # Query the whole known key; a failed query is never treated as absence.
         output = self.checked("query", KEY)
+        self.last_query = output
         rows = []
         for line in output.splitlines():
             match = re.match(r"^\s+(\S+)\s+(REG_\S+)(?:\s+(.*))?$", line)
@@ -64,8 +65,12 @@ class Registry:
 
     def set(self, name, value):
         self.checked("add", KEY, "/v", name, "/t", "REG_SZ", "/d", value, "/f")
-        if self.get(name) != value:
-            raise ValueError("Registry write verification failed.")
+        actual = self.get(name)
+        if actual != value:
+            raise ValueError("Registry write verification failed: " + json.dumps({
+                "name": name, "expected": value, "actual": actual,
+                "query_stdout": self.last_query[-4000:],
+            }))
 
     def delete(self, name):
         self.checked("delete", KEY, "/v", name, "/f")
