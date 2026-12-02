@@ -156,7 +156,7 @@ def build(*, approved: bool = False, cache: Path | None = None,
         }
         (output / RECEIPT).write_text(
             json.dumps(record, sort_keys=True, indent=2) + "\n", encoding="utf-8")
-        _safe_destination(dest)
+        _safe_destination(dest, cache)
         if dest.exists() or dest.is_symlink():
             raise ValueError("Bridge destination appeared during build; refusing overwrite.")
         # Atomic directory promotion. No game hooks and no legacy packages.

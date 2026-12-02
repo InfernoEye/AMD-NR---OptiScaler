@@ -18,6 +18,12 @@ import neuralhub_transition as transition
 
 
 class RoutingTests(unittest.TestCase):
+    def enterContext(self, manager):
+        # unittest added enterContext in Python 3.11; CI also covers 3.10.
+        try_enter = manager.__enter__()
+        self.addCleanup(manager.__exit__, None, None, None)
+        return try_enter
+
     def setUp(self):
         work = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.cache = work / "cache"

@@ -33,8 +33,11 @@ CORE = re.compile(r"^(?:ld-linux|lib(?:c|m|pthread|dl|rt|resolv|util|gcc_s|stdc\
 
 
 def digest(path: Path) -> str:
-    with path.open("rb") as f:
-        return hashlib.file_digest(f, "sha256").hexdigest()
+    sha = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024**2), b""):
+            sha.update(chunk)
+    return sha.hexdigest()
 
 
 def run(args: list[str], *, env=None) -> str:

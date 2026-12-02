@@ -874,9 +874,9 @@ def rebuild_private_hip7_bridge(src: Path) -> dict:
         binary = root / name
         if not binary.is_file() or binary.is_symlink() or file_hash(binary) != digest:
             raise ValueError(f"Local bridge binary changed or failed checksum: {name}")
-    import tempfile
-    cache_dir().mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="amdnr-hip7-", dir=cache_dir()) as workspace:
+    # Keep scratch output next to this private source tree. In particular,
+    # NeuralHub preparation must not depend on a writable legacy cache.
+    with tempfile.TemporaryDirectory(prefix="amdnr-hip7-", dir=root.parent) as workspace:
         temp = Path(workspace)
         # A fresh isolated output prevents a failed build from touching the
         # reviewed prebuilt PE/Unix files or their manifest.

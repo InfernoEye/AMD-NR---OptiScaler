@@ -24,8 +24,11 @@ NAMES = ("cabinet.dll", "cabinet_original.dll", "amdnr_lzms.dll")
 
 
 def digest(path):
+    sha = hashlib.sha256()
     with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+        for chunk in iter(lambda: stream.read(1024**2), b""):
+            sha.update(chunk)
+    return sha.hexdigest()
 
 
 def exists(path):

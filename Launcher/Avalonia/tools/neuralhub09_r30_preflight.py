@@ -23,8 +23,11 @@ PRIVATE = "AMDNR-NeuralHub-090"
 
 
 def digest(path: Path) -> str:
+    sha = hashlib.sha256()
     with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+        for chunk in iter(lambda: stream.read(1024**2), b""):
+            sha.update(chunk)
+    return sha.hexdigest()
 
 
 def checked(root: Path, relative: str, expected: str | None = None,
