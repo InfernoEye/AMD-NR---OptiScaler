@@ -49,9 +49,9 @@ def stage(root: Path, *, executable: Path, proton: Path, prefix: Path,
         raise ValueError("Missing paired HIP7 or Cabinet files.")
     system = runtime.checked_path(prefix / "drive_c/windows/system32", directory=True)
     hip_sha = local[runtime.HIP_PE]
-    runtime.check_prefix_hip(system, hip_sha)
+    # The prefix transaction will preserve and replace any existing HIP DLL.
     game_files[runtime.HIP_DLL] = hip_sha
-    record = {"schema": 1, "executable": str(exe), "prefix": str(prefix),
+    record = {"schema": 2, "executable": str(exe), "prefix": str(prefix),
               "prefix_identity": runtime.identity(prefix), "proton": str(proton),
               "proton_sha256": runtime.digest(proton), "proxy": proxy,
               "game_files": game_files, "files": local, "prefix_cabinet": cabinet}
