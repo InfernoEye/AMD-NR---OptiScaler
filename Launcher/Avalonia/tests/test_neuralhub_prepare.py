@@ -168,15 +168,16 @@ class PreparationTests(unittest.TestCase):
                 (prepare.linux, "prepare", linux_prepare),
                 (prepare.launch, "verify", lambda path, _proton: (path, 9)),
                 (prepare.nr, "inspect_pe", lambda _: {"architecture": "x86_64", "file_version": "310.9.20.0"}),
+                (prepare.initial, "inspect_pe", lambda _: {"architecture": "x86_64", "exports": ["GetFileVersionInfoA", "GetFileVersionInfoW", "GetFileVersionInfoSizeA", "GetFileVersionInfoSizeW", "VerQueryValueA", "VerQueryValueW"]}),
             ]
             for component, attr, function in mocks:
                 stack.enter_context(patch.object(component, attr, side_effect=function))
             download = stack.enter_context(patch.object(prepare.acquire, "acquire"))
             run = stack.enter_context(patch.object(prepare.lab, "execute"))
             for component, attr, value in [
-                (prepare.check, "R30", digest((loader / "OptiScaler.dll").read_bytes())),
+                (prepare.check, "R30", "0" * 64),
                 (prepare.check, "HOST", digest((runtime / "neuralhub_host.dll").read_bytes())),
-                (prepare.expand, "PINS", {"OptiScaler.dll": digest((loader / "OptiScaler.dll").read_bytes())}),
+                (prepare.expand, "PINS", {"OptiScaler.dll": "0" * 64}),
                 (prepare.composite, "EXTRA", extra),
             ]:
                 stack.enter_context(patch.object(component, attr, value))
