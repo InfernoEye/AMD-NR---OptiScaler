@@ -115,6 +115,7 @@ def _install(exe, choice, source):
         ctx, assets = source
         return modern.install(ctx, choice["host"], choice["runtime"], assets)
     return bridge._install_legacy(exe, True, choice["runtime"], host=choice["host"], proxy=choice["proxy"],
+                                  replace_existing=True,
                                   experimental_hip7=bool(choice.get("experimental_hip7")))
 
 
@@ -188,6 +189,9 @@ def switch(exe: Path, host: str, runtime: str, *, proton=None, appid=None, model
     _save(exe, journal, "prepared")
     try:
         _save(exe, journal, "removing")
+        if bridge.is_neuralhub(runtime):
+            # Restore add-on originals while their previous runtime is still present.
+            modern.remove_overlapping_addons(exe, assets["hashes"])
         removed = _remove(exe, old)
         _save(exe, journal, "installing")
         result = _install(exe, target, target_source)
