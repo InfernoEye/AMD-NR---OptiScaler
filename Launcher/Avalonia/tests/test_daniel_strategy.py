@@ -11,6 +11,21 @@ import community_bridge as bridge
 
 
 class StrategyTests(unittest.TestCase):
+    def test_installation_family_boundary(self):
+        for version in ("0.4.0", "0.5.1", "0.6", "0.6.0", "0.6.0.0"):
+            with self.subTest(version=version):
+                self.assertEqual(ds.installation_strategy(version), ds.LEGACY)
+        for version in ("0.6.0.1", "0.6.1", "0.7.0", "0.8.0", "0.9.0", "0.10.0", "1.0.0", "2.0.0"):
+            with self.subTest(version=version):
+                self.assertEqual(ds.installation_strategy(version), ds.NEURALHUB)
+
+    def test_legacy_api_cannot_admit_newer_version_even_if_listed(self):
+        for version in ("0.6.1", "0.7.0", "0.9.0", "1.0.0"):
+            with self.subTest(version=version):
+                with self.assertRaises(ds.RuntimeUnavailable):
+                    ds.resolve(version, ("0.6.0", version))
+                self.assertEqual(ds.resolve("latest", ("0.6.0", version))[0], "0.6.0")
+
     def test_latest_chooses_newest_verified_not_upstream(self):
         self.assertEqual(ds.resolve("latest", ("lmxxf", "0.4.3", "0.6.0"))[0], "0.6.0")
 
