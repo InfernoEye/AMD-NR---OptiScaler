@@ -48,7 +48,25 @@ class Registry:
 
     def get(self, name):
         # Query the whole known key; a failed query is never treated as absence.
-        output = self.checked("query", KEY)
+        # Wine console output can disappear under Proton. Redirect inside
+        # the Windows guest instead of relying on the host stdout pipe.
+        output_file = self.scratch / "registry-query.txt"
+        output_file.unlink(missing_ok=True)
+        guest_path = "Z:" + str(output_file).replace("/", "\\")
+        command = 'reg.exe query "' + KEY + '" > "' + guest_path + '"'
+        self.checked("query", KEY)
+        result = subprocess.run([str(self.proton), "run", "cmd.exe", "/d", "/c", command],
+                                env=self.env, cwd=self.scratch, capture_output=True,
+                                text=True, errors="replace", timeout=180)
+        if result.returncode or not output_file.is_file():
+            raise ValueError("Guest registry query failed: " + json.dumps({
+                "returncode": result.returncode, "stdout": result.stdout[-2000:],
+                "stderr": result.stderr[-2000:]}))
+        raw = output_file.read_bytes()
+        if not raw:
+            raise ValueError("Guest registry query produced empty output.")
+        output = raw.decode("utf-16" if raw.startswith(b"\xff\xfe") else
+                            "utf-16-le" if b"\x00" in raw else "utf-8", errors="replace")
         self.last_query = output
         rows = []
         for line in output.splitlines():
