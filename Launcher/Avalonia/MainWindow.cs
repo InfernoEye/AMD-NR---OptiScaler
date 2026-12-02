@@ -2350,7 +2350,7 @@ public sealed class MainWindow : Window
             if (_backend is null) return;
             try
             {
-                var (exit, raw) = await _backend.RunAsync(new[] { "--bridge-hosts-json" });
+                var (exit, raw) = await _backend.RunAsync(new[] { "--bridge-hosts-json", "--bridge-refresh-hosts" });
                 if (exit != 0) throw new InvalidOperationException(raw);
                 using var doc = JsonDocument.Parse(raw);
                 var offered = doc.RootElement.GetProperty("hosts").EnumerateArray();
@@ -2373,7 +2373,7 @@ public sealed class MainWindow : Window
                 try
                 {
                     hostPicker.ItemsSource = versions;
-                    hostPicker.SelectedItem = versions.Contains(Host()) ? Host() : versions[0];
+                    hostPicker.SelectedItem = versions.Contains(latestHost) ? latestHost : versions[0];
                     runtimePicker.ItemsSource = DisplayRuntimes(Host());
                     legacyPicker.ItemsSource = DisplayRuntimes(Host())
                         .Where(x => x != "lmxxf" && x != "latest").ToArray();
@@ -2656,10 +2656,10 @@ public sealed class MainWindow : Window
                 }
                 updateHint.Text = bridgeInstalled && actualInstalledHost is not null &&
                     actualInstalledHost != latestHost
-                    ? "New reviewed release available: AMDNR " + latestHost +
+                    ? "New upstream host available: AMDNR " + latestHost +
                       ". Use the latest-version button to choose it."
-                    : bridgeInstalled ? "The installed host is the latest reviewed version."
-                    : "Latest reviewed host: AMDNR " + latestHost;
+                    : bridgeInstalled ? "The installed host is the latest listed version."
+                    : "Latest listed host: AMDNR " + latestHost;
                 installedVersion.Text = bridgeInstalled
                     ? "Installed AMDNR: " + (actualInstalledHost ?? "unknown") +
                       " · runtime: " + (actualInstalledRuntime ?? "unknown") +
