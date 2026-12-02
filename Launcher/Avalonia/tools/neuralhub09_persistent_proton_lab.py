@@ -401,6 +401,28 @@ def prepare_manager_bundle(root: Path, proton: Path, *, library_dirs=None) -> Pa
     return bundle
 
 
+def configure_game_drive(root: Path, executable: Path) -> str:
+    """Map G: to the selected game's private deployment directory."""
+    from uuid import uuid4
+    executable = executable.absolute()
+    folder = executable.parent
+    if (folder != root.parent / "vendor-game"
+            or any(p.is_symlink() for p in (executable, *executable.parents))
+            or not executable.is_file() or executable.suffix.casefold() != ".exe"):
+        raise ValueError("Invalid private NeuralHub game deployment target.")
+    dos = root / "compatdata/pfx/dosdevices"
+    if any(p.is_symlink() for p in (dos, *dos.parents)) or not dos.is_dir():
+        raise ValueError("Invalid manager dosdevices directory.")
+    drive = dos / "g:"
+    if drive.is_symlink() and drive.resolve() != folder:
+        drive.rename(dos / (".amdnr-previous-g-" + uuid4().hex))
+    if not drive.is_symlink():
+        if drive.exists():
+            raise ValueError("G: in the manager prefix is not a drive mapping.")
+        drive.symlink_to(folder, target_is_directory=True)
+    return "G:\\" + executable.name
+
+
 def configure_import_drive(env: dict, root: Path, folder: Path) -> None:
     """Proton owns S: and removes manual aliases without gamedrive enabled.
 
@@ -638,12 +660,18 @@ def run_installed_manager(*, approved: bool = False,
         # ignore the switch; verify its presence on msedgewebview2.exe before
         # concluding anything about GPU composition.
         if deployment_target is not None:
-            print("In NeuralHub, import your owned NR model and install to the staging game executable: " +
-                  str(deployment_target) + ". Close the manager when finished. Do not select the live game.",
+            if workspace is None:
+                raise ValueError("Game deployment drive requires a private provisioning workspace.")
+            game_windows = configure_game_drive(root, deployment_target)
+            print("In NeuralHub, Add Game > This PC > G: > " + deployment_target.name +
+                  ". Install the NeuralHub loader there, then close the manager. Path: " + game_windows,
                   file=sys.stderr, flush=True)
         manager_verb = "run"
         if import_folder is not None:
             manager_verb, import_drive_probe = import_drive_launch_mode(proton, env, root, import_folder)
+        if deployment_target is not None:
+            # Refresh mapping after the optional import-drive Proton probe.
+            configure_game_drive(root, deployment_target)
         manager_command = [str(proton), manager_verb, str(manager)]
         if host_webview_software_switch:
             manager_command.append("--edge-webview-switches=--disable-gpu")
