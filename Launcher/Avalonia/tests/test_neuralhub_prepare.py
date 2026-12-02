@@ -38,6 +38,20 @@ class AssetsTests(unittest.TestCase):
                 a.setup_asset("0.6.0")
             request.assert_called_once()
 
+    def test_r30_republished_archive_uses_current_metadata(self):
+        a = prepare.acquire
+        tag = "Alpha0.3.5.8.30"
+        name = a.R30
+        url = f"https://github.com/{a.HOST_REPO}/releases/download/{tag}/{name}"
+        size = 551573138
+        sha = "bba59fe9cd6bc9d56f97393690b21f7423b40dbf6a67755768cdc788a8ba4664"
+        release = {"tag_name": tag, "assets": [
+            {"name": name, "browser_download_url": url, "size": size, "digest": "sha256:" + sha}
+        ]}
+        with patch.object(a, "_metadata", return_value=release) as request:
+            self.assertEqual(a.host_asset("0.3.5.8.30"), (name, (url, sha, size, size)))
+            request.assert_called_once_with(a.HOST_REPO, "/tags/" + tag, None)
+
     def test_corrupt_download_is_not_promoted_or_retained(self):
         url = "https://github.com/org/repo/releases/download/v1/item.zip"
 
