@@ -702,9 +702,9 @@ def run_installed_manager(*, approved: bool = False,
         if deployment_target is not None:
             if workspace is None:
                 raise ValueError("Game deployment drive requires a private provisioning workspace.")
-            game_windows = configure_game_drive(root, deployment_target)
-            print("In NeuralHub, Add Game > This PC > G: > " + deployment_target.name +
-                  ". Install the NeuralHub loader there, then close the manager. Path: " + game_windows,
+            configure_game_drive(root, deployment_target)
+            print("In NeuralHub, Add Game > This PC > C: > AMDNR-Game > " + deployment_target.name +
+                  ". Install the NeuralHub loader there, then close the manager.",
                   file=sys.stderr, flush=True)
         manager_verb = "run"
         if import_folder is not None:
@@ -716,7 +716,7 @@ def run_installed_manager(*, approved: bool = False,
             game_drive_probe = verify_game_drive(proton, env, root, deployment_target, verb=manager_verb)
             configure_game_drive(root, deployment_target)
             print("In Add Game, paste C:\\AMDNR-Game\\" + deployment_target.name +
-                  " (or G:\\" + deployment_target.name + "). Do not browse the Linux root.",
+                  ". Do not browse the Linux root.",
                   file=sys.stderr, flush=True)
         manager_command = [str(proton), manager_verb, str(manager)]
         if host_webview_software_switch:
