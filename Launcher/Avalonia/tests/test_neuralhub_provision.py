@@ -163,7 +163,7 @@ class OfficialProvisionTests(unittest.TestCase):
         result = provision.status(self.cache, self.ctx, self.host, self.runtime)
         self.assertEqual(result["phase"], "manager_ready")
         self.assertEqual(result["deployment_target"], str(self.target))
-        self.assertEqual(result["deployment_windows"], "G:\\" + self.target.name)
+        self.assertEqual(result["deployment_windows"], "C:\\AMDNR-Game\\" + self.target.name)
         other = SimpleNamespace(executable=self.live/"Other.exe", appid="456", proton=self.ctx.proton)
         with self.assertRaisesRegex(ValueError, "different game"):
             provision._read(self.workspace, other, self.host, self.runtime)
