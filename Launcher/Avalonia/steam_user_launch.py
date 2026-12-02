@@ -164,6 +164,56 @@ _BRIDGE_CONFLICTS = (
 )
 
 
+# Exact paths used by the retired NeuralHub game-bridge experiment.
+_LEGACY_NH_ROOT = "$HOME/.cache/amdnr-linux/neuralhub-game-bridge-v2"
+_LEGACY_NH_CABINET = "$HOME/.cache/amdnr-linux/neuralhub-lzms-dev/cabinet-proxy-v1"
+_LEGACY_NH_ENV = {
+    "LD_PRELOAD": _LEGACY_NH_ROOT + "/x86_64-unix/libamdnr_signal_guard.so",
+    "AMDNR_HIP_LIBRARY": _LEGACY_NH_ROOT + "/native-libs/libamdhip64.so.7",
+    "WINEDLLPATH": _LEGACY_NH_ROOT + ":" + _LEGACY_NH_CABINET,
+}
+
+
+def _strip_legacy_neuralhub(current: str) -> tuple[str, list[str], set[str]]:
+    """Recognize the complete historical recipe, not arbitrary DLL overrides.
+
+    Only exact assignments in the leading environment prefix are eligible.
+    Preserve all unknown values and arguments, including mixed preload paths.
+    """
+    prefix, _, suffix = current.partition("%command%")
+    assignment = re.compile(r'([A-Za-z_][A-Za-z0-9_]*)="([^"]*)"\s+')
+    # Require the known three-variable recipe and exact legacy override modes.
+    matches = {}
+    for key, value in _LEGACY_NH_ENV.items():
+        hits = list(re.finditer(r'(?<!\S)' + re.escape(key + '="' + value + '"') + r'(?=\s|$)', prefix))
+        if len(hits) != 1:
+            return current, [], set()
+        matches[key] = hits[0]
+    # Reject wrappers, shell operators and ambiguous quoting in the prefix.
+    token = re.compile(r'(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|[A-Za-z0-9_.,/+:-]+)\s+)+')
+    if not token.fullmatch(prefix):
+        return current, [], set()
+    overrides = list(_ASSIGN.finditer(prefix))
+    if len(overrides) != 1:
+        return current, [], set()
+    value = next((v for v in overrides[0].groups() if v is not None), "")
+    expected = {"amdhip64_7=b,n", "dxgi=n", "version,d3d12,d3d12core=n,b",
+                "cabinet_original=n,b", "amdnr_lzms=b,n"}
+    groups = value.split(";")
+    if not expected.issubset(groups) or any(groups.count(x) != 1 for x in expected):
+        return current, [], set()
+    removed = ["Retired NeuralHub environment: " + k for k in matches]
+    remaining = [g for g in groups if g not in expected]
+    removed.extend("Retired NeuralHub override: " + g for g in groups if g in expected)
+    replacements = [(m.start(), m.end(), "") for m in matches.values()]
+    m = overrides[0]
+    replacements.append((m.start(), m.end(),
+                         'WINEDLLOVERRIDES="' + ";".join(remaining) + '"' if remaining else ""))
+    for start, end, replacement in sorted(replacements, reverse=True):
+        prefix = prefix[:start] + replacement + prefix[end:]
+    return prefix + "%command%" + suffix, removed, set()
+
+
 def preview_bridge_launch(existing: str | None, wrapper: str,
                           managed_aliases: tuple[str, ...] = ()) -> dict[str, object]:
     """Build a Steam copy-only bridge preview and an explicit cleanup summary.
@@ -245,6 +295,8 @@ def preview_bridge_launch(existing: str | None, wrapper: str,
                     "An unknown or different AMDNR bridge wrapper is present; "
                     "do not replace it automatically. Check the real Steam command."]}
 
+    current, legacy_removed, _ = _strip_legacy_neuralhub(current)
+    removed.extend(legacy_removed)
     matches = list(_ASSIGN.finditer(current))
     if len(matches) > 1 or ("WINEDLLOVERRIDES=" in current and not matches):
         return {"compose_status": "needs_review", "preview": None,
