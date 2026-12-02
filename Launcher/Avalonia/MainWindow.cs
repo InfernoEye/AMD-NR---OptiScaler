@@ -2871,8 +2871,13 @@ public sealed class MainWindow : Window
             neuralPreparationStatus.Text = "Checking preparation for this host/runtime…";
             try
             {
-                var result = await _backend.RunWithProgressAsync(new[] { "--bridge-status-json", "--exe", gameExe,
-                    "--bridge-host-version", host, "--bridge-runtime", choice.Version });
+                var args = new List<string> { "--bridge-status-json", "--exe", gameExe,
+                    "--bridge-host-version", host, "--bridge-runtime", choice.Version };
+                if (!string.IsNullOrWhiteSpace(neuralProton.Text))
+                    args.AddRange(new[] { "--bridge-proton", neuralProton.Text.Trim() });
+                if (!string.IsNullOrWhiteSpace(neuralModel.Text))
+                    args.AddRange(new[] { "--bridge-model", neuralModel.Text.Trim() });
+                var result = await _backend.RunWithProgressAsync(args);
                 if (request != neuralStatusRequest || Host() != host || SelectedNeural() != choice) return;
                 if (result.ExitCode != 0) throw new InvalidOperationException(result.FailureMessage());
                 using var doc = JsonDocument.Parse(result.Output);

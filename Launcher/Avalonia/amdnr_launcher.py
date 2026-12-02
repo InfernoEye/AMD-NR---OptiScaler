@@ -3092,7 +3092,7 @@ def main() -> int:
             elif args.bridge_status_json:
                 result = community_bridge.status(args.exe, args.bridge_runtime, host,
                     experimental_hip7=args.bridge_experimental_hip7,
-                    proton=args.bridge_proton, appid=args.bridge_appid)
+                    **neural_inputs)
             elif args.bridge_hosts_json:
                 result = community_bridge.hosts_catalog()
             elif args.bridge_check_updates_json:

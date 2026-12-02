@@ -493,7 +493,8 @@ def game_conflicts(exe: Path) -> list[str]:
 
 def status(exe: Path | None = None, runtime: str = "lmxxf",
            host: str = DEFAULT_HOST_VERSION, *, experimental_hip7: bool = False,
-           proton: Path | None = None, appid: str | None = None) -> dict:
+           proton: Path | None = None, appid: str | None = None,
+           model: Path | None = None) -> dict:
     from neuralhub_game import inventory, prepared
     from neuralhub_transition import pending_switch
 
@@ -517,7 +518,7 @@ def status(exe: Path | None = None, runtime: str = "lmxxf",
             and file_hash(archive) == SHA256,
         "source_ready": (src / "RELEASE-MANIFEST.json").is_file()
             and (src / "linux/setup.py").is_file(),
-        "prepared": (prepared(cache_dir(), host, runtime, exe=exe, proton=proton, appid=appid)
+        "prepared": (prepared(cache_dir(), host, runtime, exe=exe, proton=proton, appid=appid, model=model)
                      if modern else package_is_ready(package, runtime, host)),
         "experimental_hip7": package is not None and experimental_hip7_receipt(package) is not None,
         "package_variant": "neuralhub" if modern else "experimental_hip7" if experimental_hip7 else "reviewed",
