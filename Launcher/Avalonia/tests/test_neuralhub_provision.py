@@ -134,8 +134,8 @@ class OfficialProvisionTests(unittest.TestCase):
             filename = "nr-" + digest + ".dll"
             (data/filename).write_bytes(model)
             index = data/"index.ini"
-            original = ("[nr]\nFile=" + filename + "\nSha256=" + digest +
-                        "\nFileVersion=310.9.16.0\nModels=HT, CC\n")
+            original = ("[sr]\nFile=vendor-sr.dll\n\n[nr]\nFile=" + filename + "\nSha256=" + digest.upper() +
+                        "\nFileVersion=310.9.16.0\nModels=CC,HT\nVendorMetadata=preserve\n")
             index.write_text(original)
             identity = {"sha256": digest, "file_version": "310.9.16.0", "input": str(data/filename)}
             with patch.object(provision.prep.nr, "verify_host_link_model", return_value=identity):
@@ -143,6 +143,17 @@ class OfficialProvisionTests(unittest.TestCase):
             self.assertEqual(vendor, self.vendor)
             self.assertEqual(selected, identity)
             self.assertEqual(imported_index.read_text(), original)
+            # The exact same index must pass the final private-payload validator.
+            private = self.workspace / "assembled" / provision.prep.check.PRIVATE / "data"
+            private.mkdir(parents=True)
+            (private / filename).write_bytes(model)
+            (private / "index.ini").write_bytes(index.read_bytes())
+            with patch.object(provision.prep.nr, "verify_host_link_model", return_value=identity):
+                provision.prep.initial.verify_payload_model(private.parent.parent, {"schema": 2}, {"sha256": digest, "file_version": "310.9.16.0"})
+                self.assertEqual((private / "index.ini").read_bytes(), index.read_bytes())
+                (private / "index.ini").write_text(original.replace(digest.upper(), "0" * 64))
+                with self.assertRaisesRegex(ValueError, "sha256 mismatch"):
+                    provision.prep.initial.verify_payload_model(private.parent.parent, {"schema": 2}, {"sha256": digest, "file_version": "310.9.16.0"})
             self.assertEqual(evidence["model_index"], hashlib.sha256(original.encode()).hexdigest())
         self.assertEqual((self.live/"version.dll").read_bytes(), b"existing AMDNR")
 
@@ -152,6 +163,7 @@ class OfficialProvisionTests(unittest.TestCase):
         result = provision.status(self.cache, self.ctx, self.host, self.runtime)
         self.assertEqual(result["phase"], "manager_ready")
         self.assertEqual(result["deployment_target"], str(self.target))
+        self.assertEqual(result["deployment_windows"], "G:\\" + self.target.name)
         other = SimpleNamespace(executable=self.live/"Other.exe", appid="456", proton=self.ctx.proton)
         with self.assertRaisesRegex(ValueError, "different game"):
             provision._read(self.workspace, other, self.host, self.runtime)
