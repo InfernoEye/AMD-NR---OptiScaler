@@ -414,26 +414,55 @@ def configure_import_drive(env: dict, root: Path, folder: Path) -> None:
         raise ValueError("Invalid private NeuralHub model import directory.")
     env.update({
         "PROTON_SET_GAME_DRIVE": "1",
+        "STEAM_COMPAT_CONFIG": "gamedrive",
         "STEAM_COMPAT_LIBRARY_PATHS": str(folder),
         "STEAM_COMPAT_INSTALL_PATH": str(folder),
     })
 
 
-def verify_import_drive(proton: Path, env: dict, root: Path, folder: Path) -> dict:
-    """Verify Windows can actually access S: after Proton initializes."""
-    # Do not rely on a POSIX symlink created before Proton starts.
+def verify_import_drive(proton: Path, env: dict, root: Path, folder: Path,
+                        *, verb: str = "run") -> dict:
+    """Check a Windows directory listing, without shell conditionals."""
     model = folder / "nvngx_dlssnr.dll"
     target = r"S:\nvngx_dlssnr.dll" if model.is_file() else "S:\\"
-    command = 'if exist "' + target + '" (echo AMDNR_IMPORT_DRIVE_READY) else (exit /b 1)'
-    result = _run_logged([str(proton), "run", "cmd.exe", "/d", "/c", command],
-                         env, root, "neuralhub-import-drive.log", 120)
+    result = _run_logged([str(proton), verb, "cmd.exe", "/d", "/c", "dir", target],
+                         env, root, "neuralhub-import-drive-" + verb + ".log", 30)
     drive = root / "compatdata/pfx/dosdevices/s:"
-    if (result["status"] != "exited" or result["returncode"] != 0
-            or "AMDNR_IMPORT_DRIVE_READY" not in result.get("output_tail", "")
-            or not drive.is_symlink() or drive.resolve() != folder.resolve()):
-        raise ValueError("Proton did not expose the private S: model drive. See " + result["log"])
+    mapping = drive.is_symlink() and drive.resolve() == folder.resolve()
+    visible = "nvngx_dlssnr.dll" in result.get("output_tail", "").lower() if model.is_file() else True
+    result.update(mapping_verified=mapping, windows_listing_verified=visible)
+    if result["status"] != "exited" or result["returncode"] != 0 or not visible or not mapping:
+        raise ValueError(f"S: probe ({verb}) failed: exit={result['returncode']}, "
+                         f"mapping={mapping}, listing={visible}. See {result['log']}")
     print("NeuralHub S: drive verified inside Wine: " + target, file=sys.stderr, flush=True)
     return result
+
+
+def import_drive_launch_mode(proton: Path, env: dict, root: Path, folder: Path) -> tuple[str, dict | None]:
+    """Prefer the usual manager launch; try direct prefix mode if S: is reset."""
+    from uuid import uuid4
+    try:
+        return "run", verify_import_drive(proton, env, root, folder)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print("NeuralHub import drive: " + str(error), file=sys.stderr, flush=True)
+    # Proton's runinprefix does not run its normal Steam game-drive setup.
+    # Reinstate our private mapping before probing that same launch mode.
+    try:
+        dos = root / "compatdata/pfx/dosdevices"
+        if any(p.is_symlink() for p in (dos, *dos.parents)) or not dos.is_dir():
+            raise ValueError("Invalid manager dosdevices directory.")
+        drive = dos / "s:"
+        if drive.is_symlink() and drive.resolve() != folder:
+            drive.rename(dos / (".amdnr-previous-s-" + uuid4().hex))
+        if not drive.is_symlink():
+            drive.symlink_to(folder, target_is_directory=True)
+        return "runinprefix", verify_import_drive(proton, env, root, folder, verb="runinprefix")
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print("NeuralHub import drive fallback: " + str(error), file=sys.stderr, flush=True)
+    print("S: could not be verified; opening the manager normally. "
+          "Use C:\\AMDNR-Import\\nvngx_dlssnr.dll or your own model source.",
+          file=sys.stderr, flush=True)
+    return "run", None
 
 
 def run_installed_manager(*, approved: bool = False,
@@ -612,9 +641,10 @@ def run_installed_manager(*, approved: bool = False,
             print("In NeuralHub, import your owned NR model and install to the staging game executable: " +
                   str(deployment_target) + ". Close the manager when finished. Do not select the live game.",
                   file=sys.stderr, flush=True)
+        manager_verb = "run"
         if import_folder is not None:
-            import_drive_probe = verify_import_drive(proton, env, root, import_folder)
-        manager_command = [str(proton), "run", str(manager)]
+            manager_verb, import_drive_probe = import_drive_launch_mode(proton, env, root, import_folder)
+        manager_command = [str(proton), manager_verb, str(manager)]
         if host_webview_software_switch:
             manager_command.append("--edge-webview-switches=--disable-gpu")
         print("NeuralHub WebView2 host switch: " +
