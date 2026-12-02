@@ -45,7 +45,6 @@ def check_case(system):
 
 def _borrowed(before,expected):
     return (expected is not None and set(before)==set(expected)==set(NAMES)
-            and expected["cabinet_original.dll"]==proxy.ORIGINAL_SHA
             and all(before[n].get("kind")=="file" and before[n].get("sha256")==expected[n]
                     for n in NAMES))
 
@@ -57,10 +56,10 @@ def plan(system,journal,*,expected=None):
     before = {name:state(system/name) for name in NAMES}
     if _borrowed(before,expected):
         return before
-    if before["cabinet.dll"].get("sha256") != proxy.ORIGINAL_SHA:
-        raise ValueError("Existing Cabinet is not the reviewed original; migration required.")
-    if any(before[n]["kind"]!="absent" for n in NAMES[1:]):
-        raise ValueError("Existing Cabinet aliases require migration.")
+    # Replace the prefix copies with the verified selected-Proton bundle.
+    # The actual prior bytes (including an older proxy) are retained for rollback.
+    if any(before[n]["kind"] not in ("absent","file","symlink") for n in NAMES):
+        raise ValueError("Unsupported Cabinet target type.")
     return before
 
 
@@ -73,8 +72,6 @@ def source_hashes(sources):
         if any(p.is_symlink() for p in (source,*source.parents)) or not source.is_file():
             raise ValueError("Unsafe Cabinet source: "+name)
         hashes[name] = state(source)["sha256"]
-    if hashes["cabinet_original.dll"]!=proxy.ORIGINAL_SHA:
-        raise ValueError("Unreviewed Cabinet source.")
     return hashes
 
 
@@ -101,10 +98,16 @@ def stage(system,journal,sources,guard,stop=None,*,transaction=None,expected=Non
         return record
     # Keep the original inode, including a symlink inode. A relative link is
     # interpreted from its final system32 location, never from the journal.
-    original = journal/"original"
-    os.link(system/"cabinet.dll",original,follow_symlinks=False)
-    if game.identity(original)!=before["cabinet.dll"]["identity"] or state(system/"cabinet.dll")!=before["cabinet.dll"]:
-        raise ValueError("Original changed during preparation.")
+    originals = journal/"originals"
+    originals.mkdir()
+    for name in NAMES:
+        if before[name]["kind"] != "absent":
+            original = originals/name
+            os.link(system/name,original,follow_symlinks=False)
+            if game.identity(original)!=before[name]["identity"] or state(system/name)!=before[name]:
+                raise ValueError("Original changed during preparation: "+name)
+    files.sync_dir(originals)
+    record["originals_layout"] = 1
     after = {}
     for name in NAMES:
         target = journal/name
@@ -121,8 +124,8 @@ def stage(system,journal,sources,guard,stop=None,*,transaction=None,expected=Non
         target = system/name
         if state(target)!=before[name]:
             raise ValueError("Target changed during stage: "+name)
-        if name=="cabinet.dll":
-            pending = journal/"pending"
+        if before[name]["kind"]!="absent":
+            pending = journal/("pending-"+name)
             os.link(journal/name,pending,follow_symlinks=False)
             files.sync_dir(journal)
             os.replace(pending,target)
@@ -156,11 +159,10 @@ def load(system,journal,transaction=None,expected=None):
                                          and record.get("after")!=before):
             raise ValueError("Invalid borrowed Cabinet state.")
         return record
-    original = before["cabinet.dll"]
-    if (mode!="managed" or original.get("kind") not in ("file","symlink")
-            or original.get("sha256")!=proxy.ORIGINAL_SHA or hashes["cabinet_original.dll"]!=proxy.ORIGINAL_SHA
-            or any(before[n]!={"kind":"absent"} for n in NAMES[1:])):
+    if mode!="managed" or any(before[n].get("kind") not in ("absent","file","symlink") for n in NAMES):
         raise ValueError("Invalid original Cabinet state.")
+    if record.get("originals_layout") != 1 and (before["cabinet.dll"].get("kind") not in ("file","symlink") or any(before[n]["kind"]!="absent" for n in NAMES[1:])):
+        raise ValueError("Invalid legacy Cabinet backup layout.")
     if record["phase"] in ("prepared","staged"):
         after = record["after"]
         if set(after)!=set(NAMES) or any(
@@ -182,18 +184,22 @@ def recovery_plan(system,journal,*,transaction=None,expected=None):
         # replaces them after staging. Recovery does not touch those paths.
         return record
     before,after = record["before"],record["after"]
-    original = journal/"original"
-    if game.identity(original)!=before["cabinet.dll"]["identity"]:
-        raise ValueError("Original Cabinet backup identity changed.")
-    if original.is_symlink():
-        link = os.readlink(original)
-        if before["cabinet.dll"].get("link")!=link:
-            raise ValueError("Original Cabinet link changed.")
-        source = system/link
-    else:
-        source = original
-    if not source.is_file() or source.stat().st_size>64*1024**2 or files.digest(source)!=proxy.ORIGINAL_SHA:
-        raise ValueError("Original Cabinet backup bytes changed.")
+    for name in NAMES:
+        prior = before[name]
+        if prior["kind"] == "absent":
+            continue
+        original = journal/"originals"/name if record.get("originals_layout")==1 else journal/"original"
+        if game.identity(original)!=prior["identity"]:
+            raise ValueError("Original Cabinet backup identity changed: "+name)
+        if original.is_symlink():
+            link = os.readlink(original)
+            if prior.get("link")!=link:
+                raise ValueError("Original Cabinet link changed: "+name)
+            source = system/link
+        else:
+            source = original
+        if not source.is_file() or source.stat().st_size>64*1024**2 or files.digest(source)!=prior["sha256"]:
+            raise ValueError("Original Cabinet backup bytes changed: "+name)
     check_case(system)
     for name in NAMES:
         saved = journal/name
@@ -213,29 +219,27 @@ def recover(system,journal,sources,guard,*,transaction=None,expected=None):
     guard()
     if record["phase"] != "preparing" and record.get("mode")!="borrowed":
         before,after = record["before"],record["after"]
-        original = journal/"original"
-        target = system/"cabinet.dll"
-        if state(target)!=before["cabinet.dll"]:
-            pending = journal/"restore"
-            if files.exists(pending):
-                if game.identity(pending)!=game.identity(original):
-                    raise ValueError("Unknown Cabinet recovery link.")
-            else:
-                os.link(original,pending,follow_symlinks=False)
-                files.sync_dir(journal)
-            if state(target)!=after["cabinet.dll"]:
-                raise ValueError("Cabinet changed before restore.")
-            os.replace(pending,target)
-            files.sync_dir(journal)
-            files.sync_dir(system)
-        for name in NAMES[1:]:
+        for name in NAMES:
             target = system/name
             current = state(target)
-            if current==after[name]:
+            if current == before[name]:
+                continue
+            if current != after[name]:
+                raise ValueError("Cabinet target changed before restore: "+name)
+            if before[name]["kind"] == "absent":
                 target.unlink()
-                files.sync_dir(system)
-            elif current!=before[name]:
-                raise ValueError("Cabinet alias changed during restore.")
+            else:
+                original = journal/"originals"/name if record.get("originals_layout")==1 else journal/"original"
+                pending = journal/("restore-"+name) if record.get("originals_layout")==1 else journal/"restore"
+                if files.exists(pending):
+                    if game.identity(pending)!=game.identity(original):
+                        raise ValueError("Unknown Cabinet recovery link.")
+                else:
+                    os.link(original,pending,follow_symlinks=False)
+                    files.sync_dir(journal)
+                os.replace(pending,target)
+                files.sync_dir(journal)
+            files.sync_dir(system)
         if any(state(system/n)!=before[n] for n in NAMES):
             raise ValueError("Cabinet restoration verification failed.")
     record["phase"]="restored"
@@ -281,7 +285,7 @@ def self_test(sources):
                     raise ValueError("External alias accepted.")
             else:
                 if label=="pending_restore_resumed":
-                    os.link(journal/"original",journal/"restore",follow_symlinks=False)
+                    os.link(journal/"originals"/"cabinet.dll",journal/"restore-cabinet.dll",follow_symlinks=False)
                 recover(system,journal,sources,lambda:None)
                 recover(system,journal,sources,lambda:None)
                 if before!={n:state(system/n) for n in NAMES}:
