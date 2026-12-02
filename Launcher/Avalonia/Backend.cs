@@ -35,6 +35,28 @@ public sealed class Backend
     public async Task<(int ExitCode, string Output)> RunAsync(
         IEnumerable<string> arguments, CancellationToken token = default)
     {
+        return await RunScriptAsync(_script, arguments, token);
+    }
+
+    // Only the reviewed read-only NeuralHub preview is exposed here.
+    public Task<(int ExitCode, string Output)> PreviewNeuralHubAsync(
+        string executable, string appId, string workspace, string proton, string existing,
+        CancellationToken token = default)
+    {
+        var script = Path.Combine(Path.GetDirectoryName(_script)!, "tools", "neuralhub09_live_install.py");
+        if (!File.Exists(script))
+            throw new FileNotFoundException("NeuralHub preview backend is missing.", script);
+        return RunScriptAsync(script, new[] {
+            "--game", executable, "--appid", appId,
+            "--payload", Path.Combine(workspace, "payload-v3"),
+            "--linux-bundle", Path.Combine(workspace, "linux"),
+            "--proton", proton, "--existing=" + existing, "--action", "preview"
+        }, token);
+    }
+
+    private async Task<(int ExitCode, string Output)> RunScriptAsync(
+        string script, IEnumerable<string> arguments, CancellationToken token)
+    {
         using var process = new Process();
         process.StartInfo = new ProcessStartInfo
         {
@@ -44,7 +66,7 @@ public sealed class Backend
             RedirectStandardError = true,
             CreateNoWindow = true,
         };
-        process.StartInfo.ArgumentList.Add(_script);
+        process.StartInfo.ArgumentList.Add(script);
         foreach (var argument in arguments)
             process.StartInfo.ArgumentList.Add(argument);
         process.Start();
