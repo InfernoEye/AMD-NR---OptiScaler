@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Experimental live clean-game staging/recovery, never edits Steam options.
 
-Requires reviewed D3D12/compiler DLLs already present; acquisition is separate.
+Requires a verified composite runtime payload; acquisition is separate.
 Root FidelityFX copies are optional pending a clean-game rendering test.
 Proton registry helper may perform normal prefix maintenance. No promise of
 whole-prefix rollback. Do not launch until the generated profile is reviewed.
@@ -23,7 +23,7 @@ from tools import neuralhub09_managed_game as game
 from tools import neuralhub09_managed_prefix as prefix
 from tools import neuralhub09_managed_registry as registry
 from tools import neuralhub09_registry_transaction as base
-from tools import neuralhub09_expanded_transaction as expanded
+from tools import neuralhub09_runtime_payload as runtime_payload
 from tools import neuralhub09_launch_options as launch
 from tools import neuralhub09_r30_preflight as check
 from tools import neuralhub09_cabinet_transaction as files
@@ -95,13 +95,13 @@ def inspect(args):
                               Path.home()/".var/app/com.valvesoftware.Steam/.local/share/Steam"]
     exe,pfx = game.guard(args.game,args.appid,roots)
     root = exe.parent
-    payload,hashes = expanded.verify(args.payload)
+    payload,hashes = runtime_payload.verify(args.payload)
     bundle,count = launch.verify(args.linux_bundle,args.proton)
     proton = args.proton.expanduser().resolve(strict=True)
     for target in (root,pfx):
         if any(p.is_symlink() for p in (target,*target.parents)):
             raise ValueError("Redirected deployment root.")
-        if any(target.is_relative_to(s) or s.is_relative_to(target) for s in (payload,bundle)):
+        if any(target.is_relative_to(s) or s.is_relative_to(target) for s in (payload.parent,bundle)):
             raise ValueError("Deployment and source overlap.")
     if root.is_relative_to(pfx) or pfx.is_relative_to(root):
         raise ValueError("Game and prefix overlap.")
@@ -139,10 +139,10 @@ def run(args):
                     except (OSError,ValueError):
                         blockers.append("Unreviewed root FidelityFX DLL: "+name)
                 continue
-            try:
-                check.checked(root,name,digest)
-            except (OSError,ValueError):
-                blockers.append("Missing or different reviewed extra DLL: "+name)
+            # Required D3D12/compiler files are now in the managed payload.
+            # game.plan checks conflicts and borrows only identical files.
+            if hashes.get(name)!=digest:
+                blockers.append("Missing reviewed runtime payload entry: "+name)
     report = {"game":str(exe),"prefix":str(pfx),"payload_files_verified":len(hashes),
               "bundle_files_verified":count,"blockers":blockers,"launch_preview":options,
               "steam_modified":False,"install_ready":False,"rendering_verified":False,
