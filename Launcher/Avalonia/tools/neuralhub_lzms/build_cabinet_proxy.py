@@ -31,7 +31,7 @@ def export_table(data):
         machine, count = read(pe+4,"HH")
         optional_size, = read(pe+20,"H")
         opt = pe+24
-        if data[pe:pe+4]!=b"PE\\0\\0" or machine!=0x8664 or read(opt,"H")[0]!=0x20b or not 1<=count<=96 or optional_size<120:
+        if data[pe:pe+4]!=bytes((80, 69, 0, 0)) or machine!=0x8664 or read(opt,"H")[0]!=0x20b or not 1<=count<=96 or optional_size<120:
             raise ValueError("Cabinet must be an x64 PE")
         sections = [read(opt+optional_size+i*40+8,"IIII") for i in range(count)]
         def offset(rva, size=1):
@@ -42,7 +42,7 @@ def export_table(data):
             raise ValueError("Cabinet export RVA outside file")
         def string(rva):
             pos = offset(rva)
-            end = data.find(b"\\0",pos,pos+512)
+            end = data.find(bytes((0,)),pos,pos+512)
             if end<0:
                 raise ValueError("Invalid Cabinet export name")
             return data[pos:end].decode("ascii")
