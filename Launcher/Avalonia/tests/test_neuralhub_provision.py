@@ -29,6 +29,9 @@ class OfficialProvisionTests(unittest.TestCase):
         self.target.write_bytes(self.exe.read_bytes())
         self.vendor = self.workspace / provision.prep.lab.LAB_NAME / provision.prep.VENDOR_RELATIVE
         self.vendor.mkdir(parents=True)
+        discovery = patch.object(provision.prep.nr, "find_in_installed_steam_games", return_value=[])
+        discovery.start()
+        self.addCleanup(discovery.stop)
 
     def test_provision_download_contract_and_resume(self):
         # Exercise the actual acquisition API, not a permissive mock of its
@@ -61,6 +64,31 @@ class OfficialProvisionTests(unittest.TestCase):
             metadata.assert_called_once_with(self.runtime)
             compile_bundle.assert_called_once()
         self.assertEqual((self.live/"version.dll").read_bytes(), b"existing AMDNR")
+
+    def test_import_drive_reuses_verified_local_cache_without_scanning(self):
+        nr = provision.prep.nr
+        source = self.root / nr.MODEL_NAME
+        source.write_bytes(b"MZ" + b"owned NR fixture" * 40)
+        with patch.object(nr, "inspect_pe", return_value={"architecture": "x86_64", "file_version": "310.9.16.0"}), patch.object(nr, "find_in_installed_steam_games", side_effect=AssertionError("cache should be reused")):
+            cached = nr.prepare(source, self.cache / "neuralhub-nr-input")
+            source.unlink()
+            result = provision.prepare_import_drive(self.cache, self.workspace)
+            self.assertTrue(result["import_ready"])
+            self.assertEqual(result["import_path"], provision.IMPORT_WINDOWS)
+            self.assertEqual(result["model_version"], "310.9.16.0")
+            drive = self.workspace / provision.prep.lab.LAB_NAME / "compatdata/pfx/dosdevices/s:"
+            self.assertTrue(drive.is_symlink())
+            self.assertEqual(drive.resolve(), self.workspace / provision.IMPORT)
+            self.assertEqual([p.name for p in drive.iterdir()], [nr.MODEL_NAME])
+            self.assertEqual((drive / nr.MODEL_NAME).read_bytes(), (Path(cached["location"]) / nr.MODEL_NAME).read_bytes())
+            self.assertNotEqual((drive / nr.MODEL_NAME).stat().st_ino, (Path(cached["location"]) / nr.MODEL_NAME).stat().st_ino)
+            self.assertTrue(provision.prepare_import_drive(self.cache, self.workspace)["import_ready"])
+        self.assertEqual((self.live/"version.dll").read_bytes(), b"existing AMDNR")
+
+    def test_import_drive_without_owned_model_remains_empty(self):
+        result = provision.prepare_import_drive(self.cache, self.workspace)
+        self.assertFalse(result["import_ready"])
+        self.assertEqual(list((self.workspace/provision.IMPORT).iterdir()), [])
 
     def test_completion_cannot_assemble_before_manager_session(self):
         with patch.object(provision.prep.initial, "prepare") as assembly:
