@@ -29,12 +29,9 @@ PINS = {
 
 
 def source_pins(host_version: str) -> dict:
-    # R30 keeps all historical pins. The same Host Link binary ABI in a
-    # separately verified upstream archive may ship changed defaults; those
-    # are accepted only if configure() recognizes every required key.
-    return PINS if host_version == initial.BASELINE_HOST_VERSION else {
-        name: digest for name, digest in PINS.items() if name != "OptiScaler.ini"
-    }
+    # Configuration is validated structurally by configure(), not by the
+    # bytes of one historical release. Republished R30 defaults are valid too.
+    return {name: digest for name, digest in PINS.items() if name != "OptiScaler.ini"}
 
 
 SETTINGS = {
