@@ -56,10 +56,16 @@ def verify(payload):
         check.checked(payload, name, digest)
     if set(basic.inventory(payload)["files"]) != set(hashes) | {RECEIPT}:
         raise ValueError("Untracked payload files.")
-    for name, digest in expand.PINS.items():
-        if name == "OptiScaler.ini":
-            continue
-        check.checked(payload, "version.dll" if name == "OptiScaler.dll" else name, digest)
+    if receipt["schema"] == 1:
+        for name, digest in expand.PINS.items():
+            if name == "OptiScaler.ini":
+                continue
+            check.checked(payload, "version.dll" if name == "OptiScaler.dll" else name, digest)
+    else:
+        initial.validate_loader(check.checked(payload, "version.dll"))
+        for name in expand.PINS:
+            if name != "OptiScaler.dll":
+                check.checked(payload, name)
     check.checked(payload, check.PRIVATE + "/neuralhub_host.dll", check.HOST)
     initial.verify_payload_model(payload, receipt, model)
     cfg = configparser.ConfigParser(interpolation=None, strict=False, inline_comment_prefixes=(";", "#"))
