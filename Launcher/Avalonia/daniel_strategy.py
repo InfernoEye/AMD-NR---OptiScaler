@@ -37,13 +37,21 @@ def version_key(version: str) -> tuple[int, ...]:
     return tuple(int(part) for part in version.split("."))
 
 
+def installation_strategy(version: str) -> Strategy:
+    """Select the installation family independently of hardware validation."""
+    if version == "lmxxf":
+        return Strategy("lmxxf", "0", "Native AMDNR model")
+    key = version_key(version)
+    return NEURALHUB if (key + (0,) * (4 - len(key))) > (0, 6, 0, 0) else LEGACY
+
+
 def resolve(requested: str, compatible: tuple[str, ...]) -> tuple[str, Strategy]:
     """Resolve a user's version to an actually supported installation method.
 
     'latest' is the newest *verified compatible* version, never a speculative
     upstream version. Unknown or newer versions fail before any file operation.
     """
-    supported = tuple(v for v in compatible if v != "lmxxf" and v not in KNOWN_FORMATS)
+    supported = tuple(v for v in compatible if v != "lmxxf" and installation_strategy(v) == LEGACY)
     # The legacy installation API must never advertise unimplemented hosts.
     if requested == "lmxxf":
         return requested, Strategy("lmxxf", "0", "Native AMDNR model")
@@ -51,7 +59,7 @@ def resolve(requested: str, compatible: tuple[str, ...]) -> tuple[str, Strategy]
         if not supported:
             raise RuntimeUnavailable("No verified Daniel runtime for this AMDNR host.")
         requested = max(supported, key=version_key)
-    if requested in KNOWN_FORMATS:
+    if re.fullmatch(r"\d+(?:\.\d+){1,3}", requested) and installation_strategy(requested) == NEURALHUB:
         raise RuntimeUnavailable(
             f"Daniel {requested} NeuralHub cannot be installed on this Linux "
             "HIP bridge yet. The launcher will not install "
@@ -59,7 +67,7 @@ def resolve(requested: str, compatible: tuple[str, ...]) -> tuple[str, Strategy]
     if requested not in supported:
         raise RuntimeUnavailable(
             f"Unsupported neural runtime {requested!r}: no verified profile for this host.")
-    if version_key(requested) >= version_key("0.8.0"):
+    if installation_strategy(requested) == NEURALHUB:
         raise RuntimeUnavailable(
             f"Daniel {requested} requires a verified NeuralHub host strategy.")
     return requested, LEGACY
