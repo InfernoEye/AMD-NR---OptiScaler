@@ -1433,7 +1433,7 @@ def _remove_legacy(exe: Path, approved: bool, *, restore_previous: bool = True,
     if force and restore_previous:
         raise ValueError("Force removal cannot automatically restore a previous AMDNR installation.")
     folder = _game_directory(exe)
-    if not (folder / "amdnr-linux/run.sh").is_file():
+    if not force and not (folder / "amdnr-linux/run.sh").is_file():
         raise ValueError("No community bridge wrapper; refusing removal.")
     record = folder / OWN_RECORD
     if not record.is_file() or record.is_symlink():
@@ -1470,7 +1470,11 @@ def _remove_legacy(exe: Path, approved: bool, *, restore_previous: bool = True,
     migration = None
     from bridge_migration import (latest_installed_snapshot, restore_snapshot,
                                   retain_after_full_uninstall)
-    if keep_migration:
+    if force and not restore_previous and not keep_migration:
+        from bridge_migration import retain_all_for_force_remove
+        migration = retain_all_for_force_remove(exe)
+        old_snapshot = None
+    elif keep_migration:
         # Runtime switches do not restore historical hooks. Preserve ambiguous
         # old migration histories without selecting an arbitrary original.
         from bridge_migration import retain_ambiguous_history
@@ -1587,6 +1591,10 @@ def remove(exe: Path, approved: bool, *, restore_previous: bool = True, force: b
         raise ValueError("Community bridge removal requires explicit consent.")
     _game_directory(exe)
     with operation(cache_dir(), exe):
+        if force:
+            if restore_previous:
+                raise ValueError("Force removal cannot automatically restore a previous AMDNR installation.")
+            return _force_remove_all(exe)
         require_idle(exe)
         if not neuralhub_game.active(exe):
             return _remove_legacy(exe, approved, restore_previous=restore_previous, force=force)
@@ -1598,3 +1606,82 @@ def remove(exe: Path, approved: bool, *, restore_previous: bool = True, force: b
             if result["migration_restoration"].get("blocked"):
                 raise ValueError(f"NeuralHub removed; previous files still need recovery at {snapshot}.")
         return result
+
+
+def _force_remove_all(exe: Path) -> dict:
+    """Explicit full uninstall: abandon interrupted switches, never reinstall."""
+    import neuralhub_game
+    from neuralhub_transition import MARKER
+    from bridge_migration import retain_all_for_force_remove
+    from bridge_force_remove import quarantine_neuralhub
+    from launcher_maintenance import _ensure_not_running
+    from tools.neuralhub09_cabinet_transaction import sync_dir
+    from amdnr_launcher import _component_records, remove_component
+    import uuid
+
+    exe = exe.resolve(strict=True)
+    _ensure_not_running(exe)
+    root = exe.parent
+    issues, components, outcomes = [], [], []
+    try:
+        records = _component_records(exe)
+        for asset in list(records):
+            try:
+                remove_component(exe, asset, backup_modified=True, force=True)
+                components.append(asset)
+            except (OSError, ValueError, RuntimeError, KeyError) as error:
+                issues.append("Component " + asset + ": " + str(error))
+    except (OSError, ValueError, RuntimeError, KeyError) as error:
+        issues.append("Component registry: " + str(error))
+    prefix_review = False
+    fallback = None
+    try:
+        if neuralhub_game.active(exe):
+            record = neuralhub_game.state(exe)
+            try:
+                outcomes.append(neuralhub_game.restore(exe, force=True))
+            except (OSError, ValueError, RuntimeError, KeyError, subprocess.SubprocessError) as error:
+                fallback = quarantine_neuralhub(exe, record, str(error))
+                prefix_review = True
+                issues.extend(fallback["issues"])
+                outcomes.append({"removed": not fallback["issues"], "fallback": fallback})
+    except (OSError, ValueError, RuntimeError, KeyError, subprocess.SubprocessError) as error:
+        issues.append("NeuralHub: " + str(error))
+    if (root / OWN_RECORD).exists():
+        try:
+            legacy = _remove_legacy(exe, True, restore_previous=False, force=True)
+            outcomes.append(legacy)
+            prefix_review |= bool(legacy.get("prefix_recovery_required"))
+            if legacy.get("fallback"):
+                fallback = legacy["fallback"]
+        except (OSError, ValueError, RuntimeError, KeyError, subprocess.SubprocessError) as error:
+            issues.append("Legacy bridge: " + str(error))
+    migration = retain_all_for_force_remove(exe)
+    issues.extend(migration["issues"])
+    # Preserve the abandoned switch instead of recovering it (which would
+    # reinstall AMDNR). Even a malformed regular switch journal is retained.
+    switch = root / MARKER
+    saved_switch = None
+    if switch.exists() or switch.is_symlink():
+        try:
+            base = root / ".amdnr-force-removals"
+            if base.is_symlink():
+                raise ValueError("Redirected recovery directory")
+            base.mkdir(mode=0o700, exist_ok=True)
+            target = base / uuid.uuid4().hex
+            target.mkdir(mode=0o700)
+            if not (switch.is_file() or switch.is_symlink()):
+                raise ValueError("Switch journal is not a file")
+            saved_switch = str(target / MARKER)
+            switch.rename(saved_switch)
+            sync_dir(root)
+            sync_dir(target)
+        except (OSError, ValueError) as error:
+            issues.append("Switch journal: " + str(error))
+    return {"removed": not issues, "forced": True, "partial": bool(issues),
+            "issues": issues, "components_removed": components,
+            "outcomes": outcomes, "fallback": fallback,
+            "prefix_recovery_required": prefix_review, "abandoned_switch": saved_switch,
+            "migration_restoration": migration, "previous_install_restored": False,
+            "steam_modified": False,
+            "warning": "Remove the AMDNR wrapper from Steam launch options manually."}
