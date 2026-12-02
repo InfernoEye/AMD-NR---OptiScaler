@@ -57,11 +57,12 @@ class PersistentNeuralHubLabTests(unittest.TestCase):
                 if library in child_env["STEAM_COMPAT_INSTALL_PATH"]:
                     drive.symlink_to(library)
             self.assertEqual(command[:5], [str(self.proton), "run", "cmd.exe", "/d", "/c"])
-            self.assertIn(r"S:\nvngx_dlssnr.dll", command[5])
+            self.assertEqual(command[5], "dir")
+            self.assertIn(r"S:\nvngx_dlssnr.dll", command[6])
             self.assertEqual(child_root, root)
             ok = (drive / "nvngx_dlssnr.dll").is_file()
             return {"status": "exited", "returncode": 0 if ok else 1,
-                    "output_tail": "AMDNR_IMPORT_DRIVE_READY" if ok else "",
+                    "output_tail": "nvngx_dlssnr.dll" if ok else "",
                     "log": str(root / log)}
 
         with patch.object(lab, "_run_logged", side_effect=proton_start):
@@ -69,9 +70,27 @@ class PersistentNeuralHubLabTests(unittest.TestCase):
             self.assertEqual(drive.resolve(), folder)
             # Merely creating S: without the environment is not sufficient.
             env.pop("PROTON_SET_GAME_DRIVE")
-            with self.assertRaisesRegex(ValueError, "did not expose"):
+            with self.assertRaisesRegex(ValueError, "probe .* failed"):
                 lab.verify_import_drive(self.proton, env, root, folder)
             self.assertFalse(drive.exists())
+
+    def test_import_drive_falls_back_to_direct_prefix_then_normal_launch(self):
+        workspace = self.home / "vendor"
+        root = workspace / lab.LAB_NAME
+        folder = workspace / "model-import"
+        folder.mkdir(parents=True)
+        dos = root / "compatdata/pfx/dosdevices"
+        dos.mkdir(parents=True)
+        env = lab._isolated_environment(root)
+        lab.configure_import_drive(env, root, folder)
+        self.assertEqual(env["STEAM_COMPAT_CONFIG"], "gamedrive")
+        with patch.object(lab, "verify_import_drive", side_effect=[ValueError("normal failed"), {"returncode": 0}]) as probe:
+            verb, result = lab.import_drive_launch_mode(self.proton, env, root, folder)
+            self.assertEqual(verb, "runinprefix")
+            self.assertEqual((dos/"s:").resolve(), folder)
+            self.assertEqual(probe.call_args.kwargs["verb"], "runinprefix")
+        with patch.object(lab, "verify_import_drive", side_effect=ValueError("unavailable")):
+            self.assertEqual(lab.import_drive_launch_mode(self.proton, env, root, folder), ("run", None))
 
     def test_import_drive_rejects_unrelated_folder(self):
         workspace = self.home / "vendor"
