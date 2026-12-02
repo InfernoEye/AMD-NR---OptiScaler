@@ -30,6 +30,38 @@ class OfficialProvisionTests(unittest.TestCase):
         self.vendor = self.workspace / provision.prep.lab.LAB_NAME / provision.prep.VENDOR_RELATIVE
         self.vendor.mkdir(parents=True)
 
+    def test_provision_download_contract_and_resume(self):
+        # Exercise the actual acquisition API, not a permissive mock of its
+        # four-field asset specification.
+        acquire = provision.prep.acquire
+        name = "NeuralHub_v0.9.0_setup.exe"
+        asset_cache = self.cache / "neuralhub-assets"
+        def cached(name, data):
+            digest = hashlib.sha256(data).hexdigest()
+            folder = asset_cache / digest
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_bytes(data)
+            return ("https://github.com/example/releases/download/v1/" + name,
+                    digest, len(data), len(data))
+        spec = cached(name, b"MZ official installer fixture")
+        archive_name = provision.prep.community.ARCHIVE
+        archive_spec = cached(archive_name, b"compatibility fixture")
+        native = self.root / "libamdhip64.so.7"
+        bundle = self.workspace / provision.prep.LINUX_BUNDLE
+        def build(*args, **kwargs):
+            bundle.mkdir()
+        with patch.object(acquire, "setup_asset", return_value=(name, spec)) as metadata, patch.dict(acquire.SPECS, {archive_name: archive_spec}), patch.object(provision.prep.linux, "discover_native_hip", return_value=native), patch.object(provision.prep.linux, "prepare", side_effect=build) as compile_bundle, patch.object(provision.prep.launch, "verify"), patch.object(provision.prep.lab, "installed_manager", return_value=self.vendor/"manager.exe"):
+            first = provision.provision(self.cache, self.ctx, self.host, self.runtime, approved=True)
+            self.assertEqual(first["phase"], "manager_ready")
+            # Reproduce an interruption after the dependency bundle exists.
+            record = provision._read(self.workspace, self.ctx, self.host, self.runtime)
+            provision._write(self.workspace, record, "preparing")
+            second = provision.provision(self.cache, self.ctx, self.host, self.runtime, approved=True)
+            self.assertEqual(second["phase"], "manager_ready")
+            metadata.assert_called_once_with(self.runtime)
+            compile_bundle.assert_called_once()
+        self.assertEqual((self.live/"version.dll").read_bytes(), b"existing AMDNR")
+
     def test_completion_cannot_assemble_before_manager_session(self):
         with patch.object(provision.prep.initial, "prepare") as assembly:
             with self.assertRaisesRegex(ValueError, "Launch the official manager"):
