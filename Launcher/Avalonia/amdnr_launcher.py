@@ -2869,8 +2869,6 @@ def main() -> int:
                         help="Prepare or verify a local manager compatibility bundle with explicit vendor approval")
     parser.add_argument("--neuralhub-wine-bundle", type=Path, metavar="DIR",
                         help="Use a locally built verified Wine Cabinet/LZMS compatibility bundle.")
-    parser.add_argument("--neuralhub-native-cabinet", type=Path, metavar="DLL",
-                        help="Use a user-owned x64 Windows cabinet.dll only for the isolated NeuralHub manager, to bypass missing Wine CreateDecompressor; removed after exit")
     parser.add_argument("--neuralhub-manager-x11", action="store_true",
                         help="Run the original NeuralHub manager through Wine's X11 display backend to avoid a blank WebView2 window; requires DISPLAY")
     parser.add_argument("--neuralhub-fresh-webview-profile", action="store_true",
@@ -2993,7 +2991,6 @@ def main() -> int:
                 result = lab.run_installed_manager(
                     approved=args.neuralhub_approve_vendor_execution,
                     acknowledge_host_access=args.neuralhub_acknowledge_host_access,
-                    native_cabinet=args.neuralhub_native_cabinet,
                     wine_bundle=args.neuralhub_wine_bundle,
                     auto_wine_bundle=args.neuralhub_auto_wine_bundle,
                     force_x11=args.neuralhub_manager_x11,
