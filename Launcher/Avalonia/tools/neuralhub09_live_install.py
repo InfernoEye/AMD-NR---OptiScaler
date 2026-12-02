@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Experimental live clean-game staging/recovery, never edits Steam options.
 
-Requires reviewed extra game DLLs already present; acquisition is separate.
+Requires reviewed D3D12/compiler DLLs already present; acquisition is separate.
+Root FidelityFX copies are optional pending a clean-game rendering test.
 Proton registry helper may perform normal prefix maintenance. No promise of
 whole-prefix rollback. Do not launch until the generated profile is reviewed.
 """
@@ -128,13 +129,24 @@ def run(args):
         except (OSError,ValueError) as error:
             blockers.append(str(error))
         for name,digest in EXTRA.items():
+            if name.startswith("amd_fidelityfx_"):
+                # The verified R30 resource tree already supplies FFX variants.
+                # Root copies in the manual reference are not proven prerequisites.
+                # Existing root copies still need review; never overwrite them.
+                if files.exists(root/name):
+                    try:
+                        check.checked(root,name,digest)
+                    except (OSError,ValueError):
+                        blockers.append("Unreviewed root FidelityFX DLL: "+name)
+                continue
             try:
                 check.checked(root,name,digest)
             except (OSError,ValueError):
                 blockers.append("Missing or different reviewed extra DLL: "+name)
     report = {"game":str(exe),"prefix":str(pfx),"payload_files_verified":len(hashes),
               "bundle_files_verified":count,"blockers":blockers,"launch_preview":options,
-              "steam_modified":False,"install_ready":False,"rendering_verified":False}
+              "steam_modified":False,"install_ready":False,"rendering_verified":False,
+              "fidelityfx_policy":"use_verified_r30_resources_root_copies_optional"}
     if blockers or args.action=="preview":
         return {**report,"status":"blocked" if blockers else "preview_ready",
                 "game_modified":False,"prefix_modified":False}
