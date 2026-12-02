@@ -163,6 +163,13 @@ def discover_host_specs(*, opener=None) -> dict:
     return found
 
 
+def refresh_host_specs() -> dict:
+    """Refresh official metadata in this CLI process, without replacing reviewed pins."""
+    discovered = discover_host_specs()
+    HOST_SPECS.update(discovered)
+    return discovered
+
+
 def validate_host(host: str) -> str:
     if host not in HOST_SPECS:
         raise ValueError(f"AMDNR {host!r} has no reviewed Linux bridge profile.")
@@ -172,7 +179,7 @@ def validate_host(host: str) -> str:
 def compatible_runtimes(host: str) -> tuple[str, ...]:
     host = validate_host(host)
     spec = HOST_SPECS[host]
-    return (("lmxxf",) if spec["lmxxf"] is not None else ()) + tuple(spec["daniel"]) + ("latest",)
+    return (("lmxxf",) if spec["lmxxf"] is not None else ()) + tuple(spec["daniel"]) + (("latest",) if spec["daniel"] else ())
 
 
 def validate_pair(host: str, runtime: str) -> tuple[str, str]:
@@ -188,12 +195,12 @@ def hosts_catalog() -> dict:
     versions = sorted(HOST_SPECS, key=lambda version: (
         tuple(int(part) for part in re.findall(r"\\d+", version)),
         1 if "R" not in version else 2), reverse=True)
-    return {"default": DEFAULT_HOST_VERSION,
+    return {"default": versions[0],
             "bridge_version": VERSION, "hosts": [
                 {"version": version, "sha256": HOST_SPECS[version]["sha256"],
                  "runtime_choices": compatible_runtimes(version),
                  "default_runtime": compatible_runtimes(version)[0],
-                 "status": "reviewed_archive_compatibility",
+                 "status": HOST_SPECS[version].get("status", "reviewed_archive_compatibility"),
                  "runtime_verified_during_staging": True}
                 for version in versions],
             "newer_runtime_options": [
@@ -613,7 +620,7 @@ def apply_current_amdnr_pin(src: Path, host: str = DEFAULT_HOST_VERSION) -> bool
     if original_manager.count(UPSTREAM_HOST_ENTRY) != 1 or original_manager.count(UPSTREAM_LMXXF_ENTRY) != 1:
         raise ValueError("Unexpected upstream host-staging interface; refusing current AMDNR override.")
     amended_manager = original_manager
-    if host in ("0.3.5.8.28", HOST_VERSION):
+    if host in ("0.3.5.8.28", HOST_VERSION) or HOST_SPECS[host].get("status") == "upstream_discovered":
         digest = HOST_SPECS[host]["sha256"]
         host_entry = f'    "{digest}": "{host}",'
         lmxxf_version, lmxxf_digest = HOST_SPECS[host]["lmxxf"]
@@ -623,7 +630,7 @@ def apply_current_amdnr_pin(src: Path, host: str = DEFAULT_HOST_VERSION) -> bool
             f'    "{host}": runtimes.Download(\n'
             f'        "{lmxxf_name}", "{lmxxf_version}",\n'
             f'        "https://github.com/3zwr1/AMD-NR---OptiScaler/releases/download/Alpha{host}/{lmxxf_name}",\n'
-            f'        "{lmxxf_digest}", {LMXXF_SIZE}),')
+            f'        "{lmxxf_digest}", {HOST_SPECS[host].get("lmxxf_size", LMXXF_SIZE)}),')
         if host_entry not in amended_manager:
             amended_manager = amended_manager.replace(
                 UPSTREAM_HOST_ENTRY, UPSTREAM_HOST_ENTRY + "\n" + host_entry, 1)
