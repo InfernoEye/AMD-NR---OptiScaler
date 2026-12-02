@@ -345,6 +345,34 @@ def refresh_webview_profile(root: Path) -> bool:
     return True
 
 
+def prepare_manager_bundle(root: Path, proton: Path, *, library_dirs=None) -> Path:
+    """Prepare or verify the local compatibility cache before manager execution."""
+    from tools import neuralhub09_linux_prepare as linux
+    from tools import neuralhub09_launch_options as launch
+    if library_dirs is None:
+        library_dirs = (Path("/opt/rocm/lib"), Path("/opt/rocm/lib64"),
+                        Path("/usr/lib"), Path("/usr/lib64"),
+                        Path("/usr/lib/x86_64-linux-gnu"))
+    candidates = set()
+    for directory in library_dirs:
+        for candidate in directory.glob("libamdhip64.so.7*"):
+            if candidate.is_file():
+                candidates.add(candidate.resolve())
+    if len(candidates) != 1:
+        raise ValueError("Expected one installed native ROCm HIP7 library; found "
+                         + str(len(candidates)) + ".")
+    native_hip = next(iter(candidates))
+    key = hashlib.sha256((str(proton.resolve()) + "\n" +
+                          checksum(native_hip)).encode()).hexdigest()[:24]
+    bundle = root.parent / "neuralhub09-linux-bundles" / key
+    if any(p.is_symlink() for p in (bundle, *bundle.parents)):
+        raise ValueError("Redirected manager compatibility cache.")
+    if not bundle.exists():
+        linux.prepare(proton, native_hip, bundle, approved=True)
+    launch.verify(bundle, proton)
+    return bundle
+
+
 def run_installed_manager(*, approved: bool = False,
                           acknowledge_host_access: bool = False,
                           timeout: int = 1800,
@@ -385,24 +413,7 @@ def run_installed_manager(*, approved: bool = False,
     if auto_wine_bundle:
         if native_cabinet is not None or wine_bundle is not None:
             raise ValueError("Automatic bundle preparation cannot be combined with explicit Cabinet inputs.")
-        from tools import neuralhub09_linux_prepare as linux
-        from tools import neuralhub09_launch_options as launch
-        candidates = set()
-        for directory in (Path("/opt/rocm/lib"), Path("/opt/rocm/lib64"),
-                          Path("/usr/lib"), Path("/usr/lib64")):
-            for candidate in directory.glob("libamdhip64.so.7*"):
-                if candidate.is_file():
-                    candidates.add(candidate.resolve())
-        if len(candidates) != 1:
-            raise ValueError("Expected one installed native ROCm HIP7 library; found "
-                             + str(len(candidates)) + ".")
-        native_hip = next(iter(candidates))
-        key = hashlib.sha256((str(proton.resolve()) + "\\n" +
-                              checksum(native_hip)).encode()).hexdigest()[:24]
-        wine_bundle = root.parent / "neuralhub09-linux-bundles" / key
-        if not wine_bundle.exists():
-            linux.prepare(proton, native_hip, wine_bundle, approved=True)
-        launch.verify(wine_bundle, proton)
+        wine_bundle = prepare_manager_bundle(root, proton)
     env = _environment(root)
     # The observed exit 53 / NTSTATUS 0xc0000135 indicates a missing DLL.
     # Trace the actual Wine loader for this original manager run only; the
