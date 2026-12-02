@@ -180,8 +180,10 @@ def install(ctx, host: str, runtime: str, assets: dict) -> dict:
     if record:
         raise ValueError("Use Repair/Change Runtime, or recover the active NeuralHub transaction first.")
     bundle = Path(assets["linux_bundle"])
-    src = Path(assets["payload"])
-    hashes = dict(assets["hashes"])
+    from tools.neuralhub09_runtime_payload import verify as verify_payload
+    src, hashes = verify_payload(Path(assets["payload"]))
+    if hashes != assets["hashes"]:
+        raise ValueError("NeuralHub payload changed after preparation.")
     sources = cabinet.sources_for(bundle)
     meta = {"manager": "avalonia-neuralhub", "host": host, "runtime": runtime,
             "appid": ctx.appid, "executable": str(ctx.executable), "proton": str(ctx.proton),

@@ -87,6 +87,33 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(install.call_args.args, (self.exe, True, "0.10.0"))
         self.assertEqual(install.call_args.kwargs["proton"], self.ctx.proton)
 
+    def test_install_assembles_verified_deployable_tree_not_receipt_directory(self):
+        import hashlib
+        from tools import neuralhub09_cabinet_transaction as cabinet
+        from tools import neuralhub09_installed_wrapper as wrapper
+        from tools import neuralhub09_runtime_payload as composite
+        payload = self.cache / "payload-v3"
+        files = payload / "files"
+        files.mkdir(parents=True)
+        content = b"verified-game-content"
+        (files / "version.dll").write_bytes(content)
+        hashes = {"version.dll": hashlib.sha256(content).hexdigest()}
+        self.ctx.prefix = self.cache / "prefix"
+        assets = {"payload": str(payload), "linux_bundle": str(self.cache / "linux"),
+                  "hashes": hashes, "workspace": str(self.cache)}
+
+        def check_assembled(root, **kwargs):
+            self.assertEqual((root / "version.dll").read_bytes(), content)
+            self.assertFalse((root / "files").exists())
+            raise ValueError("stop before live transaction")
+
+        with patch.object(composite, "verify", return_value=(files, hashes)) as verify, \
+                patch.object(cabinet, "sources_for", return_value={}), \
+                patch.object(wrapper, "stage", side_effect=check_assembled):
+            with self.assertRaisesRegex(ValueError, "stop before live"):
+                modern.install(self.ctx, self.host, "0.9.0", assets)
+        verify.assert_called_once_with(payload)
+
     def test_interrupted_switch_restores_old_runtime(self):
         old = {"host": self.host, "runtime": "lmxxf", "proxy": "winmm.dll"}
         new = {"host": self.host, "runtime": "0.9.0", "proxy": "version.dll"}
