@@ -413,7 +413,8 @@ def run_installed_manager(*, approved: bool = False,
                           webview_debug_port: int | None = None,
                           webview_win7: bool = False,
                           workspace: Path | None = None,
-                          setup_identity: tuple[str, str, int] | None = None) -> dict:
+                          setup_identity: tuple[str, str, int] | None = None,
+                          deployment_target: Path | None = None) -> dict:
     """Run the real >0.6 NeuralHub vendor manager in its isolated Proton lab.
 
     Use the locally generated Wine Cabinet/LZMS proxy for compatibility.
@@ -501,13 +502,16 @@ def run_installed_manager(*, approved: bool = False,
             from tools import neuralhub09_managed_game as managed
             bundle, _ = launch.verify(wine_bundle, proton)
             sources = cabinet.sources_for(bundle)
+            # The manager needs the same extended HIP PE/Unix pair as the game
+            # when it imports models or initializes the selected runtime.
+            sources["amdhip64_7.dll"] = bundle / "hip/x86_64-windows/amdhip64_7.dll"
             # Adjacent DLLs only; never replace the lab's system32 or Proton.
             # Native-first with builtin fallback keeps Proton bootstrap viable.
-            for name in cabinet.NAMES:
+            for name in sources:
                 if any(p.name.casefold() == name.casefold() for p in manager.parent.iterdir()):
                     raise ValueError("Existing manager Cabinet component: " + name)
             proxy_work = tempfile.TemporaryDirectory(prefix=".manager-cabinet-", dir=manager.parent)
-            for name in (*cabinet.NAMES[1:], cabinet.NAMES[0]):
+            for name in (*cabinet.NAMES[1:], "amdhip64_7.dll", cabinet.NAMES[0]):
                 source = sources[name]
                 saved = Path(proxy_work.name)/name
                 cabinet.copy_new(source,saved)
@@ -516,8 +520,11 @@ def run_installed_manager(*, approved: bool = False,
                 target = manager.parent/name
                 os.link(saved,target)
                 proxy_links.append((target,saved,managed.identity(saved),cabinet.digest(saved)))
-            env["WINEDLLPATH"] = str(bundle/"cabinet")
-            env["WINEDLLOVERRIDES"] = "cabinet=n,b;cabinet_original=n,b;amdnr_lzms=b,n"
+            env["WINEDLLPATH"] = str(bundle/"hip") + ":" + str(bundle/"cabinet")
+            env["WINEDLLOVERRIDES"] = "cabinet=n,b;cabinet_original=n,b;amdnr_lzms=b,n;amdhip64_7=b,n"
+            env["AMDNR_HIP_LIBRARY"] = str(bundle/"hip/native-libs/libamdhip64.so.7")
+            env["LD_LIBRARY_PATH"] = ":".join(str(bundle/name) for name in ("hip/native-libs", "hip/x86_64-unix", "cabinet/native-libs") if (bundle/name).is_dir())
+            env["LD_PRELOAD"] = "libamdnr_signal_guard.so"
             print("Using locally generated Wine Cabinet proxy for manager session.",file=sys.stderr,flush=True)
 
         if webview_win7:
@@ -560,6 +567,10 @@ def run_installed_manager(*, approved: bool = False,
         # original NeuralHub executable, NOT to the Proton runner. Tauri may
         # ignore the switch; verify its presence on msedgewebview2.exe before
         # concluding anything about GPU composition.
+        if deployment_target is not None:
+            print("In NeuralHub, import your owned NR model and install to the staging game executable: " +
+                  str(deployment_target) + ". Close the manager when finished. Do not select the live game.",
+                  file=sys.stderr, flush=True)
         manager_command = [str(proton), "run", str(manager)]
         if host_webview_software_switch:
             manager_command.append("--edge-webview-switches=--disable-gpu")
@@ -619,8 +630,8 @@ def run_installed_manager(*, approved: bool = False,
         "steam_prefix_modified_by_launcher": False,
         "notice": ("The publisher GUI can import an owned nvngx_dlssnr.dll "
                    "into this isolated prefix. A completed GUI session is not "
-                   "proof of a usable model or actual rendering. Do not select "
-                   "a Steam game as install destination."),
+                   "proof of a usable model or actual rendering. Select only the provided "
+                   "staging executable, not the live Steam game."),
     }
 
 
