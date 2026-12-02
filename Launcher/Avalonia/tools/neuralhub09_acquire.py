@@ -95,8 +95,6 @@ def setup_asset(version, *, opener=None):
             or tuple(map(int, version.split("."))) <= (0, 6, 0)):
         raise ValueError(f"Select a newer Daniel release (>0.6.0), not {version!r}.")
     name = f"NeuralHub_v{version}_setup.exe"
-    if name == SETUP:
-        return name, SPECS[SETUP]
     return name, _exact(DANIEL_REPO, "v" + version, name, 256 * 1024**2, opener)
 
 
