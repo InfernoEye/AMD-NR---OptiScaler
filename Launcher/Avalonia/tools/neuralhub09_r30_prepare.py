@@ -133,7 +133,7 @@ def plan(runtime: Path, vendor: Path, *, model: dict | None = None,
 
 def prepare(runtime: Path, vendor: Path, destination: Path, *, approved: bool = False,
             host_version: str = BASELINE_HOST_VERSION, runtime_version: str = HOST_LINK_RUNTIME,
-            model: dict | None = None) -> dict:
+            model: dict | None = None, vendor_index: Path | None = None) -> dict:
     runtime, vendor, destination = (p.expanduser().absolute() for p in (runtime, vendor, destination))
     for root in (runtime, vendor, destination):
         if any(p.is_symlink() for p in (root, *root.parents)):
@@ -171,8 +171,13 @@ def prepare(runtime: Path, vendor: Path, destination: Path, *, approved: bool = 
         index.optionxform = str
         index["nr"] = {"File": model_name, "Sha256": identity["sha256"],
                        "FileVersion": identity["file_version"], "Models": "HT, CC"}
-        with (private / "data/index.ini").open("w", encoding="utf-8") as stream:
-            index.write(stream, space_around_delimiters=False)
+        if vendor_index is not None:
+            source_index = check.checked(vendor_index.parent, vendor_index.name, maximum=8192)
+            shutil.copyfile(source_index, private / "data/index.ini")
+            verify_payload_model(pending, {"schema": 2}, identity)
+        else:
+            with (private / "data/index.ini").open("w", encoding="utf-8") as stream:
+                index.write(stream, space_around_delimiters=False)
         # Keep upstream defaults intact: selecting 0.9 in the overlay was
         # required in the verified test. Do not invent a runtime selector key.
         receipt = {"schema": 1, "runtime": runtime_version, "amdnr": host_version,
