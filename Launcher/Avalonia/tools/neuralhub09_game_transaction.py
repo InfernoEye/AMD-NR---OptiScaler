@@ -74,7 +74,10 @@ def verify_payload(payload):
         raise ValueError("Incomplete or unexpected payload files.")
     for name, digest in hashes.items():
         check.checked(payload, name, digest)
-    check.checked(payload, "version.dll", check.R30)
+    if receipt["schema"] == 1:
+        check.checked(payload, "version.dll", check.R30)
+    else:
+        prepare.validate_loader(check.checked(payload, "version.dll"))
     check.checked(payload, PRIVATE + "/neuralhub_host.dll", check.HOST)
     prepare.verify_payload_model(payload, receipt, model)
     tree = inventory(payload)
