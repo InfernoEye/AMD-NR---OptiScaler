@@ -366,8 +366,10 @@ class NeuralHubSourceTests(unittest.TestCase):
             self.assertFalse(result["installable"])
             self.assertFalse(result["game_files_modified"])
             self.assertIn(b"Backend=HIP", settings.read_bytes())
-            with self.assertRaisesRegex(ValueError, "recovery journal"):
-                nh.configure_isolated_lab_hip(approved=True)
+            repeat = nh.configure_isolated_lab_hip(approved=True)
+            self.assertFalse(repeat["changed"])
+            self.assertTrue(repeat["already_configured"])
+            self.assertTrue(repeat["recovery_required"])
             back = nh.restore_isolated_lab_hip()
         self.assertTrue(back["restored"])
         self.assertEqual(settings.read_bytes(), previous)
