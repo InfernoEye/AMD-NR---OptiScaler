@@ -21,7 +21,7 @@ from tools import neuralhub09_cabinet_transaction as files
 STATE = "vendor-provision.json"
 STAGE = "vendor-game"
 IMPORT = "model-import"
-IMPORT_WINDOWS = r"S:\nvngx_dlssnr.dll"
+IMPORT_WINDOWS = r"C:\AMDNR-Import\nvngx_dlssnr.dll"
 
 
 def workspace_for(cache, ctx, host, runtime, *, model=None, compiler=None):
@@ -188,7 +188,7 @@ def status(cache, ctx, host, runtime, *, model=None, compiler=None):
     record = _read(workspace, ctx, host, runtime)
     return {"phase": record["phase"] if record else "not_started",
             "workspace": str(workspace), "deployment_target": str(_target(workspace, ctx)),
-            "deployment_windows": "G:\\" + ctx.executable.name,
+            "deployment_windows": "C:\\AMDNR-Game\\" + ctx.executable.name,
             "model_source": str(model) if model else None,
             "import_ready": bool(record and record.get("import_ready")),
             "import_path": IMPORT_WINDOWS,
@@ -286,7 +286,7 @@ def launch_manager(cache, ctx, host, runtime, *, model=None, compiler=None, appr
         record.update(prepare_import_drive(cache, workspace, model))
         _write(workspace, record, "manager_ready")
         if record["import_ready"]:
-            _progress(r"In NeuralHub click Import nvngx_dlssnr.dll, open This PC > S:, select nvngx_dlssnr.dll. Fallback: C:\AMDNR-Import\nvngx_dlssnr.dll.")
+            _progress(r"In NeuralHub click Import nvngx_dlssnr.dll, open This PC > C: > AMDNR-Import and select nvngx_dlssnr.dll.")
         else:
             _progress("No verified local NR source found. Import your own nvngx_dlssnr.dll manually.")
         result = prep.lab.run_installed_manager(approved=True, acknowledge_host_access=True,
