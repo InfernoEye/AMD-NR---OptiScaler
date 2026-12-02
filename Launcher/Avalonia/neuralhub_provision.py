@@ -1,0 +1,245 @@
+"""Provision Daniel through the official manager before integrating AMDNR.
+
+The manager installs into a private copy of the selected game executable.
+The live game and its managed ownership receipts are left alone until the
+normal runtime-switch transaction. Wine is not a security sandbox.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+
+import neuralhub_prepare as prep
+from tools import neuralhub09_game_loader as loader
+from tools import neuralhub09_managed_lifecycle as lifecycle
+from tools import neuralhub09_cabinet_transaction as files
+
+STATE = "vendor-provision.json"
+STAGE = "vendor-game"
+
+
+def workspace_for(cache, ctx, host, runtime, *, model=None, compiler=None):
+    binding = [str(ctx.executable), str(ctx.proton), host, runtime,
+               *(str(p.resolve()) if p else "" for p in (model, compiler))]
+    key = hashlib.sha256(json.dumps(binding).encode()).hexdigest()[:24]
+    return cache / "neuralhub-game" / ("vendor-" + key)
+
+
+def _binding(ctx, host, runtime):
+    return {"schema": 1, "executable": str(ctx.executable), "appid": ctx.appid,
+            "proton": str(ctx.proton), "host_version": host, "selected_runtime": runtime}
+
+
+def _read(workspace, ctx, host, runtime):
+    prep._guard(workspace)
+    path = workspace / STATE
+    if not path.exists():
+        return None
+    record = json.loads(prep.check.checked(workspace, STATE, maximum=262144).read_text())
+    if any(record.get(k) != v for k,v in _binding(ctx, host, runtime).items()):
+        raise ValueError("NeuralHub provisioning belongs to a different game or runtime.")
+    return record
+
+
+def _write(workspace, record, phase):
+    record["phase"] = phase
+    files.atomic_json(workspace / STATE, record)
+
+
+def _target(workspace, ctx):
+    return workspace / STAGE / ctx.executable.name
+
+
+def status(cache, ctx, host, runtime, *, model=None, compiler=None):
+    workspace = workspace_for(cache, ctx, host, runtime, model=model, compiler=compiler)
+    record = _read(workspace, ctx, host, runtime)
+    return {"phase": record["phase"] if record else "not_started",
+            "workspace": str(workspace), "deployment_target": str(_target(workspace, ctx)),
+            "model_source": str(model) if model else None}
+
+
+def _progress(message):
+    print(message, file=sys.stderr, flush=True)
+
+
+def provision(cache, ctx, host, runtime, *, model=None, compiler=None, approved=False):
+    if not approved:
+        raise ValueError("Approve installation of the official NeuralHub manager and local compatibility dependencies.")
+    ctx.guard()
+    workspace = workspace_for(cache, ctx, host, runtime, model=model, compiler=compiler)
+    prep._guard(workspace)
+    workspace.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with lifecycle.lock(workspace):
+        record = _read(workspace, ctx, host, runtime)
+        if record is None:
+            setup_name, spec = prep.acquire.setup_asset(runtime)
+            record = {**_binding(ctx, host, runtime), "setup": [setup_name, spec[1], spec[2]],
+                      "setup_url": spec[0]}
+            _write(workspace, record, "preparing")
+        if record["phase"] in ("manager_ready", "manager_closed", "prepared"):
+            prep.launch.verify(workspace / prep.LINUX_BUNDLE, ctx.proton)
+            prep.lab.installed_manager(workspace / prep.lab.LAB_NAME, workspace=workspace,
+                                       setup_identity=tuple(record["setup"]))
+            return status(cache, ctx, host, runtime, model=model, compiler=compiler)
+        name, digest, size = record["setup"]
+        assets = workspace.parent.parent / "neuralhub-assets"
+        archive = prep.acquire.ensure_cached(assets, prep.community.ARCHIVE,
+                                             prep.acquire.SPECS[prep.community.ARCHIVE])
+        bundle = workspace / prep.LINUX_BUNDLE
+        if bundle.exists():
+            try:
+                prep.launch.verify(bundle, ctx.proton)
+            except (OSError, ValueError, RuntimeError):
+                retired = Path(tempfile.mkdtemp(prefix="retired-bundle-", dir=workspace))
+                bundle.rename(retired / bundle.name)
+        if not bundle.exists():
+            _progress("Building HIP7, native ROCm, signal guard and Cabinet compatibility before starting NeuralHub…")
+            prep.linux.prepare(ctx.proton, prep.linux.discover_native_hip(), bundle,
+                               approved=True, source_archive=archive)
+        setup = prep.acquire.ensure_cached(assets, name, (record["setup_url"], digest, size))
+        root = workspace / prep.lab.LAB_NAME
+        if root.exists():
+            try:
+                prep.lab.installed_manager(root, workspace=workspace, setup_identity=tuple(record["setup"]))
+            except (OSError, ValueError, RuntimeError):
+                retired = Path(tempfile.mkdtemp(prefix="retired-setup-", dir=workspace))
+                root.rename(retired / root.name)
+        if not root.exists():
+            _progress(f"Installing official Daniel {runtime} manager into its private Proton prefix…")
+            result = prep.lab.execute(setup, ctx.proton, 300, workspace=workspace,
+                                      setup_identity=tuple(record["setup"]))
+            if result["status"] != "setup_test_completed":
+                raise ValueError("Official setup did not complete: " + result["status"])
+        prep.lab.installed_manager(root, workspace=workspace, setup_identity=tuple(record["setup"]))
+        target = _target(workspace, ctx)
+        target.parent.mkdir(mode=0o700, exist_ok=True)
+        if not target.exists():
+            files.copy_new(ctx.executable, target)
+        prep.check.checked(target.parent, target.name)
+        _write(workspace, record, "manager_ready")
+        _progress("NeuralHub ready. In its manager select this staging game, not the live game: " + str(target))
+        return status(cache, ctx, host, runtime, model=model, compiler=compiler)
+
+
+def launch_manager(cache, ctx, host, runtime, *, model=None, compiler=None, approved=False):
+    if not approved:
+        raise ValueError("Approve launching the official NeuralHub manager.")
+    ctx.guard()
+    workspace = workspace_for(cache, ctx, host, runtime, model=model, compiler=compiler)
+    prep._guard(workspace)
+    with lifecycle.lock(workspace):
+        record = _read(workspace, ctx, host, runtime)
+        if not record or record["phase"] not in ("manager_ready", "manager_closed", "prepared"):
+            raise ValueError("Install NeuralHub and dependencies first.")
+        target = _target(workspace, ctx)
+        prep.check.checked(target.parent, target.name)
+        if model:
+            _progress("Import your selected NVIDIA NR source in NeuralHub: " + str(model))
+        result = prep.lab.run_installed_manager(approved=True, acknowledge_host_access=True,
+                    timeout=3600, wine_bundle=workspace / prep.LINUX_BUNDLE,
+                    workspace=workspace, setup_identity=tuple(record["setup"]), deployment_target=target)
+        if result["status"] != "vendor_manager_exited":
+            raise ValueError("NeuralHub manager did not exit successfully: " + result["status"])
+        if record["phase"] != "prepared":
+            _write(workspace, record, "manager_closed")
+        return status(cache, ctx, host, runtime, model=model, compiler=compiler)
+
+
+def capture(workspace, ctx, runtime, model=None):
+    """Require manager-created game hook and genuine vendor-imported model.
+
+    The known Host Link format is verified rather than synthesizing an index.
+    If the manager has changed its layout, retain the staging files for diagnosis.
+    """
+    target = _target(workspace, ctx)
+    root = target.parent
+    prep.check.checked(root, target.name)
+    proxies = [p for p in root.iterdir() if p.name.casefold() in loader.PROXIES]
+    if len(proxies) != 1:
+        raise ValueError("NeuralHub has not deployed exactly one supported game hook. In its manager install to " + str(target))
+    ini = root / "neuralhub.ini"
+    deployed = loader.loader_files(proxies[0], ini if ini.exists() else None)
+    vendor = workspace / prep.lab.LAB_NAME / prep.VENDOR_RELATIVE
+    prep._host(vendor, runtime)
+    # Prefer the game's deployed data when supplied; some manager builds
+    # keep the imported model in their own application data directory.
+    indices = [p for p in (root/"data/index.ini", root/"NeuralHub/data/index.ini",
+                            root/prep.check.PRIVATE/"data/index.ini") if p.exists() or p.is_symlink()]
+    if len(indices) > 1:
+        raise ValueError("Ambiguous official game model deployment.")
+    index = indices[0] if indices else vendor/"data/index.ini"
+    cfg = prep.check.ini(prep.check.checked(index.parent, index.name, maximum=8192))
+    section = cfg["nr"]
+    identity = {"sha256": section["sha256"].lower(), "file_version": section["fileversion"]}
+    prep.initial.payload_model({"schema": 2, "amdnr": prep.initial.BASELINE_HOST_VERSION,
+                                "runtime": runtime, "model": identity})
+    name = "nr-" + identity["sha256"] + ".dll"
+    if section["file"] != name or {x.strip() for x in section["models"].split(",")} != {"HT","CC"}:
+        raise ValueError("Official import does not contain the supported NR HT/CC model.")
+    source = prep.check.checked(index.parent, name, identity["sha256"])
+    selected = prep.nr.verify_host_link_model(source, expected=identity)
+    if model is not None:
+        prep.nr.verify_host_link_model(Path(model), expected=identity)
+    evidence = {name: prep.check.digest(path) for name,path in deployed.items()}
+    evidence["model_index"] = prep.check.digest(index)
+    return vendor, selected, index, evidence
+
+
+def complete(cache, ctx, host, runtime, *, model=None, compiler=None, approved=False):
+    if not approved:
+        raise ValueError("Approve completing AMDNR Host Link integration.")
+    ctx.guard()
+    workspace = workspace_for(cache, ctx, host, runtime, model=model, compiler=compiler)
+    prep._guard(workspace)
+    if not workspace.is_dir():
+        raise ValueError("Install NeuralHub and dependencies, then launch its manager and install to the staging game first.")
+    with lifecycle.lock(workspace):
+        record = _read(workspace, ctx, host, runtime)
+        if not record or record["phase"] not in ("manager_closed", "prepared"):
+            raise ValueError("Launch the official manager, import the model, install to the staging game, and close it first.")
+        if record["phase"] == "prepared":
+            return prep.verify_prepared(workspace, host, runtime, proton=ctx.proton, model=model)
+        vendor, selected, index, evidence = capture(workspace, ctx, runtime, model)
+        assets = workspace.parent.parent / "neuralhub-assets"
+        bundle = workspace / prep.LINUX_BUNDLE
+        prep.launch.verify(bundle, ctx.proton)
+        host_name, host_spec = prep.acquire.host_asset(host)
+        host_archive = prep.acquire.ensure_cached(assets, host_name, host_spec)
+        archive = prep.acquire.ensure_cached(assets, prep.community.ARCHIVE,
+                                             prep.acquire.SPECS[prep.community.ARCHIVE])
+        compiler_path = prep._compiler(ctx.executable, compiler)
+        _progress("Integrating the genuine deployed NeuralHub model with AMDNR Host Link…")
+        # A failed assembly never invalidates the manager or the imported model.
+        with tempfile.TemporaryDirectory(prefix="assemble-", dir=workspace) as work:
+            scratch = Path(work)
+            source = prep.acquire.extract_zip(host_archive, scratch / "host-source", pins={})
+            d3d12 = prep.community.safe_extract(archive, scratch / "compatibility-source") / "linux/build"
+            v1, v2 = scratch/"payload-v1", scratch/"payload-v2"
+            payload = scratch/prep.PAYLOAD
+            prep.initial.prepare(source, vendor, v1, approved=True, host_version=host,
+                                 runtime_version=runtime, model=selected, vendor_index=index)
+            prep.expand.expand(source, v1, v2, True)
+            prep.composite.prepare(v2, d3d12, compiler_path, payload, True)
+            _, hashes = prep.composite.verify(payload)
+            _, count = prep.launch.verify(bundle, ctx.proton)
+            final = workspace/prep.PAYLOAD
+            if final.exists():
+                retired = Path(tempfile.mkdtemp(prefix="retired-payload-", dir=workspace))
+                final.rename(retired/final.name)
+            payload.rename(final)
+            files.sync_dir(workspace)
+        receipt = {"schema": 2, "status": "prepared", "host_version": host,
+                   "runtime_version": runtime, "proton": str(ctx.proton),
+                   "model": prep.initial.model_identity(selected), "model_origin": "verified_vendor_import",
+                   "vendor_model_import_verified": True, "vendor_game_deployment": evidence,
+                   "payload_files_verified": len(hashes), "bundle_files_verified": count,
+                   "artifact_receipts": prep._artifact_receipts(final, bundle),
+                   "rendering_verified": False}
+        files.atomic_json(workspace/prep.RECEIPT, receipt)
+        result = prep.verify_prepared(workspace, host, runtime, proton=ctx.proton, model=model)
+        _write(workspace, record, "prepared")
+        return result
