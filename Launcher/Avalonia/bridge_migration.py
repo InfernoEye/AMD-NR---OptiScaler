@@ -80,8 +80,19 @@ def _manifest(snapshot: Path, document: dict) -> None:
         pending.unlink(missing_ok=True)
 
 
-def snapshot_existing(executable: Path) -> dict:
-    root, paths = candidates(executable)
+def snapshot_existing(executable: Path, *, paths_override=None) -> dict:
+    root = game_root(executable)
+    if paths_override is None:
+        _, paths = candidates(executable)
+    else:
+        paths = sorted(set(paths_override))
+        for name in paths:
+            p = Path(name)
+            if p.is_absolute() or not p.parts or p.as_posix() != name or ".." in p.parts:
+                raise ValueError("Unsafe migration target: " + name)
+            target = root / p
+            if any(parent.is_symlink() for parent in (target, *target.parents)):
+                raise ValueError("Redirected migration target: " + name)
     if not paths:
         return {"snapshot": None, "files": [], "status": "nothing_to_move"}
     base = root / SNAPSHOTS
