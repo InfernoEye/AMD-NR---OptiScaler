@@ -2950,7 +2950,8 @@ def main() -> int:
                         help="Check upstream bridge releases; unknown versions require manual review")
     parser.add_argument("--bridge-runtime", default="lmxxf",
                         help="Select lmxxf, latest, or an exact Daniel version; versions above 0.6.0 use NeuralHub")
-    parser.add_argument("--bridge-prepare-neuralhub", action="store_true", help="Prepare selected NeuralHub game assets without installing")
+    parser.add_argument("--bridge-prepare-neuralhub", action="store_true", help="Install official NeuralHub manager and Linux compatibility dependencies")
+    parser.add_argument("--bridge-launch-neuralhub-manager", action="store_true", help="Launch the selected patched manager for model import and game deployment")
     parser.add_argument("--bridge-proton", type=Path, help="Use this Proton launcher for NeuralHub preparation/installation")
     parser.add_argument("--bridge-appid", help="Override automatic Steam AppID discovery (must match the game)")
     parser.add_argument("--bridge-model", type=Path, help="Select a user-owned NVIDIA NR source DLL for NeuralHub")
@@ -3067,7 +3068,7 @@ def main() -> int:
     if args.bridge_experimental_hip7 and args.bridge_prepare is None and not (
             args.bridge_status_json or args.bridge_install):
         parser.error("--bridge-experimental-hip7 requires --bridge-prepare, --bridge-status-json or --bridge-install")
-    if args.bridge_discover_json or args.bridge_status_json or args.bridge_hosts_json or args.bridge_steam_preview_json or args.bridge_check_updates_json or args.bridge_prepare is not None or args.bridge_prepare_neuralhub or args.bridge_install or args.bridge_update or args.bridge_switch_proxy or args.bridge_remove or args.bridge_recover_migration:
+    if args.bridge_discover_json or args.bridge_status_json or args.bridge_hosts_json or args.bridge_steam_preview_json or args.bridge_check_updates_json or args.bridge_prepare is not None or args.bridge_prepare_neuralhub or args.bridge_launch_neuralhub_manager or args.bridge_install or args.bridge_update or args.bridge_switch_proxy or args.bridge_remove or args.bridge_recover_migration:
         try:
             import community_bridge
             community_bridge.load_discovered_hosts()
@@ -3105,6 +3106,11 @@ def main() -> int:
                 result = community_bridge.steam_launch_preview(
                     args.exe, steam_report=report,
                     manual_options=args.bridge_existing_options)
+            elif args.bridge_launch_neuralhub_manager:
+                if args.exe is None:
+                    parser.error("NeuralHub manager launch requires --exe")
+                result = community_bridge.launch_neuralhub_manager(args.exe, args.approve_bridge_install,
+                    args.bridge_runtime, host, **neural_inputs)
             elif args.bridge_prepare is not None or args.bridge_prepare_neuralhub:
                 runtime = community_bridge.validate_pair(host, args.bridge_runtime)[1]
                 if args.bridge_prepare_neuralhub or community_bridge.is_neuralhub(runtime):
