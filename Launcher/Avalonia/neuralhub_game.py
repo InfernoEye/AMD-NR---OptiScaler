@@ -172,10 +172,23 @@ def _copy_payload(source: Path, target: Path, hashes: dict) -> None:
             shutil.copy2(src, dst)
 
 
+def remove_overlapping_addons(exe: Path, names) -> list:
+    """Replace overlapping managed add-ons using their own backup-aware removal."""
+    from amdnr_launcher import _component_records, remove_component
+    targets = {name.casefold() for name in names}
+    removed = []
+    for asset, item in list(_component_records(exe).items()):
+        if not isinstance(item, dict):
+            raise ValueError("Invalid managed add-on record: " + asset)
+        owned = {str(name).casefold() for name in (*item.get("files", {}), *item.get("replaced", {}))}
+        if owned & targets:
+            progress("Replacing overlapping managed add-on: " + asset)
+            removed.append(remove_component(exe, asset, backup_modified=True, force=True))
+    return removed
+
+
 def install(ctx, host: str, runtime: str, assets: dict) -> dict:
     from tools.neuralhub09_installed_wrapper import stage, verify_installed
-    from amdnr_launcher import _component_records
-
     record = active(ctx.executable)
     if record:
         raise ValueError("Use Repair/Change Runtime, or recover the active NeuralHub transaction first.")
@@ -196,11 +209,8 @@ def install(ctx, host: str, runtime: str, assets: dict) -> dict:
         if hashes.keys() & wrapper_files.keys():
             raise ValueError("NeuralHub host payload overlaps the compatibility wrapper.")
         hashes.update(wrapper_files)
-        owned_addons = {str(name).casefold() for item in _component_records(ctx.executable).values()
-                        if isinstance(item, dict) for name in (*item.get("files", {}), *item.get("replaced", {}))}
-        overlap = sorted(name for name in hashes if name.casefold() in owned_addons)
-        if overlap:
-            raise ValueError("NeuralHub files overlap separately managed add-ons: " + ", ".join(overlap[:8]))
+        ctx.guard()
+        replaced_addons = remove_overlapping_addons(ctx.executable, hashes)
         progress("Installing verified NeuralHub runtime, HIP7 pair and scoped Cabinet compatibility…")
         with _transaction(ctx, payload=payload, hashes=hashes, sources=sources, metadata=meta) as tx:
             try:
@@ -217,6 +227,7 @@ def install(ctx, host: str, runtime: str, assets: dict) -> dict:
     wrapper = ctx.executable.parent / "amdnr-linux/run.sh"
     return {"installed": True, "selected_runtime": runtime, "host_version": host,
             "installed_proxy": PROXY, "exe": str(ctx.executable), "steam_modified": False,
+            "replaced_addons": replaced_addons,
             "launch_option_preview": f'"{wrapper}" %command%', "rendering_verified": False,
             "warning": "Compatibility files installed. Launch via Steam to verify model initialization and rendering."}
 
