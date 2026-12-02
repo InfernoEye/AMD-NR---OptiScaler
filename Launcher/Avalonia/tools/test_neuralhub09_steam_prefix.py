@@ -71,6 +71,35 @@ class PrefixTests(unittest.TestCase):
         (process / "environ").write_bytes(b"")
         self.assertEqual(self.resolve()["status"], "blocked")
 
+    def test_resolver_argument_not_game(self):
+        process = self.proc / "456"
+        process.mkdir()
+        (process / "cmdline").write_bytes(
+            b"python\0neuralhub09_steam_prefix.py\0--game\0" +
+            os.fsencode(self.exe) + b"\0")
+        (process / "environ").write_bytes(b"")
+        report = self.resolve()
+        self.assertFalse(report["game_running"])
+        self.assertEqual(report["prefix"], str(self.pfx))
+
+    def test_self_pid_ignored(self):
+        process = self.proc / str(os.getpid())
+        process.mkdir()
+        (process / "cmdline").write_bytes(b"Game.exe\0")
+        (process / "environ").write_bytes(b"")
+        self.assertFalse(self.resolve()["game_running"])
+
+    def test_wine_loader_detected(self):
+        process = self.proc / "456"
+        process.mkdir()
+        (process / "cmdline").write_bytes(b"/usr/bin/wine64\0Game.exe\0")
+        (process / "environ").write_bytes(
+            b"SteamAppId=123\0STEAM_COMPAT_DATA_PATH=" +
+            os.fsencode(self.compat) + b"\0")
+        report = self.resolve()
+        self.assertTrue(report["game_running"])
+        self.assertEqual(report["source"], "running_game_environment")
+
     def test_wrong_appid(self):
         with self.assertRaises(ValueError):
             resolver.resolve(self.exe, "456", [self.steam], proc=self.proc)
