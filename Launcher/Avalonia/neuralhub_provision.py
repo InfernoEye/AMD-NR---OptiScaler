@@ -188,6 +188,7 @@ def status(cache, ctx, host, runtime, *, model=None, compiler=None):
     record = _read(workspace, ctx, host, runtime)
     return {"phase": record["phase"] if record else "not_started",
             "workspace": str(workspace), "deployment_target": str(_target(workspace, ctx)),
+            "deployment_windows": "G:\\" + ctx.executable.name,
             "model_source": str(model) if model else None,
             "import_ready": bool(record and record.get("import_ready")),
             "import_path": IMPORT_WINDOWS,
@@ -315,12 +316,11 @@ def capture(workspace, ctx, runtime, model=None):
     index = indices[0] if indices else vendor/"data/index.ini"
     cfg = prep.check.ini(prep.check.checked(index.parent, index.name, maximum=8192))
     section = cfg["nr"]
-    identity = {"sha256": section["sha256"].lower(), "file_version": section["fileversion"]}
+    identity = {"sha256": section["sha256"].strip().lower(), "file_version": section["fileversion"].strip()}
     prep.initial.payload_model({"schema": 2, "amdnr": prep.initial.BASELINE_HOST_VERSION,
                                 "runtime": runtime, "model": identity})
     name = "nr-" + identity["sha256"] + ".dll"
-    if section["file"] != name or {x.strip() for x in section["models"].split(",")} != {"HT","CC"}:
-        raise ValueError("Official import does not contain the supported NR HT/CC model.")
+    prep.initial.verify_model_index(index, identity)
     source = prep.check.checked(index.parent, name, identity["sha256"])
     selected = prep.nr.verify_host_link_model(source, expected=identity)
     if model is not None:
