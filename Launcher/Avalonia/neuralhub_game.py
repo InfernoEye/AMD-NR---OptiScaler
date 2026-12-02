@@ -230,7 +230,7 @@ def install(ctx, host: str, runtime: str, assets: dict) -> dict:
         try:
             with _transaction(ctx, payload=payload, hashes=hashes, sources=sources, metadata=meta) as tx:
                 try:
-                    tx.install()
+                    tx.install(replace_orphan=True)
                     verify_installed(ctx.executable.parent)
                     if snapshot:
                         mark_installed(Path(snapshot))
