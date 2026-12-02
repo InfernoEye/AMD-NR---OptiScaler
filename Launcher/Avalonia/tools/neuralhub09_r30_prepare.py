@@ -76,6 +76,32 @@ def payload_model(receipt: dict) -> dict:
     return model
 
 
+def verify_model_index(index_path: Path, model: dict) -> None:
+    """Validate the vendor's NR entry semantically, preserving other metadata.
+
+    Genuine imports may include other sections, keys and a different order
+    or whitespace for the model list. None changes the verified NR identity.
+    """
+    index = check.ini(index_path)
+    if not index.has_section("nr"):
+        raise ValueError("Private model index is missing its [nr] section.")
+    section = index["nr"]
+    filename = f"nr-{model['sha256']}.dll"
+    fields = {
+        "file": section.get("file", "").strip(),
+        "sha256": section.get("sha256", "").strip().lower(),
+        "fileversion": section.get("fileversion", "").strip(),
+    }
+    expected = {"file": filename, "sha256": model["sha256"],
+                "fileversion": model["file_version"]}
+    for key, value in expected.items():
+        if fields[key] != value:
+            raise ValueError(f"Private model index NR {key} mismatch: expected {value}, got {fields[key]!r}.")
+    models = {part.strip().upper() for part in section.get("models", "").split(",")}
+    if not {"HT", "CC"} <= models:
+        raise ValueError("Private model index NR model list lacks HT/CC: " + section.get("models", ""))
+
+
 def verify_payload_model(root: Path, receipt: dict, model: dict) -> None:
     filename = f"nr-{model['sha256']}.dll"
     private = root / check.PRIVATE
@@ -83,11 +109,7 @@ def verify_payload_model(root: Path, receipt: dict, model: dict) -> None:
     if receipt["schema"] == 2:
         nr.verify_host_link_model(source, expected=model)
         index_path = check.checked(private / "data", "index.ini", maximum=8192)
-        index = check.ini(index_path)
-        expected = {"file": filename, "sha256": model["sha256"],
-                    "fileversion": model["file_version"], "models": "HT, CC"}
-        if index.sections() != ["nr"] or index.defaults() or dict(index["nr"]) != expected:
-            raise ValueError("Private model index does not match the verified CC model.")
+        verify_model_index(index_path, model)
 
 
 def validate_loader(path: Path) -> Path:
