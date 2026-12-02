@@ -60,21 +60,19 @@ class NeuralHubSourceTests(unittest.TestCase):
                                      False)
             self.assertEqual(run.call_count, 2)
 
-    def test_launcher_propagates_native_cabinet_and_manager_failure(self):
+    def test_launcher_propagates_auto_bundle_and_manager_failure(self):
         from tools import neuralhub09_persistent_proton_lab as lab
-        cabinet = self.root / "cabinet.dll"
-        cabinet.write_bytes(b"fixture")
         with patch.object(lab, "run_installed_manager", return_value={
                 "status": "vendor_manager_failed",
                 "vendor_manager_exit_code": 1}) as run:
             with patch.object(sys, "argv", [
                     "amdnr_launcher", "--neuralhub-lab-manager",
-                    "--neuralhub-native-cabinet", str(cabinet),
+                    "--neuralhub-auto-wine-bundle",
                     "--neuralhub-approve-vendor-execution",
                     "--neuralhub-acknowledge-host-access"]):
                 with contextlib.redirect_stdout(io.StringIO()):
                     self.assertEqual(launcher.main(), 1)
-            self.assertEqual(run.call_args.kwargs["native_cabinet"], cabinet)
+            self.assertTrue(run.call_args.kwargs["auto_wine_bundle"])
             self.assertTrue(run.call_args.kwargs["approved"])
 
     def test_original_setup_stages_intact_through_launcher(self):
