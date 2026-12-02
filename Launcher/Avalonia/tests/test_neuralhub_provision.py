@@ -82,6 +82,8 @@ class OfficialProvisionTests(unittest.TestCase):
             self.assertEqual([p.name for p in drive.iterdir()], [nr.MODEL_NAME])
             self.assertEqual((drive / nr.MODEL_NAME).read_bytes(), (Path(cached["location"]) / nr.MODEL_NAME).read_bytes())
             self.assertNotEqual((drive / nr.MODEL_NAME).stat().st_ino, (Path(cached["location"]) / nr.MODEL_NAME).stat().st_ino)
+            fallback = self.workspace / provision.prep.lab.LAB_NAME / "compatdata/pfx/drive_c/AMDNR-Import" / nr.MODEL_NAME
+            self.assertEqual(fallback.read_bytes(), (drive / nr.MODEL_NAME).read_bytes())
             self.assertTrue(provision.prepare_import_drive(self.cache, self.workspace)["import_ready"])
         self.assertEqual((self.live/"version.dll").read_bytes(), b"existing AMDNR")
 
