@@ -105,8 +105,11 @@ def verify_files(bundle, proton):
             actual.add(p.relative_to(bundle).as_posix())
     if actual != set(hashes) | {"linux-compatibility.json"}:
         raise ValueError("Untracked bundle files.")
-    check.checked(bundle,"cabinet/cabinet_original.dll",cabinet.ORIGINAL_SHA)
-    check.checked(proton.parent,"files/lib/wine/x86_64-windows/cabinet.dll",cabinet.ORIGINAL_SHA)
+    original_sha = hashes["cabinet/cabinet_original.dll"]
+    if receipt.get("cabinet_sha256", original_sha) != original_sha:
+        raise ValueError("Cabinet original receipt mismatch.")
+    check.checked(bundle,"cabinet/cabinet_original.dll",original_sha)
+    check.checked(proton.parent,"files/lib/wine/x86_64-windows/cabinet.dll",original_sha)
     return bundle, hashes
 
 
