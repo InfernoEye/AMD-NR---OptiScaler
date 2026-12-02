@@ -230,11 +230,14 @@ def quarantine_neuralhub(exe: Path, record: dict, reason: str) -> dict:
             record.get("control_identity") != game.identity(control)):
         raise ValueError("NeuralHub recovery receipt is not bound to this installation.")
     game.manifest(record["hashes"])
-    names = []
-    if journal.exists() or journal.is_symlink():
+    names, dirs = [], []
+    if journal.is_symlink():
+        raise ValueError("Redirected game ownership journal.")
+    if journal.exists():
         owned = game.load(root, journal, record["hashes"], record["transaction"])
         if owned["phase"] in ("prepared", "staged"):
             names = owned["owned"]
+            dirs = owned["dirs"]
     elif record["phase"] not in ("prepared", "cleaning", "restored"):
         raise ValueError("Game ownership journal missing; cannot distinguish owned from borrowed files.")
     if exe.name.casefold() in {name.casefold() for name in names}:
@@ -282,6 +285,14 @@ def quarantine_neuralhub(exe: Path, record: dict, reason: str) -> dict:
                 sync_dir(root)
                 sync_dir(destination.parent)
         # Empty owned directories may be removed; keep any unrelated contents.
+        for name in sorted(dirs, key=lambda n: len(Path(n).parts), reverse=True):
+            try:
+                directory = game.safe(root, name)
+                if directory.is_dir() and not any(directory.iterdir()):
+                    directory.rmdir()
+                    sync_dir(directory.parent)
+            except (OSError, ValueError):
+                pass
         if journal.exists():
             raise ValueError("Game journal was not detached.")
     doc["state"] = "partial" if doc["issues"] else "quarantined"
