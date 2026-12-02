@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""Build a private Linux compatibility bundle for the tested R30 Host Link.
+
+No game or prefix writes. The Cabinet proxy remains restricted to the reviewed
+Proton Cabinet checksum. Only use trusted locally installed native libraries.
+An explicit approval is required for compilation and dependency staging.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from tools import neuralhub09_hip7_bridge as hip7
+from tools.neuralhub_lzms import build_cabinet_proxy as cabinet
+from tools.neuralhub_pe_imports import inspect_pe
+
+SOURCE = ROOT / "tools/neuralhub_lzms/lzms_unixcall.c"
+TOOLS = ("gcc", "winegcc", "winebuild", "x86_64-w64-mingw32-gcc",
+         "objdump", "ldd", "patchelf")
+# Keep host/container ABI foundations supplied by the runtime. Never bundle
+# glibc, the loader, graphics dispatch, or the C++ runtime.
+CORE = re.compile(r"^(?:ld-linux|lib(?:c|m|pthread|dl|rt|resolv|util|gcc_s|stdc\+\+|drm(?:_amdgpu)?|GL.*|EGL.*|vulkan))\.so(?:\.|$)")
+
+
+def digest(path: Path) -> str:
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def run(args: list[str], *, env=None) -> str:
+    proc = subprocess.run(args, check=True, text=True, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, timeout=180, env=env)
+    return proc.stdout
+
+
+def dependencies(binary: Path) -> dict[str, Path]:
+    """Read ldd output for trusted installed libraries or our own build."""
+    env = dict(os.environ)
+    for name in ("LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT"):
+        env.pop(name, None)
+    output = run(["ldd", str(binary)], env=env)
+    result = {}
+    for line in output.splitlines():
+        if "=> not found" in line:
+            raise ValueError("Unresolved native dependency: " + line.strip())
+        match = re.match(r"\s*(\S+)\s+=>\s+(/.*?)\s+\(0x[0-9a-fA-F]+\)", line)
+        if not match:
+            continue
+        name, path = match.groups()
+        if CORE.match(name):
+            continue
+        if not re.fullmatch(r"[A-Za-z0-9_.+-]+\.so(?:\.[A-Za-z0-9_.+-]+)?", name):
+            raise ValueError("Unexpected dependency name: " + name)
+        resolved = Path(path).resolve(strict=True)
+        if not resolved.is_file():
+            raise ValueError("Missing native dependency: " + str(resolved))
+        with resolved.open("rb") as stream:
+            if stream.read(4) != b"\x7fELF":
+                raise ValueError("Not an ELF dependency: " + str(resolved))
+        result[name] = resolved
+    return result
+
+
+def stage_libs(binary: Path, folder: Path, *, include: str | None = None) -> dict:
+    libs = dependencies(binary)
+    if include:
+        libs[include] = binary
+    folder.mkdir()
+    records = {}
+    for name, source in sorted(libs.items()):
+        target = folder / name
+        shutil.copyfile(source, target)
+        source_hash = digest(source)
+        if digest(target) != source_hash:
+            raise ValueError("Native dependency changed during copy: " + name)
+        # Preserve source paths in the receipt; only patch private copies.
+        run(["patchelf", "--force-rpath", "--set-rpath", "$ORIGIN", str(target)])
+        records[name] = {"source": str(source), "source_sha256": source_hash,
+                         "staged_sha256": digest(target)}
+    return records
+
+
+def prepare(proton: Path, native_hip: Path, output: Path, *, approved=False,
+            wine_include: Path = Path("/usr/include/wine")) -> dict:
+    proton = proton.expanduser().resolve(strict=True)
+    native_hip = native_hip.expanduser().resolve(strict=True)
+    output = output.expanduser().absolute()
+    if any(p.is_symlink() for p in (output, *output.parents)) or output.exists():
+        raise ValueError("Choose a new non-symlinked output directory.")
+    original = proton.parent / "files/lib/wine/x86_64-windows/cabinet.dll"
+    if not proton.is_file() or digest(original) != cabinet.ORIGINAL_SHA:
+        raise ValueError("Unreviewed Proton Cabinet; this build is not supported yet.")
+    if not native_hip.name.startswith("libamdhip64.so.7") or not native_hip.is_file():
+        raise ValueError("Select the installed native ROCm HIP7 library.")
+    with native_hip.open("rb") as f:
+        if f.read(4) != b"\x7fELF":
+            raise ValueError("Native HIP7 is not ELF.")
+    missing = [tool for tool in TOOLS if not shutil.which(tool)]
+    if missing:
+        raise ValueError("Missing build tools: " + ", ".join(missing))
+    if not wine_include.is_dir():
+        raise ValueError("Wine headers missing; select --wine-include.")
+    report = {"status": "preview", "output": str(output), "proton": str(proton),
+              "cabinet_sha256": cabinet.ORIGINAL_SHA, "native_hip": str(native_hip),
+              "hip_dependencies": {k: str(v) for k, v in dependencies(native_hip).items()},
+              "game_files_modified": False, "prefix_modified": False,
+              "rendering_verified": False, "install_ready": False}
+    if not approved:
+        return report
+    if os.geteuid() == 0:
+        raise ValueError("Do not build as root.")
+    verified = hip7.build(approved=True)
+    if not verified["ready"]:
+        raise ValueError("Dedicated HIP7 bridge failed verification.")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".nh-linux-", dir=output.parent) as temp:
+        work = Path(temp)
+        bundle = work / "bundle"
+        bundle.mkdir(mode=0o700)
+        hip = bundle / "hip"
+        (hip / "x86_64-windows").mkdir(parents=True)
+        (hip / "x86_64-unix").mkdir()
+        for name in hip7.BINARIES:
+            source = hip7.destination() / name
+            target = hip / ("x86_64-windows" if name.endswith(".dll") else "x86_64-unix") / name
+            shutil.copyfile(source, target)
+            if digest(target) != verified["binary_sha256"][name]:
+                raise ValueError("HIP bridge changed during staging.")
+        hip_libs = stage_libs(native_hip, hip / "native-libs", include="libamdhip64.so.7")
+        run(["patchelf", "--force-rpath", "--set-rpath",
+             "$ORIGIN/../native-libs", str(hip / "x86_64-unix/amdhip64_7.so")])
+        lz = work / "lzms"
+        (lz / "x86_64-windows").mkdir(parents=True)
+        (lz / "x86_64-unix").mkdir()
+        unix = lz / "x86_64-unix/amdnr_lzms.so"
+        pe = lz / "x86_64-windows/amdnr_lzms.dll"
+        spec = work / "cabinet.spec"
+        spec.write_text("@ stdcall CreateDecompressor(long ptr ptr)\n"
+                        "@ stdcall Decompress(ptr ptr long ptr long ptr)\n"
+                        "@ stdcall CloseDecompressor(ptr)\n", encoding="utf-8")
+        run(["gcc", "-shared", "-fPIC", "-std=gnu11", "-O2", "-Wall", "-Wextra",
+             "-DLZMS_UNIX", str(SOURCE), "-lwim", "-o", str(unix)])
+        run(["winegcc", "-b", "x86_64-w64-mingw32", "-m64", "-shared", "-std=gnu11",
+             "-O2", "-Wall", "-Wextra", "-I" + str(wine_include), str(SOURCE),
+             "-Wb,--export=" + str(spec), "-lntdll", "-o", str(pe)])
+        run(["winebuild", "--builtin", str(pe)])
+        exports = inspect_pe(pe)
+        if exports["architecture"] != "x86_64" or not set(cabinet.NEW.values()) <= set(exports["exports"]):
+            raise ValueError("LZMS PE export verification failed.")
+        proxy = bundle / "cabinet"
+        run([sys.executable, str(ROOT / "tools/neuralhub_lzms/build_cabinet_proxy.py"),
+             "--original", str(original), "--bridge", str(lz), "--output", str(proxy)])
+        proxy_unix = proxy / "x86_64-unix/amdnr_lzms.so"
+        lz_libs = stage_libs(proxy_unix, proxy / "native-libs")
+        run(["patchelf", "--force-rpath", "--set-rpath",
+             "$ORIGIN/../native-libs", str(proxy_unix)])
+        receipt = {**report, "status": "compatibility_bundle_prepared",
+                   "hip_dependencies": hip_libs, "lzms_dependencies": lz_libs,
+                   "files": {p.relative_to(bundle).as_posix(): digest(p)
+                             for p in sorted(bundle.rglob("*")) if p.is_file()},
+                   "abi_exports_verified": True, "proton_smoke_verified": False}
+        (bundle / "linux-compatibility.json").write_text(json.dumps(receipt, indent=2) + "\n")
+        # Never replace an existing destination, including an empty directory.
+        output.mkdir(mode=0o700)
+        for path in bundle.iterdir():
+            path.rename(output / path.name)
+    return receipt
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--proton", type=Path, required=True)
+    p.add_argument("--native-hip", type=Path, required=True)
+    p.add_argument("--output", type=Path, required=True)
+    p.add_argument("--wine-include", type=Path, default=Path("/usr/include/wine"))
+    p.add_argument("--approve", action="store_true")
+    args = p.parse_args()
+    try:
+        result = prepare(args.proton, args.native_hip, args.output, approved=args.approve,
+                         wine_include=args.wine_include)
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
+        result = {"status": "blocked", "error": str(error)}
+        if isinstance(error, subprocess.CalledProcessError):
+            result["stderr"] = error.stderr
+    print(json.dumps(result, indent=2))
+    return int(result["status"] == "blocked")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
