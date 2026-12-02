@@ -191,14 +191,19 @@ def backup_install_conflicts(exe: Path, hashes: dict) -> dict:
     """Preserve existing hooks/private host and differing deployment targets."""
     from bridge_migration import game_root, snapshot_existing
     from tools.neuralhub09_managed_game import manifest, relative
+    from tools.neuralhub09_wrapper_runtime import PREFIX_CABINET
     manifest(hashes)
     root = exe.resolve().parent
     outer = game_root(exe)
-    protected = {"optiscaler.ini", check.PRIVATE.casefold(), *check.PROXIES}
+    # The runtime rejects game-local Cabinet aliases because they can shadow
+    # the verified prefix DLLs. Back them up before deployment even though
+    # they are intentionally absent from the game payload manifest.
+    protected = {"optiscaler.ini", check.PRIVATE.casefold(), *check.PROXIES, *PREFIX_CABINET}
+    target_names = {name.casefold(): name for name in hashes if "/" not in name}
     conflicts = set()
     for entry in root.iterdir():
         name = entry.name.casefold()
-        if name in protected:
+        if name in protected or (name in target_names and entry.name != target_names[name]):
             conflicts.add(entry)
         elif name == "amdnr-linux" and (entry.is_symlink() or not entry.is_dir() or
                 any(not child.name.startswith("launch.log") or not child.is_file()
