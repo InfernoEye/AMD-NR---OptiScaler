@@ -73,9 +73,13 @@ def expand(runtime, payload, destination, approve=False):
         raise ValueError("Destination must be new and not redirected.")
     if any(destination.is_relative_to(p) or p.is_relative_to(destination) for p in (runtime,payload)):
         raise ValueError("Destination must be independent of sources.")
-    # Only allow a separate staging directory inside the existing runtime lab.
-    if destination.parent != runtime.parent:
-        raise ValueError("Choose a sibling of the extracted runtime in the lab.")
+    # A private preparation workspace may live outside the original lab.
+    # Preserve the old sibling rule for standalone use; additionally allow
+    # a sibling of the verified base payload within its private workspace.
+    if destination.parent not in (runtime.parent, payload.parent):
+        raise ValueError("Choose a sibling of the runtime or verified base payload.")
+    if not destination.parent.is_dir():
+        raise ValueError("Destination parent must exist.")
     for name, digest in PINS.items():
         check.checked(runtime, name, digest)
     scan = resources.Scan()
