@@ -283,22 +283,6 @@ def installed_manager(root: Path) -> Path:
     return matches[0]
 
 
-def _native_cabinet(candidate: Path) -> dict:
-    """Validate a user-owned Windows cabinet DLL without executing it."""
-    from tools.neuralhub_pe_imports import inspect_pe
-    candidate = Path(candidate).expanduser().absolute()
-    if (candidate.is_symlink() or not candidate.is_file()
-            or candidate.name.casefold() != "cabinet.dll"):
-        raise ValueError("Select an existing, regular Windows cabinet.dll.")
-    info = inspect_pe(candidate)
-    if info["architecture"] != "x86_64":
-        raise ValueError("NeuralHub requires a 64-bit Windows cabinet.dll.")
-    required = {"CreateDecompressor", "Decompress", "CloseDecompressor"}
-    if not required.issubset(set(info["exports"])):
-        raise ValueError("Selected cabinet.dll lacks the real Windows compression API exports.")
-    return info
-
-
 def refresh_webview_profile(root: Path) -> bool:
     """Remove only isolated NeuralHub WebView2 cache, never model/runtime files.
 
@@ -376,7 +360,6 @@ def prepare_manager_bundle(root: Path, proton: Path, *, library_dirs=None) -> Pa
 def run_installed_manager(*, approved: bool = False,
                           acknowledge_host_access: bool = False,
                           timeout: int = 1800,
-                          native_cabinet: Path | None = None,
                           wine_bundle: Path | None = None,
                           auto_wine_bundle: bool = False,
                           force_x11: bool = False,
@@ -387,10 +370,7 @@ def run_installed_manager(*, approved: bool = False,
                           webview_win7: bool = False) -> dict:
     """Run the real >0.6 NeuralHub vendor manager in its isolated Proton lab.
 
-    Optional *user-owned genuine* Windows cabinet.dll works around Wine's
-    missing CreateDecompressor. It is staged ONLY next to the isolated
-    NeuralHub manager, used with a process-scoped DLL override, then removed.
-    No fake decompression implementation or in-game override is installed.
+    Use the locally generated Wine Cabinet/LZMS proxy for compatibility.
     """
     if not approved or not acknowledge_host_access:
         raise ValueError("Running the vendor NeuralHub manager requires explicit "
@@ -407,11 +387,9 @@ def run_installed_manager(*, approved: bool = False,
             not proton.is_file() or not os.access(proton, os.X_OK)):
         raise ValueError("Original lab Proton runner is no longer available.")
     _safe_lab(root)
-    if native_cabinet is not None and wine_bundle is not None:
-        raise ValueError("Select either the local Wine bridge or the legacy native Cabinet, not both.")
     # The GUI opts into automatic preparation; explicit CLI bundles remain supported.
     if auto_wine_bundle:
-        if native_cabinet is not None or wine_bundle is not None:
+        if wine_bundle is not None:
             raise ValueError("Automatic bundle preparation cannot be combined with explicit Cabinet inputs.")
         wine_bundle = prepare_manager_bundle(root, proton)
     env = _environment(root)
@@ -457,42 +435,6 @@ def run_installed_manager(*, approved: bool = False,
         print("WebView2 browser profile: " +
               ("cleared without backup" if webview_cleared else
                "was already absent"), file=sys.stderr, flush=True)
-    destination = manager.parent / "cabinet.dll"
-    staged = False
-    source_report = None
-    if native_cabinet is not None:
-        source_report = _native_cabinet(native_cabinet)
-        if destination.exists() or destination.is_symlink():
-            raise ValueError("Isolated manager already has cabinet.dll; refusing overwrite.")
-        if source_report["path"] == str(destination):
-            raise ValueError("Native cabinet source must be outside the isolated manager.")
-        # Copy atomically into the isolated vendor directory, never Proton
-        # system32 or the user's live Steam/game prefix. Reject tampered copies.
-        fd, scratch = tempfile.mkstemp(prefix=".cabinet-", suffix=".dll",
-                                      dir=manager.parent)
-        try:
-            with os.fdopen(fd, "wb") as target, open(source_report["path"], "rb") as source:
-                shutil.copyfileobj(source, target, 1024 * 1024)
-            if checksum(Path(scratch)) != source_report["sha256"]:
-                raise ValueError("Native cabinet changed during isolated staging.")
-            if destination.exists() or destination.is_symlink():
-                raise ValueError("Isolated cabinet path became occupied.")
-            # link(2) fails if another file appears; rename(2) would
-            # silently replace it despite the existence check above.
-            os.link(scratch, destination)
-            staged = True
-        finally:
-            if os.path.exists(scratch):
-                os.unlink(scratch)
-        # Proton starts Wine's steam.exe bootstrap before NeuralHub.
-        # Native-only cabinet=n breaks that bootstrap: steam.exe loads
-        # msi.dll which requires cabinet.dll, but cannot see the DLL staged
-        # next to NeuralHub.exe. Native-first, builtin-fallback lets the
-        # bootstrap load Wine's builtin cabinet and NeuralHub attempt its
-        # own adjacent Windows cabinet once the manager starts.
-        # The override is process-environment-only; no registry changes.
-        existing = env.get("WINEDLLOVERRIDES", "")
-        env["WINEDLLOVERRIDES"] = existing + (";" if existing else "") + "cabinet=n,b"
     version_changed = False
     proxy_links = []
     proxy_work = None
@@ -585,10 +527,6 @@ def run_installed_manager(*, approved: bool = False,
                     print("WARNING: isolated WebView2 Win8 registry restore failed; "
                           "inspect logs before further use.", file=sys.stderr, flush=True)
         finally:
-            # Even a failed registry restoration must not leave the downloaded
-            # Windows DLL staged in the isolated manager directory.
-            if staged:
-                destination.unlink()
             if proxy_work is not None:
                 try:
                     for target,saved,identity,digest in proxy_links:
@@ -619,9 +557,6 @@ def run_installed_manager(*, approved: bool = False,
                                and not run.get("wine_unimplemented_function_errors", [])),
         "inventory": inventory(root),
         "wine_cabinet_proxy_used": wine_bundle is not None,
-        "native_cabinet_used": bool(source_report),
-        "native_cabinet_sha256": (source_report["sha256"] if source_report else None),
-        "native_cabinet_removed_after_run": not destination.exists() if staged else None,
         "vendor_model_import_verified": False,
         "neuralhub_rendering_verified": False,
         "game_files_modified_by_launcher": False,
