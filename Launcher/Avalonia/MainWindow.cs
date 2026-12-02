@@ -2435,6 +2435,8 @@ public sealed class MainWindow : Window
         bool neuralPrepared = false;
         string neuralProvisionPhase = "not_started";
         string neuralDeploymentTarget = "";
+        bool neuralImportReady = false;
+        string neuralImportVersion = "";
         bool bootstrappingCatalog = false;
         int bridgeStatusRequest = 0;
         int neuralStatusRequest = 0;
@@ -2879,6 +2881,8 @@ public sealed class MainWindow : Window
             neuralPrepared = false;
             neuralProvisionPhase = "not_started";
             neuralDeploymentTarget = "";
+            neuralImportReady = false;
+            neuralImportVersion = "";
             neuralPreparationStatus.Text = "";
             Buttons();
             if (!catalogLoaded || choice?.Installable != true || string.IsNullOrEmpty(host)) return;
@@ -2906,6 +2910,8 @@ public sealed class MainWindow : Window
                 {
                     neuralProvisionPhase = BridgeRuntimeCatalog.ReadString(provision, "phase") ?? "not_started";
                     neuralDeploymentTarget = BridgeRuntimeCatalog.ReadString(provision, "deployment_target") ?? "";
+                    neuralImportReady = provision.TryGetProperty("import_ready", out var importReady) && importReady.ValueKind == JsonValueKind.True;
+                    neuralImportVersion = BridgeRuntimeCatalog.ReadString(provision, "model_version") ?? "";
                 }
                 neuralPreparationStatus.Text = recovery ? "Interrupted operation requires recovery; changes are blocked."
                     : neuralPrepared ? "Genuine vendor deployment prepared. Rendering is not verified."
@@ -2913,7 +2919,15 @@ public sealed class MainWindow : Window
                     : neuralProvisionPhase == "manager_ready" ? "Dependencies ready. Launch the manager, import your NR model, and install to the staging executable below."
                     : "First install the selected NeuralHub manager and compatibility dependencies.";
                 if (neuralDeploymentTarget.Length > 0 && (neuralProvisionPhase is "manager_ready" or "manager_closed"))
-                    neuralPreparationStatus.Text += Environment.NewLine + "Select this staging executable in NeuralHub (not the live game): " + neuralDeploymentTarget;
+                {
+                    neuralPreparationStatus.Text += Environment.NewLine + Environment.NewLine +
+                        (neuralImportReady ? "NR model ready (" + neuralImportVersion + ")." : "The launcher checks the local model cache when you launch NeuralHub.") +
+                        Environment.NewLine + "1. Click Import nvngx_dlssnr.dll in NeuralHub." +
+                        Environment.NewLine + "2. Open This PC (My Computer) > S: and select nvngx_dlssnr.dll." +
+                        Environment.NewLine + @"   File: S:\nvngx_dlssnr.dll" +
+                        Environment.NewLine + "3. Install to this staging executable (not the live game): " + neuralDeploymentTarget +
+                        Environment.NewLine + "If S: is empty, choose your own NR source DLL.";
+                }
             }
             catch (Exception ex)
             {
@@ -2966,7 +2980,7 @@ public sealed class MainWindow : Window
             neuralProgress.IsVisible = true;
             neuralFeedback.Text = restoring ? "Restoring the managed game files and Proton settings…"
                 : preparing ? "Installing NeuralHub and compiling Linux compatibility dependencies…"
-                : launchingManager ? "Import your NR model and install to the staging executable in NeuralHub: " + neuralDeploymentTarget
+                : launchingManager ? @"In NeuralHub: Import nvngx_dlssnr.dll > This PC > S: > nvngx_dlssnr.dll. Then install to: " + neuralDeploymentTarget
                 : "Verifying the vendor deployment and integrating with AMDNR…";
             _status.Text = neuralFeedback.Text;
             var acceptProgress = true;
