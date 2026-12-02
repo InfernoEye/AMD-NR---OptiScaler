@@ -2930,7 +2930,8 @@ public sealed class MainWindow : Window
                         Environment.NewLine + @"   File: S:\nvngx_dlssnr.dll" +
                         Environment.NewLine + @"   If S: is missing: C:\AMDNR-Import\nvngx_dlssnr.dll" +
                         Environment.NewLine + "3. In Add Game, open This PC > G: and select " + neuralDeploymentWindows + "." +
-                        Environment.NewLine + "Install the NeuralHub loader there, then close the manager. G: is the protected game deployment folder." +
+                        Environment.NewLine + @"   If G: is empty, paste C:\AMDNR-Game\" + Path.GetFileName(neuralDeploymentTarget) + " into the file name field." +
+                        Environment.NewLine + "Both paths refer to the same protected deployment folder. Install the loader there, then close the manager." +
                         Environment.NewLine + "Linux fallback path: " + neuralDeploymentTarget +
                         Environment.NewLine + "If S: is empty, choose your own NR source DLL.";
                 }
@@ -2986,7 +2987,7 @@ public sealed class MainWindow : Window
             neuralProgress.IsVisible = true;
             neuralFeedback.Text = restoring ? "Restoring the managed game files and Proton settings…"
                 : preparing ? "Installing NeuralHub and compiling Linux compatibility dependencies…"
-                : launchingManager ? @"In NeuralHub: Import nvngx_dlssnr.dll > This PC > S: > nvngx_dlssnr.dll. Then Add Game > G: > " + neuralDeploymentWindows
+                : launchingManager ? @"In NeuralHub: import from S: or C:\AMDNR-Import. Then Add Game: " + neuralDeploymentWindows + @" (fallback C:\AMDNR-Game\" + Path.GetFileName(neuralDeploymentTarget) + ")"
                 : "Verifying the vendor deployment and integrating with AMDNR…";
             _status.Text = neuralFeedback.Text;
             var acceptProgress = true;
