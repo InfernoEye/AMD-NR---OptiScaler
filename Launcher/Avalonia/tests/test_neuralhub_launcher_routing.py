@@ -165,17 +165,24 @@ class RoutingTests(unittest.TestCase):
         (private / "neuralhub_host.dll").write_bytes(b"old host")
         (self.root / "OptiScaler.ini").write_bytes(b"old config")
         (self.root / "dxgi.dll").write_bytes(b"old hook")
+        (self.root / "amdnr_lzms.dll").write_bytes(b"old LZMS")
+        (self.root / "CABINET.DLL").write_bytes(b"old Cabinet")
+        (self.root / "cabinet_original.dll").write_bytes(b"old original")
+        (self.root / "AMDHIP64_7.DLL").write_bytes(b"old HIP")
         (self.root / "LICENSE").write_bytes(b"old license")
         (self.root / "unrelated.dat").write_bytes(b"game owned")
         (self.root / "same.txt").write_bytes(b"same")
         hashes = {name: hashlib.sha256(data).hexdigest() for name, data in {
             "version.dll": b"new hook", "OptiScaler.ini": b"new config",
             "LICENSE": b"new license", "same.txt": b"same",
+            "amdhip64_7.dll": b"new HIP",
         }.items()}
         backup = modern.backup_install_conflicts(self.exe, hashes)
         snapshot = Path(backup["snapshot"])
         for name, data in {"OptiScaler.ini": b"old config", "dxgi.dll": b"old hook",
-                           "LICENSE": b"old license",
+                           "LICENSE": b"old license", "amdnr_lzms.dll": b"old LZMS",
+                           "CABINET.DLL": b"old Cabinet", "cabinet_original.dll": b"old original",
+                           "AMDHIP64_7.DLL": b"old HIP",
                            modern.check.PRIVATE + "/neuralhub_host.dll": b"old host"}.items():
             self.assertFalse((self.root / name).exists())
             self.assertEqual((snapshot / "original" / name).read_bytes(), data)
@@ -183,6 +190,10 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual((self.root / "same.txt").read_bytes(), b"same")
         self.assertFalse(restore_snapshot(snapshot)["blocked"])
         self.assertEqual((self.root / "OptiScaler.ini").read_bytes(), b"old config")
+        self.assertEqual((self.root / "amdnr_lzms.dll").read_bytes(), b"old LZMS")
+        self.assertEqual((self.root / "CABINET.DLL").read_bytes(), b"old Cabinet")
+        self.assertEqual((self.root / "cabinet_original.dll").read_bytes(), b"old original")
+        self.assertEqual((self.root / "AMDHIP64_7.DLL").read_bytes(), b"old HIP")
 
     def test_interrupted_switch_restores_old_runtime(self):
         old = {"host": self.host, "runtime": "lmxxf", "proxy": "winmm.dll"}
