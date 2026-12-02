@@ -120,7 +120,7 @@ def installed_proxy(exe: Path) -> str | None:
 
 
 def discover_host_specs(*, opener=None) -> dict:
-    """Discover official host/lmxxf pairs without granting legacy Daniel support."""
+    """Discover official host/lmxxf pairs; legacy Daniel compatibility is checked during staging."""
     opener = opener or urllib.request.urlopen
     request = urllib.request.Request(
         "https://api.github.com/repos/3zwr1/AMD-NR---OptiScaler/releases?per_page=30",
@@ -158,7 +158,7 @@ def discover_host_specs(*, opener=None) -> dict:
         runtime = lmxxf[0]
         version = runtime["name"][len("AMDNR-lmxxf-"):-4]
         found[host] = {"sha256": core[0]["digest"][7:], "size": core[0]["size"],
-                       "daniel": (), "lmxxf": (version, runtime["digest"][7:]),
+                       "daniel": DANIEL_VERSIONS, "lmxxf": (version, runtime["digest"][7:]),
                        "lmxxf_size": runtime["size"], "status": "upstream_discovered"}
     return found
 
@@ -190,7 +190,7 @@ def load_discovered_hosts() -> None:
             raise ValueError("Invalid cached host archive metadata.")
         HOST_SPECS[host] = {"sha256": spec["sha256"], "size": spec["size"],
                             "lmxxf": tuple(runtime), "lmxxf_size": spec["lmxxf_size"],
-                            "daniel": (), "status": "upstream_discovered"}
+                            "daniel": DANIEL_VERSIONS, "status": "upstream_discovered"}
 
 
 def refresh_host_specs() -> dict:
