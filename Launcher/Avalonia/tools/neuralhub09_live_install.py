@@ -39,14 +39,14 @@ EXTRA = {
 
 
 class ExistingRegistry(base.Registry):
-    def __init__(self,proton,scratch,exe,pfx,appid,guard):
+    def __init__(self,proton,scratch,exe,pfx,appid,guard,*,steam_client=None):
         self.proton,self.scratch,self.prefix = proton,scratch,pfx
         self.key = registry.key_for(exe.name)
         self.guard_fn = guard
         self.env = {k:v for k,v in os.environ.items()
                     if not k.startswith(("WINE","PROTON_","STEAM_COMPAT_","AMDNR_","LD_"))}
         self.env.update({"STEAM_COMPAT_DATA_PATH":str(pfx.parent),
-                         "STEAM_COMPAT_CLIENT_INSTALL_PATH":str(Path.home()/".steam/root"),
+                         "STEAM_COMPAT_CLIENT_INSTALL_PATH":str(steam_client or Path.home()/".steam/root"),
                          "WINEPREFIX":str(pfx),"SteamAppId":appid,"SteamGameId":appid})
         source = scratch/"registry-helper.c"
         self.exe = scratch/"registry-helper.exe"

@@ -90,8 +90,20 @@ def stage_libs(binary: Path, folder: Path, *, include: str | None = None) -> dic
     return records
 
 
+def discover_native_hip(library_dirs=None) -> Path:
+    if library_dirs is None:
+        library_dirs = (Path("/opt/rocm/lib"), Path("/opt/rocm/lib64"), Path("/usr/lib"),
+                        Path("/usr/lib64"), Path("/usr/lib/x86_64-linux-gnu"))
+    candidates = {entry.resolve() for directory in library_dirs
+                  for entry in directory.glob("libamdhip64.so.7*") if entry.is_file()}
+    if len(candidates) != 1:
+        raise ValueError(f"Expected one installed native ROCm HIP7 library; found {len(candidates)}. "
+                         "Select a trusted local libamdhip64.so.7 explicitly if necessary.")
+    return next(iter(candidates))
+
+
 def prepare(proton: Path, native_hip: Path, output: Path, *, approved=False,
-            wine_include: Path = Path("/usr/include/wine")) -> dict:
+            wine_include: Path = Path("/usr/include/wine"), source_archive: Path | None = None) -> dict:
     proton = proton.expanduser().resolve(strict=True)
     native_hip = native_hip.expanduser().resolve(strict=True)
     output = output.expanduser().absolute()
@@ -119,7 +131,11 @@ def prepare(proton: Path, native_hip: Path, output: Path, *, approved=False,
         return report
     if os.geteuid() == 0:
         raise ValueError("Do not build as root.")
-    verified = hip7.build(approved=True)
+    build_cache = output.parent / "hip7-build" if source_archive is not None else None
+    if build_cache is None:
+        verified = hip7.build(approved=True)
+    else:
+        verified = hip7.build(approved=True, cache=build_cache, archive=source_archive)
     if not verified["ready"]:
         raise ValueError("Dedicated HIP7 bridge failed verification.")
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -131,7 +147,7 @@ def prepare(proton: Path, native_hip: Path, output: Path, *, approved=False,
         (hip / "x86_64-windows").mkdir(parents=True)
         (hip / "x86_64-unix").mkdir()
         for name in hip7.BINARIES:
-            source = hip7.destination() / name
+            source = hip7.destination(build_cache) / name
             target = hip / ("x86_64-windows" if name.endswith(".dll") else "x86_64-unix") / name
             shutil.copyfile(source, target)
             if digest(target) != verified["binary_sha256"][name]:

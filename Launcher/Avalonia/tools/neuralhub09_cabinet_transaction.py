@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import sys
 import tempfile
 
@@ -33,6 +34,8 @@ def exists(path):
 
 def state(path):
     if path.is_symlink():
+        if not path.is_file():
+            raise ValueError("Cabinet link does not target a regular file: " + str(path))
         return {"kind": "symlink", "link": os.readlink(path), "sha256": digest(path)}
     if path.is_file():
         return {"kind": "file", "sha256": digest(path)}
@@ -41,8 +44,26 @@ def state(path):
     return {"kind": "absent"}
 
 
+def read_json(path, maximum=1024**2):
+    """Read a bounded journal object without accepting redirected paths."""
+    if any(p.is_symlink() for p in (path, *path.parents)):
+        raise ValueError(f"Redirected transaction path: {path}")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= maximum:
+            raise ValueError(f"Invalid transaction file: {path}")
+        raw = stream.read(maximum + 1)
+    if len(raw) > maximum:
+        raise ValueError(f"Oversized transaction file: {path}")
+    data = json.loads(raw)
+    if not isinstance(data, dict):
+        raise ValueError(f"Invalid transaction object: {path}")
+    return data
+
+
 def sync_dir(path):
-    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         os.fsync(fd)
     finally:
@@ -52,9 +73,9 @@ def sync_dir(path):
 def copy_new(source, target):
     with source.open("rb") as incoming, target.open("xb") as outgoing:
         shutil.copyfileobj(incoming, outgoing)
+        os.fchmod(outgoing.fileno(), stat.S_IMODE(os.fstat(incoming.fileno()).st_mode))
         outgoing.flush()
         os.fsync(outgoing.fileno())
-    shutil.copymode(source, target)
 
 
 def atomic_json(path, record):

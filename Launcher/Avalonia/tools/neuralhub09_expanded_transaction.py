@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tools import neuralhub09_r30_preflight as check
 from tools import neuralhub09_r30_expand as expand
+from tools import neuralhub09_r30_prepare as initial
 from tools import neuralhub09_game_transaction as basic
 from tools.neuralhub09_cabinet_transaction import atomic_json, copy_new, sync_dir
 
@@ -26,16 +27,16 @@ def verify(payload):
     if any(p.is_symlink() for p in (payload, *payload.parents)):
         raise ValueError("Redirected payload.")
     receipt = json.loads(check.checked(payload, RECEIPT, maximum=262144).read_text())
-    if (receipt.get("schema"), receipt.get("amdnr"), receipt.get("runtime")) != (1, "0.3.5.8.30", "0.9.0"):
-        raise ValueError("Unexpected receipt.")
+    model = initial.payload_model(receipt)
+    required = basic.required_files(model)
     hashes = receipt["files"]
     resources = receipt["resource_source_sha256"]
     if not isinstance(hashes, dict) or not isinstance(resources, dict):
         raise ValueError("Invalid manifest.")
     base = set(hashes) - set(resources)
-    if not basic.REQUIRED <= base <= basic.REQUIRED | basic.OPTIONAL:
+    if not required <= base <= required | basic.OPTIONAL:
         raise ValueError("Unexpected base files.")
-    if set(resources) & (basic.REQUIRED | basic.OPTIONAL):
+    if set(resources) & (required | basic.OPTIONAL):
         raise ValueError("Overlapping resources.")
     if not set(expand.ROOT_FILES) <= set(resources):
         raise ValueError("Missing root resources.")
@@ -60,7 +61,7 @@ def verify(payload):
             continue
         check.checked(payload, "version.dll" if name == "OptiScaler.dll" else name, digest)
     check.checked(payload, check.PRIVATE + "/neuralhub_host.dll", check.HOST)
-    check.checked(payload, check.PRIVATE + "/data/nr-" + check.MODEL + ".dll", check.MODEL)
+    initial.verify_payload_model(payload, receipt, model)
     cfg = configparser.ConfigParser(interpolation=None, strict=False, inline_comment_prefixes=(";", "#"))
     cfg.read_string((payload / "OptiScaler.ini").read_text())
     for section, values in expand.SETTINGS.items():

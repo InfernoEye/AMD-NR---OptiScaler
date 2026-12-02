@@ -1,0 +1,127 @@
+"""Exercise the normal CLI/installer dispatch with hermetic fake downloads and Wine."""
+from pathlib import Path
+import contextlib
+import io
+import json
+from types import SimpleNamespace
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import amdnr_launcher as cli
+import community_bridge as bridge
+import neuralhub_game as modern
+import neuralhub_steam as steam
+import neuralhub_transition as transition
+
+
+class RoutingTests(unittest.TestCase):
+    def setUp(self):
+        work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.cache = work / "cache"
+        self.enterContext(patch.object(bridge, "cache_dir", return_value=self.cache))
+        self.root = work / "game"
+        self.root.mkdir()
+        self.exe = self.root / "game.exe"
+        self.exe.write_bytes(b"not a real executable")
+        self.host = bridge.DEFAULT_HOST_VERSION
+        self.ctx = SimpleNamespace(executable=self.exe, appid="12345", client=work / "Steam",
+                                   proton=work / "proton", guard=lambda: None)
+
+    def test_normal_install_routes_boundary_and_future_versions(self):
+        self.enterContext(patch.object(steam, "resolve", return_value=self.ctx))
+        prep = self.enterContext(patch.object(modern, "prepare", return_value={"example": True}))
+        install = self.enterContext(patch.object(modern, "install", return_value={"installed": True}))
+        legacy = self.enterContext(patch.object(bridge, "_install_legacy", return_value={"legacy": True}))
+        for version in ("lmxxf", "0.6.0"):
+            self.assertTrue(bridge.install(self.exe, True, version)["legacy"])
+        self.assertEqual(legacy.call_count, 2)
+        for version in ("0.6.1", "0.7.0", "0.8.0", "0.9.0", "0.10.0", "2.0.0"):
+            with self.subTest(version=version):
+                self.assertTrue(bridge.install(self.exe, True, version)["installed"])
+                install.assert_called_with(self.ctx, self.host, version, {"example": True})
+                prep.assert_called_with(self.cache, self.ctx, self.host, version,
+                                        model=None, compiler=None, approved=True)
+        self.assertEqual(legacy.call_count, 2)
+        with self.assertRaisesRegex(ValueError, "dedicated HIP7"):
+            bridge.install(self.exe, True, "0.9.0", experimental_hip7=True)
+
+    def test_neuralhub_preparation_failure_never_falls_back(self):
+        self.enterContext(patch.object(steam, "resolve", return_value=self.ctx))
+        self.enterContext(patch.object(modern, "prepare", side_effect=ValueError("Missing hipMemset2DAsync")))
+        install = self.enterContext(patch.object(modern, "install"))
+        legacy = self.enterContext(patch.object(bridge, "_install_legacy"))
+        with self.assertRaisesRegex(ValueError, "hipMemset2DAsync"):
+            bridge.install(self.exe, True, "0.9.0")
+        self.assertFalse(install.called)
+        self.assertFalse(legacy.called)
+        self.assertEqual(list(self.root.iterdir()), [self.exe])
+
+    def test_legacy_and_neuralhub_updates_dispatch_independently(self):
+        switch = self.enterContext(patch.object(transition, "switch", return_value={"modern_switch": True}))
+        legacy = self.enterContext(patch.object(bridge, "_switch_legacy", return_value={"legacy": True}))
+        self.assertTrue(bridge.switch_version(self.exe, True, "0.6.0")["legacy"])
+        self.assertTrue(bridge.switch_version(self.exe, True, "0.10.0")["modern_switch"])
+        with patch.object(modern, "active", return_value=True):
+            self.assertTrue(bridge.switch_version(self.exe, True, "lmxxf")["modern_switch"])
+            self.assertTrue(bridge.switch_version(self.exe, True, "0.9.0")["modern_switch"])
+        self.assertEqual(switch.call_count, 3)
+        self.assertEqual(legacy.call_count, 1)
+
+    def test_cli_accepts_future_runtime_in_setup(self):
+        argv = ["amdnr_launcher.py", "--exe", str(self.exe), "--bridge-install", "--approve-bridge-install",
+                "--bridge-runtime", "0.10.0", "--bridge-proton", str(self.ctx.proton)]
+        result = {"installed": True, "selected_runtime": "0.10.0", "rendering_verified": False}
+        with patch.object(bridge, "install", return_value=result) as install, patch.object(sys, "argv", argv), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(cli.main(), 0)
+        self.assertEqual(json.loads(output.getvalue()), result)
+        self.assertEqual(install.call_args.args, (self.exe, True, "0.10.0"))
+        self.assertEqual(install.call_args.kwargs["proton"], self.ctx.proton)
+
+    def test_interrupted_switch_restores_old_runtime(self):
+        old = {"host": self.host, "runtime": "lmxxf", "proxy": "winmm.dll"}
+        new = {"host": self.host, "runtime": "0.9.0", "proxy": "version.dll"}
+        stat = self.root.stat()
+        journal = {"schema": 1, "executable": str(self.exe), "root_identity": [stat.st_dev, stat.st_ino],
+                   "old": old, "target": new}
+        transition._save(self.exe, journal, "installing")
+        with patch.object(bridge, "status", return_value={"community_installed": False}), \
+                patch.object(transition, "_source", return_value="verified old assets") as load, \
+                patch.object(transition, "_install") as install:
+            result = bridge.recover_migration(self.exe, True)
+        load.assert_called_once_with(self.exe, old)
+        install.assert_called_once_with(self.exe, old, "verified old assets")
+        self.assertTrue(result["recovered"])
+        self.assertIsNone(transition.pending_switch(self.exe))
+
+    def test_residual_launch_log_is_not_a_legacy_installation(self):
+        sub = self.root / "amdnr-linux"
+        sub.mkdir()
+        (sub / "launch.log").write_text("previous session")
+        self.assertEqual(bridge.game_conflicts(self.exe), [])
+        (sub / "launch.py").write_text("unknown wrapper")
+        self.assertTrue(bridge.game_conflicts(self.exe))
+
+    def test_steam_uses_internal_tool_name_not_picked_newest(self):
+        root = self.root / "Steam"
+        conf = root / "config"
+        conf.mkdir(parents=True)
+        conf.joinpath("config.vdf").write_text('''"InstallConfigStore" { "Software" { "Valve" { "Steam" {
+          "CompatToolMapping" { "123" { "name" "own-tool-id" } "0" { "name" "default" } }
+        } } } }''')
+        tool = root / "compatibilitytools.d/Proton Different Display Name"
+        tool.mkdir(parents=True)
+        tool.joinpath("compatibilitytool.vdf").write_text('''"compatibilitytools" {
+          "compat_tools" { "own-tool-id" { "install_path" "." } } }''')
+        runner = tool / "proton"
+        runner.touch(mode=0o700)
+        self.assertEqual(steam._mapped_proton(root, "123", []), runner)
+        with self.assertRaisesRegex(ValueError, "no unique"):
+            steam._mapped_proton(root, "124", [])
+
+
+if __name__ == "__main__":
+    unittest.main()

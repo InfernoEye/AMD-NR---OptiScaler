@@ -297,8 +297,9 @@ def preview_bridge_launch(existing: str | None, wrapper: str,
 
     current, legacy_removed, _ = _strip_legacy_neuralhub(current)
     removed.extend(legacy_removed)
-    matches = list(_ASSIGN.finditer(current))
-    if len(matches) > 1 or ("WINEDLLOVERRIDES=" in current and not matches):
+    prefix, _, _ = current.partition("%command%")
+    matches = list(_ASSIGN.finditer(prefix))
+    if len(matches) > 1 or ("WINEDLLOVERRIDES=" in prefix and not matches):
         return {"compose_status": "needs_review", "preview": None,
                 "removed": [], "kept": [], "review": [
                     "Several or unusual WINEDLLOVERRIDES entries need manual review."]}
@@ -333,8 +334,12 @@ def preview_bridge_launch(existing: str | None, wrapper: str,
                 if any(name.casefold() in _OLD_OVERRIDE_ALIASES for name in remaining_names):
                     review.append("An untracked DLL override remains; verify it is needed with the bridge.")
         replacement = ('WINEDLLOVERRIDES="' + ";".join(remaining) + '"') if remaining else ""
-        current = (current[:item.start()] + replacement + current[item.end():]).strip()
-        current = re.sub(r" {2,}", " ", current)
+        end = item.end()
+        if not replacement:
+            # Remove separators owned by the removed token, never collapse
+            # whitespace inside the user's other assignments or arguments.
+            end += len(prefix[end:]) - len(prefix[end:].lstrip(" \t"))
+        current = (current[:item.start()] + replacement + current[end:]).strip()
     for variable in _BRIDGE_CONFLICTS:
         if variable in current:
             review.append(variable[:-1] + " may disable the required D3D12 path; review in Steam.")

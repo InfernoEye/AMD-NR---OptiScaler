@@ -58,10 +58,8 @@ HOST_RELEASE_URL = f"https://github.com/3zwr1/AMD-NR---OptiScaler/releases/downl
 # Published/pinned by AMDNR-Linux v0.3.7. Every selected runtime is
 # verified again by manage.stage against the actual host's pass DLL hashes.
 DANIEL_VERSIONS = ("0.6.0", "0.5.1", "0.5.0", "0.4.3", "0.4.1", "0.4.0")
-RUNTIME_CHOICES = ("lmxxf", "latest", *DANIEL_VERSIONS)
-# These newer NeuralHub distributions use a different installation model.
-# They are discoverable to the UI but NOT treated as installable packages.
-NEURALHUB_PREVIEW_VERSIONS = ("0.9.0", "0.8.0")
+# Offline release identities; refreshing the catalog adds other upstream releases.
+NEURALHUB_RELEASES = ("0.9.0", "0.8.0")
 
 # Reviewed host archives from AMDNR-Linux v0.3.7's manage.RELEASES.
 # The additional 0.3.5.8.28 pin is supplied by our narrowly reviewed source
@@ -83,6 +81,13 @@ HOST_SPECS = {
                    "daniel": DANIEL_VERSIONS, "lmxxf": (LMXXF_VERSION, LMXXF_SHA256)},
     HOST_VERSION: {"sha256": HOST_SHA256, "daniel": DANIEL_VERSIONS,
                    "lmxxf": (LMXXF_VERSION, LMXXF_SHA256)},
+}
+# R30 is the reviewed Host Link baseline. Keep its official archive identities
+# available offline as well as discovering later AMDNR releases dynamically.
+HOST_SPECS["0.3.5.8.30"] = {
+    "sha256": "fb8aa58dbe179ff33e25659dfbcdb706a14501f9dc5fb78d265b77fd1f58b3fc",
+    "size": 551551048, "daniel": DANIEL_VERSIONS,
+    "lmxxf": (LMXXF_VERSION, "82dc39f09dc1bb4f1862ce0ef5a4f39b3a45a500d5282261870fb3bbe502d92f"),
 }
 DEFAULT_HOST_VERSION = HOST_VERSION
 BRIDGE_PROXIES = ("auto", "winmm.dll", "version.dll", "dbghelp.dll", "wininet.dll", "winhttp.dll")
@@ -226,45 +231,73 @@ def validate_host(host: str) -> str:
     return host
 
 
-def compatible_runtimes(host: str) -> tuple[str, ...]:
-    host = validate_host(host)
-    spec = HOST_SPECS[host]
-    return (("lmxxf",) if spec["lmxxf"] is not None else ()) + tuple(spec["daniel"]) + (("latest",) if spec["daniel"] else ())
+def neuralhub_versions() -> tuple[str, ...]:
+    versions = set(NEURALHUB_RELEASES)
+    path = cache_dir() / "discovered-neuralhub.json"
+    try:
+        if path.is_file() and not path.is_symlink() and path.stat().st_size <= 16_384:
+            entries = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(entries, list):
+                versions.update(v for v in entries if isinstance(v, str)
+                                and daniel_strategy.installation_strategy(v) == daniel_strategy.NEURALHUB)
+    except (OSError, ValueError):
+        pass
+    return tuple(sorted(versions, key=daniel_strategy.version_key, reverse=True))
+
+
+def refresh_neuralhub_versions() -> None:
+    from neuralhub_prepare import discover_runtime_versions
+    from tools.neuralhub09_cabinet_transaction import atomic_json
+    versions = discover_runtime_versions()
+    root = cache_dir()
+    root.mkdir(parents=True, exist_ok=True)
+    atomic_json(root / "discovered-neuralhub.json", sorted(set(versions) | set(neuralhub_versions())))
+
+
+def compatible_runtimes(host: str, *, modern: tuple[str, ...] | None = None) -> tuple[str, ...]:
+    spec = HOST_SPECS[validate_host(host)]
+    if modern is None:
+        modern = neuralhub_versions()
+    return (("lmxxf",) if spec["lmxxf"] is not None else ()) + tuple(spec["daniel"]) + modern + ("latest",)
 
 
 def validate_pair(host: str, runtime: str) -> tuple[str, str]:
     host = validate_host(host)
-    runtime, _strategy = daniel_strategy.resolve(runtime, ("lmxxf", *HOST_SPECS[host]["daniel"]))
-    if runtime not in compatible_runtimes(host):
-        raise ValueError(f"Unsupported neural runtime {runtime} for AMDNR {host}. "
-                         "Select a runtime compatible with this host.")
-    return host, runtime
+    choices = tuple(v for v in compatible_runtimes(host) if v != "latest")
+    try:
+        version, _strategy = daniel_strategy.resolve(runtime, choices)
+    except daniel_strategy.RuntimeUnavailable as error:
+        raise ValueError(f"Unsupported neural runtime {runtime} for AMDNR {host}: {error}") from error
+    return host, version
+
+
+def is_neuralhub(runtime: str) -> bool:
+    return daniel_strategy.installation_strategy(runtime) == daniel_strategy.NEURALHUB
 
 
 def hosts_catalog() -> dict:
     versions = sorted(HOST_SPECS, key=lambda version: (
         tuple(int(part) for part in re.findall(r"[0-9]+", version)),
         1 if "R" not in version else 2), reverse=True)
+    modern = neuralhub_versions()
     return {"default": versions[0],
             "bridge_version": VERSION, "hosts": [
                 {"version": version, "sha256": HOST_SPECS[version]["sha256"],
-                 "runtime_choices": compatible_runtimes(version),
-                 "default_runtime": compatible_runtimes(version)[0],
+                 "runtime_choices": compatible_runtimes(version, modern=modern),
+                 "default_runtime": compatible_runtimes(version, modern=modern)[0],
                  "status": HOST_SPECS[version].get("status", "reviewed_archive_compatibility"),
                  "runtime_verified_during_staging": True}
                 for version in versions],
             "newer_runtime_options": [
                 {"version": version, "name": "Daniel NeuralHub " + version,
-                 "installable": False, "reason": "A compatible Linux GPU backend "
-                 "is not available for this runtime yet."}
-                for version in NEURALHUB_PREVIEW_VERSIONS]}
-
+                 "installable": True, "reason": "Uses the NeuralHub install strategy. Host assets, "
+                 "model data and Proton compatibility are checked during preparation. "
+                 "Hardware rendering requires a game test."}
+                for version in modern]}
 
 
 def validate_runtime(runtime: str) -> str:
-    if runtime not in RUNTIME_CHOICES:
-        raise ValueError(f"Unsupported neural runtime: {runtime!r}. Allowed: {', '.join(RUNTIME_CHOICES)}")
-    return runtime
+    return validate_pair(DEFAULT_HOST_VERSION, runtime)[1]
 
 
 
@@ -354,6 +387,8 @@ def prepared_path(runtime: str = "lmxxf", host: str = DEFAULT_HOST_VERSION,
                   *, experimental_hip7: bool = False) -> Path:
     """Use a separate cache entry for a locally compiled experimental bridge."""
     host, runtime = validate_pair(host, runtime)
+    if is_neuralhub(runtime):
+        raise ValueError(f"Daniel {runtime} cannot use the legacy AMDNR package or HIP bridge.")
     suffix = "-experimental-hip7" if experimental_hip7 else ""
     return cache_dir() / f"package-amdnr-{host}-{runtime}{suffix}"
 
@@ -387,6 +422,8 @@ def package_is_ready(package: Path, runtime: str = "lmxxf",
     """Require the selected reviewed host and runtime in the staged receipt."""
     try:
         host, runtime = validate_pair(host, runtime)
+        if is_neuralhub(runtime):
+            return False
     except ValueError:
         return False
     marker = package / "amdnr-linux/SOURCE.txt"
@@ -437,7 +474,13 @@ def game_conflicts(exe: Path) -> list[str]:
         if ancestor.name.lower() == "common" or ancestor == ancestor.parent:
             break
         ancestor = ancestor.parent
-    if (target / "amdnr-linux").exists() or (target / ".amdnr-linux-backup").exists():
+    wrapper_dir = target / "amdnr-linux"
+    backup_dir = target / ".amdnr-linux-backup"
+    only_logs = (wrapper_dir.is_dir() and not wrapper_dir.is_symlink() and all(
+        item.is_file() and not item.is_symlink() and re.fullmatch(r"launch\.log(?:\.[0-9]+)?", item.name)
+        for item in wrapper_dir.iterdir()))
+    if ((wrapper_dir.exists() or wrapper_dir.is_symlink()) and not only_logs
+            or backup_dir.exists() or backup_dir.is_symlink()):
         problems.append("An existing community bridge installation or backup is present.")
     # Existing ReShade is especially relevant to Subnautica 2. Do not mix hooks.
     for item in ("ReShade.ini", "ReShade.log", "ReShadePreset.ini", "dxgi.dll",
@@ -449,11 +492,17 @@ def game_conflicts(exe: Path) -> list[str]:
 
 
 def status(exe: Path | None = None, runtime: str = "lmxxf",
-           host: str = DEFAULT_HOST_VERSION, *,
-           experimental_hip7: bool = False) -> dict:
+           host: str = DEFAULT_HOST_VERSION, *, experimental_hip7: bool = False,
+           proton: Path | None = None, appid: str | None = None) -> dict:
+    from neuralhub_game import inventory, prepared
+    from neuralhub_transition import pending_switch
+
     host, runtime = validate_pair(host, runtime)
+    modern = is_neuralhub(runtime)
+    if modern and experimental_hip7:
+        raise ValueError("NeuralHub requires its dedicated HIP7 bundle, not --bridge-experimental-hip7.")
     src = source_path()
-    package = prepared_path(runtime, host, experimental_hip7=experimental_hip7)
+    package = None if modern else prepared_path(runtime, host, experimental_hip7=experimental_hip7)
     archive = cache_dir() / ARCHIVE
     report = {
         "provider": "hassanm0301/AMDNR-Linux",
@@ -468,10 +517,13 @@ def status(exe: Path | None = None, runtime: str = "lmxxf",
             and file_hash(archive) == SHA256,
         "source_ready": (src / "RELEASE-MANIFEST.json").is_file()
             and (src / "linux/setup.py").is_file(),
-        "prepared": package_is_ready(package, runtime, host),
-        "experimental_hip7": experimental_hip7_receipt(package) is not None,
-        "package_variant": "experimental_hip7" if experimental_hip7 else "reviewed",
-        "prepared_package": str(package),
+        "prepared": (prepared(cache_dir(), host, runtime, exe=exe, proton=proton, appid=appid)
+                     if modern else package_is_ready(package, runtime, host)),
+        "experimental_hip7": package is not None and experimental_hip7_receipt(package) is not None,
+        "package_variant": "neuralhub" if modern else "experimental_hip7" if experimental_hip7 else "reviewed",
+        "prepared_package": str(package) if package else None,
+        "runtime_strategy": daniel_strategy.installation_strategy(runtime).kind,
+        "rendering_verified": False,
         "selected_runtime": runtime,
         "runtime_choices": compatible_runtimes(host),
         "host_version": host,
@@ -488,7 +540,16 @@ def status(exe: Path | None = None, runtime: str = "lmxxf",
         pending = pending_snapshot(exe)
         report["migration_pending"] = pending is not None
         report["migration_snapshot"] = str(pending) if pending else None
+        report["recovery_pending"] = pending_switch(exe) is not None
         report["exe"] = str(exe)
+        managed = inventory(exe)
+        if managed is not None:
+            report["recovery_pending"] |= managed["recovery_pending"]
+            report.update({k: v for k, v in managed.items() if k != "recovery_pending"})
+            report.update(community_installed=True, proxy_choices=(managed["installed_proxy"],),
+                          rollback_prepared=None, conflicts=["Managed NeuralHub is already installed."],
+                          can_install=False)
+            return report
         report["community_installed"] = (exe.parent / "amdnr-linux/run.sh").is_file()
         report["installed_proxy"] = installed_proxy(exe) if report["community_installed"] else None
         report["proxy_choices"] = BRIDGE_PROXIES
@@ -999,7 +1060,7 @@ def prepare(compiler: Path, runtime: str = "lmxxf",
             "output": finished.stdout[-1500:]}
 
 
-def install(exe: Path, approved: bool, runtime: str = "lmxxf", *,
+def _install_legacy(exe: Path, approved: bool, runtime: str = "lmxxf", *,
             replace_existing: bool = False, host: str = DEFAULT_HOST_VERSION,
             experimental_hip7: bool = False, proxy: str = "auto") -> dict:
     proxy = validate_proxy(proxy)
@@ -1070,7 +1131,7 @@ def install(exe: Path, approved: bool, runtime: str = "lmxxf", *,
             "output": finished.stdout[-1600:]}
 
 
-def switch_version(exe: Path, approved: bool, runtime: str,
+def _switch_legacy(exe: Path, approved: bool, runtime: str,
                    host: str = DEFAULT_HOST_VERSION) -> dict:
     """Switch an installed bridge to a staged, pinned AMDNR host with rollback.
 
@@ -1187,6 +1248,11 @@ def switch_version(exe: Path, approved: bool, runtime: str,
 
 
 def switch_proxy(exe: Path, approved: bool, proxy: str) -> dict:
+    from neuralhub_game import active
+    from neuralhub_transition import require_idle
+    require_idle(exe)
+    if active(exe):
+        raise ValueError("NeuralHub uses its verified version.dll host proxy; it is not switchable.")
     proxy = validate_proxy(proxy)
     if proxy == "auto":
         raise ValueError("Choose a specific proxy for an installed game.")
@@ -1332,12 +1398,23 @@ def steam_launch_preview(exe: Path, *, steam_report: dict | None = None,
 def recover_migration(exe: Path, approved: bool) -> dict:
     if not approved:
         raise ValueError("Migration recovery requires explicit user approval.")
+    import neuralhub_game
+    from neuralhub_transition import operation, pending_switch, recover
     from bridge_migration import recover_pending
-    return recover_pending(exe)
+    with operation(cache_dir(), exe):
+        if journal := pending_switch(exe):
+            return recover(exe, journal)
+        if neuralhub_game.active(exe):
+            record = neuralhub_game.state(exe)
+            if record.get("phase") == "staged":
+                raise ValueError("Use Repair or Uninstall for a completed NeuralHub installation.")
+            return {**neuralhub_game.restore(exe), "recovered": True}
+        return recover_pending(exe)
 
 
-def remove(exe: Path, approved: bool, *, restore_previous: bool = True,
-           force: bool = False) -> dict:
+def _remove_legacy(exe: Path, approved: bool, *, restore_previous: bool = True,
+                   force: bool = False, keep_migration: bool = False,
+                   allow_fallback: bool = True) -> dict:
     if not approved:
         raise ValueError("Community bridge removal requires explicit consent.")
     if force and restore_previous:
@@ -1372,7 +1449,7 @@ def remove(exe: Path, approved: bool, *, restore_previous: bool = True,
             command, 1, "", "Verified upstream manager is not available.")
     fallback = None
     if finished.returncode:
-        if not force:
+        if not force or not allow_fallback:
             raise ValueError("Uninstall stopped; inspect changed files before retrying: " +
                              (finished.stdout + "\n" + finished.stderr)[-4000:])
         from bridge_force_remove import quarantine_recorded_bridge
@@ -1381,7 +1458,7 @@ def remove(exe: Path, approved: bool, *, restore_previous: bool = True,
     from bridge_migration import (latest_installed_snapshot, restore_snapshot,
                                   retain_after_full_uninstall)
     old_snapshot = latest_installed_snapshot(exe)
-    if old_snapshot is not None:
+    if old_snapshot is not None and not keep_migration:
         migration = (restore_snapshot(old_snapshot) if restore_previous
                      else retain_after_full_uninstall(old_snapshot))
         if restore_previous and migration["blocked"]:
@@ -1396,3 +1473,92 @@ def remove(exe: Path, approved: bool, *, restore_previous: bool = True,
                         ("Upstream force removal failed; owned files were quarantined, but Proton "
                          "prefix recovery requires manual review." if fallback else "")),
             "output": finished.stdout[-1000:]}
+
+
+
+def prepare_neuralhub(exe: Path, approved: bool, runtime: str, host: str, *,
+                      proton=None, appid=None, model=None, compiler=None) -> dict:
+    import neuralhub_game
+    import neuralhub_steam
+    host, runtime = validate_pair(host, runtime)
+    if not is_neuralhub(runtime):
+        raise ValueError("Select a Daniel release above 0.6.0 for NeuralHub preparation.")
+    if not approved:
+        raise ValueError("NeuralHub preparation requires explicit approval.")
+    ctx = neuralhub_steam.resolve(exe, proton=proton, appid=appid)
+    assets = neuralhub_game.prepare(cache_dir(), ctx, host, runtime, model=model,
+                                    compiler=compiler, approved=approved)
+    return {"prepared": True, "host_version": host, "selected_runtime": runtime,
+            "package": assets["workspace"], "steam_modified": False, "rendering_verified": False}
+
+
+def install(exe: Path, approved: bool, runtime: str = "lmxxf", *,
+            replace_existing: bool = False, host: str = DEFAULT_HOST_VERSION,
+            experimental_hip7: bool = False, proxy: str = "auto",
+            proton=None, appid=None, model=None, compiler=None) -> dict:
+    import neuralhub_game
+    import neuralhub_steam
+    from neuralhub_transition import operation, require_idle
+    from bridge_migration import pending_snapshot
+
+    host, runtime = validate_pair(host, runtime)
+    if not approved:
+        raise ValueError("Bridge installation requires explicit user approval.")
+    _game_directory(exe)
+    with operation(cache_dir(), exe):
+        require_idle(exe)
+        if neuralhub_game.active(exe):
+            raise ValueError("Use Repair or Change Runtime for an existing managed NeuralHub installation.")
+        if not is_neuralhub(runtime):
+            return _install_legacy(exe, approved, runtime, replace_existing=replace_existing,
+                                   host=host, experimental_hip7=experimental_hip7, proxy=proxy)
+        if experimental_hip7 or proxy not in ("auto", neuralhub_game.PROXY):
+            raise ValueError("NeuralHub requires its dedicated HIP7 bundle and version.dll proxy.")
+        if pending_snapshot(exe):
+            raise ValueError("Recover the unfinished migration before installing NeuralHub.")
+        conflicts = game_conflicts(exe)
+        if conflicts:
+            raise ValueError("Restore existing managed hooks before installing NeuralHub, or use "
+                             "Change Runtime for a managed bridge. Unrelated files were not moved.\n" +
+                             "\n".join(conflicts))
+        ctx = neuralhub_steam.resolve(exe, proton=proton, appid=appid)
+        assets = neuralhub_game.prepare(cache_dir(), ctx, host, runtime, model=model,
+                                        compiler=compiler, approved=approved)
+        if game_conflicts(exe):
+            raise ValueError("Game hook files changed during preparation; no NeuralHub files installed.")
+        return neuralhub_game.install(ctx, host, runtime, assets)
+
+
+def switch_version(exe: Path, approved: bool, runtime: str, host: str = DEFAULT_HOST_VERSION, *,
+                   proton=None, appid=None, model=None, compiler=None) -> dict:
+    import neuralhub_game
+    from neuralhub_transition import operation, require_idle, switch
+    host, runtime = validate_pair(host, runtime)
+    if not approved:
+        raise ValueError("AMDNR version changes require explicit installation approval.")
+    _game_directory(exe)
+    with operation(cache_dir(), exe):
+        require_idle(exe)
+        if is_neuralhub(runtime) or neuralhub_game.active(exe):
+            return switch(exe, host, runtime, proton=proton, appid=appid, model=model, compiler=compiler)
+        return _switch_legacy(exe, approved, runtime, host)
+
+
+def remove(exe: Path, approved: bool, *, restore_previous: bool = True, force: bool = False) -> dict:
+    import neuralhub_game
+    from neuralhub_transition import operation, require_idle
+    if not approved:
+        raise ValueError("Community bridge removal requires explicit consent.")
+    _game_directory(exe)
+    with operation(cache_dir(), exe):
+        require_idle(exe)
+        if not neuralhub_game.active(exe):
+            return _remove_legacy(exe, approved, restore_previous=restore_previous, force=force)
+        result = neuralhub_game.restore(exe)
+        from bridge_migration import latest_installed_snapshot, restore_snapshot, retain_after_full_uninstall
+        if snapshot := latest_installed_snapshot(exe):
+            result["migration_restoration"] = (restore_snapshot(snapshot) if restore_previous
+                                               else retain_after_full_uninstall(snapshot))
+            if result["migration_restoration"].get("blocked"):
+                raise ValueError(f"NeuralHub removed; previous files still need recovery at {snapshot}.")
+        return result

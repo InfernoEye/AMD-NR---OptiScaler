@@ -24,10 +24,14 @@ from tools.neuralhub09_cabinet_transaction import atomic_json, sync_dir, copy_ne
 
 PRIVATE = check.PRIVATE
 ITEMS = ("OptiScaler.ini", PRIVATE, "version.dll")
-REQUIRED = {"version.dll", "OptiScaler.ini", PRIVATE + "/neuralhub_host.dll",
-            PRIVATE + "/settings.ini", PRIVATE + "/neuralhub.ini",
-            PRIVATE + "/data/index.ini", PRIVATE + "/data/nr-" + check.MODEL + ".dll"}
-REQUIRED.update(PRIVATE + "/" + name for name in prepare.COMPANIONS)
+def required_files(model):
+    return {"version.dll", "OptiScaler.ini", PRIVATE + "/neuralhub_host.dll",
+            PRIVATE + "/settings.ini", PRIVATE + "/neuralhub.ini", PRIVATE + "/data/index.ini",
+            f"{PRIVATE}/data/nr-{model['sha256']}.dll",
+            *(PRIVATE + "/" + name for name in prepare.COMPANIONS)}
+
+
+REQUIRED = required_files(prepare.BASELINE_MODEL)
 OPTIONAL = {PRIVATE + "/.nh_payload"}
 
 
@@ -63,16 +67,16 @@ def verify_payload(payload):
     if any(p.is_symlink() for p in (payload, *payload.parents)):
         raise ValueError("Redirected payload.")
     receipt = json.loads(check.checked(payload, "r30-preparation.json", maximum=262144).read_text())
-    if (receipt.get("schema"), receipt.get("runtime"), receipt.get("amdnr")) != (1, "0.9.0", "0.3.5.8.30"):
-        raise ValueError("Unexpected payload receipt.")
+    model = prepare.payload_model(receipt)
+    required = required_files(model)
     hashes = receipt.get("files", {})
-    if not isinstance(hashes, dict) or not REQUIRED <= set(hashes) <= REQUIRED | OPTIONAL:
+    if not isinstance(hashes, dict) or not required <= set(hashes) <= required | OPTIONAL:
         raise ValueError("Incomplete or unexpected payload files.")
     for name, digest in hashes.items():
         check.checked(payload, name, digest)
     check.checked(payload, "version.dll", check.R30)
     check.checked(payload, PRIVATE + "/neuralhub_host.dll", check.HOST)
-    check.checked(payload, PRIVATE + "/data/nr-" + check.MODEL + ".dll", check.MODEL)
+    prepare.verify_payload_model(payload, receipt, model)
     tree = inventory(payload)
     if set(tree["files"]) != set(hashes) | {"r30-preparation.json"}:
         raise ValueError("Untracked payload files.")

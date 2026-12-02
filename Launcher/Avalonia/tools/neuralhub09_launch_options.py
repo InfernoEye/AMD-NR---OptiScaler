@@ -78,7 +78,8 @@ def generate(bundle, existing):
     return " ".join(assignments + prefix + wrappers + ["%command%"] + args)
 
 
-def verify(bundle, proton):
+def verify_files(bundle, proton):
+    """Verify the complete prepared bundle and return its pinned file inventory."""
     bundle = bundle.expanduser().absolute()
     proton = proton.expanduser().resolve(strict=True)
     if any(p.is_symlink() for p in (bundle,*bundle.parents)):
@@ -106,7 +107,12 @@ def verify(bundle, proton):
         raise ValueError("Untracked bundle files.")
     check.checked(bundle,"cabinet/cabinet_original.dll",cabinet.ORIGINAL_SHA)
     check.checked(proton.parent,"files/lib/wine/x86_64-windows/cabinet.dll",cabinet.ORIGINAL_SHA)
-    return bundle,len(hashes)
+    return bundle, hashes
+
+
+def verify(bundle, proton):
+    bundle, hashes = verify_files(bundle, proton)
+    return bundle, len(hashes)
 
 
 class Tests(unittest.TestCase):

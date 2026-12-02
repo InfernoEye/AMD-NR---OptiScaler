@@ -24,15 +24,13 @@ LEGACY = Strategy(
     "legacy-pass-dll", "0.3.1",
     "Verified legacy DLLs must be hash-pinned to the selected AMDNR host.")
 NEURALHUB = Strategy(
-    "neuralhub-host", "0.8.0",
+    "neuralhub-host", "0.6.1",
     "Requires verified host assets, imported data, and complete HIP7 compatibility.")
 
-# Known formats, not a claim of working Linux support.
-KNOWN_FORMATS = {"0.8.0": NEURALHUB, "0.9.0": NEURALHUB}
 
 
 def version_key(version: str) -> tuple[int, ...]:
-    if not isinstance(version, str) or not re.fullmatch(r"\d+(?:\.\d+){1,3}", version):
+    if not isinstance(version, str) or not re.fullmatch(r"[0-9]{1,9}(?:\.[0-9]{1,9}){1,3}", version):
         raise ValueError(f"Invalid Daniel version: {version!r}")
     return tuple(int(part) for part in version.split("."))
 
@@ -46,28 +44,18 @@ def installation_strategy(version: str) -> Strategy:
 
 
 def resolve(requested: str, compatible: tuple[str, ...]) -> tuple[str, Strategy]:
-    """Resolve a user's version to an actually supported installation method.
+    """Resolve a choice without conflating strategy and asset compatibility.
 
-    'latest' is the newest *verified compatible* version, never a speculative
-    upstream version. Unknown or newer versions fail before any file operation.
+    The legacy branch requires a reviewed host/pass-DLL pair. An explicit
+    NeuralHub version goes to acquisition, which validates its real assets.
     """
-    supported = tuple(v for v in compatible if v != "lmxxf" and installation_strategy(v) == LEGACY)
-    # The legacy installation API must never advertise unimplemented hosts.
-    if requested == "lmxxf":
-        return requested, Strategy("lmxxf", "0", "Native AMDNR model")
     if requested == "latest":
-        if not supported:
-            raise RuntimeUnavailable("No verified Daniel runtime for this AMDNR host.")
-        requested = max(supported, key=version_key)
-    if re.fullmatch(r"\d+(?:\.\d+){1,3}", requested) and installation_strategy(requested) == NEURALHUB:
+        versions = [v for v in compatible if v != "lmxxf"]
+        if not versions:
+            raise RuntimeUnavailable("No Daniel runtime is available for this AMDNR host.")
+        requested = max(versions, key=version_key)
+    strategy = installation_strategy(requested)
+    if strategy != NEURALHUB and requested not in compatible:
         raise RuntimeUnavailable(
-            f"Daniel {requested} NeuralHub cannot be installed on this Linux "
-            "HIP bridge yet. The launcher will not install "
-            "it using the legacy pass-DLL method or silently downgrade.")
-    if requested not in supported:
-        raise RuntimeUnavailable(
-            f"Unsupported neural runtime {requested!r}: no verified profile for this host.")
-    if installation_strategy(requested) == NEURALHUB:
-        raise RuntimeUnavailable(
-            f"Daniel {requested} requires a verified NeuralHub host strategy.")
-    return requested, LEGACY
+            f"Unsupported neural runtime {requested!r}: no verified legacy profile for this host.")
+    return requested, strategy

@@ -467,7 +467,7 @@ def _github_json(url: str) -> object:
 # Discover the full release history and keep one authoritative release per version.
 DANIEL_RUNTIME_TAG = "Alpha0.3.5.5R4"  # Legacy 0.6.0 fallback for existing installations.
 DANIEL_RUNTIME_ASSET = "v0.6.0-Runtime.zip"
-DANIEL_RUNTIME_RE = re.compile(r"v(\d+\.\d+\.\d+)-Runtime\.zip", re.I)
+DANIEL_RUNTIME_RE = re.compile(r"v([0-9]{1,9}(?:\.[0-9]{1,9}){1,3})-Runtime\.zip", re.I)
 DANIEL_REQUIRED_FILES = frozenset({
     "dlssnr_amd_pass1.dll", "dlssnr_amd_pass2.dll",
     "dlssnr_amd_pass3.dll", "dlssnr_on_amd_weights.bin",
@@ -522,6 +522,9 @@ def component_catalog(limit: int = 12) -> list[dict[str, object]]:
                 continue
             version = _daniel_version(name)
             if version is not None:
+                from daniel_strategy import installation_strategy, NEURALHUB
+                if installation_strategy(version) == NEURALHUB:
+                    continue  # newer Daniel releases only use the managed NeuralHub flow
                 # The same version occurs on multiple historical releases.
                 # Prefer the newest release carrying the approved ZIP.
                 if version not in daniel_versions:
@@ -542,8 +545,11 @@ def component_catalog(limit: int = 12) -> list[dict[str, object]]:
 
 
 def _is_component_zip(name: str) -> bool:
-    return (_daniel_version(name) is not None or bool(re.fullmatch(
-        r"AMDNR-(?!v[0-9]|Launcher)[A-Za-z0-9._-]+\.zip", name, re.I)))
+    from daniel_strategy import installation_strategy, LEGACY
+    version = _daniel_version(name)
+    if version is not None:
+        return installation_strategy(version) == LEGACY
+    return bool(re.fullmatch(r"AMDNR-(?!v[0-9]|Launcher)[A-Za-z0-9._-]+\.zip", name, re.I))
 
 
 def _component_install_name(asset: str, zip_member: str) -> str:
@@ -2211,8 +2217,10 @@ def installed_games_overview() -> list[dict[str, object]]:
         exe = _valid_index_executable(folder, row.get("executable"))
         if exe is None:
             continue
+        from neuralhub_game import MARKER as neuralhub_marker, PROXY as neuralhub_proxy, state as neuralhub_state
         record_path = Path(exe).parent / STATE_NAME
-        if not record_path.is_file():
+        hub_receipt = Path(exe).parent / neuralhub_marker / "receipt.json"
+        if not record_path.is_file() and not hub_receipt.is_file():
             continue
         entry: dict[str, object] = {
             "name": str(row.get("name", folder.name)),
@@ -2225,6 +2233,17 @@ def installed_games_overview() -> list[dict[str, object]]:
             "custom": bool(row.get("custom", False)),
         }
         try:
+            hub = neuralhub_state(Path(exe)) if hub_receipt.is_file() else None
+            if hub and hub.get("phase") != "restored":
+                entry.update(status="recorded" if hub["phase"] == "staged" else "needs_attention",
+                             record_kind="neuralhub", alias=neuralhub_proxy,
+                             installed_runtime=hub["metadata"]["runtime"],
+                             installed_host_version=hub["metadata"]["host"],
+                             tracked_files=len(hub.get("hashes", {})))
+                overview.append(entry)
+                continue
+            if not record_path.is_file():
+                continue
             if record_path.is_symlink() or record_path.stat().st_size > 2 * 1024 * 1024:
                 raise ValueError("Invalid installation record file")
             state = json.loads(record_path.read_text(encoding="utf-8"))
@@ -2476,6 +2495,11 @@ def install(archive: Path, executable: Path, alias: str) -> str:
             executable.suffix.lower() != ".exe"):
         raise ValueError("Choose the game's actual Windows .exe file")
     root = executable.resolve().parent
+    from neuralhub_game import active as neuralhub_active
+    from neuralhub_transition import require_idle
+    require_idle(executable)
+    if neuralhub_active(executable):
+        raise ValueError("Remove the managed NeuralHub runtime with --bridge-remove before using a native ZIP.")
     state_file = root / STATE_NAME
     journal = root / maintenance.JOURNAL_NAME
     if journal.exists() or journal.is_symlink():
@@ -2675,9 +2699,16 @@ def installation_report(executable: Path) -> dict[str, object]:
         raise ValueError("Select an existing Windows game executable")
     root = executable.resolve().parent
     path = root / STATE_NAME
-    if not path.exists():
-        return {"installed": False, "status": "not_installed", "files": 0}
     try:
+        from neuralhub_game import inventory
+        from neuralhub_transition import pending_switch
+        if pending_switch(executable):
+            info = inventory(executable) or {"files": 0}
+            return {**info, "installed": True, "status": "needs_attention", "recovery_pending": True}
+        if info := inventory(executable):
+            return info
+        if not path.exists():
+            return {"installed": False, "status": "not_installed", "files": 0}
         if path.is_symlink() or path.stat().st_size > 2 * 1024 * 1024:
             raise ValueError("Unsafe or oversized installation record")
         state = json.loads(path.read_text(encoding="utf-8"))
@@ -2917,8 +2948,12 @@ def main() -> int:
                         help="Optional explicitly provided current Steam launch options for a manual preview")
     parser.add_argument("--bridge-check-updates-json", action="store_true",
                         help="Check upstream bridge releases; unknown versions require manual review")
-    parser.add_argument("--bridge-runtime", choices=("lmxxf", "latest", "0.9.0", "0.8.0", "0.6.0", "0.5.1", "0.5.0", "0.4.3", "0.4.1", "0.4.0"),
-                        default="lmxxf", help="Select neural runtime; latest resolves to the newest verified Daniel runtime for this host; 0.8/0.9 remain blocked")
+    parser.add_argument("--bridge-runtime", default="lmxxf",
+                        help="Select lmxxf, latest, or an exact Daniel version; versions above 0.6.0 use NeuralHub")
+    parser.add_argument("--bridge-prepare-neuralhub", action="store_true", help="Prepare selected NeuralHub game assets without installing")
+    parser.add_argument("--bridge-proton", type=Path, help="Use this Proton launcher for NeuralHub preparation/installation")
+    parser.add_argument("--bridge-appid", help="Override automatic Steam AppID discovery (must match the game)")
+    parser.add_argument("--bridge-model", type=Path, help="Select a user-owned NVIDIA NR source DLL for NeuralHub")
     parser.add_argument("--bridge-prepare", type=Path, metavar="COMPILER",
                         help="Download pinned GPL community source and prepare bridge using your own shader compiler")
     parser.add_argument("--bridge-experimental-hip7", action="store_true",
@@ -3032,24 +3067,32 @@ def main() -> int:
     if args.bridge_experimental_hip7 and args.bridge_prepare is None and not (
             args.bridge_status_json or args.bridge_install):
         parser.error("--bridge-experimental-hip7 requires --bridge-prepare, --bridge-status-json or --bridge-install")
-    if args.bridge_discover_json or args.bridge_status_json or args.bridge_hosts_json or args.bridge_steam_preview_json or args.bridge_check_updates_json or args.bridge_prepare is not None or args.bridge_install or args.bridge_update or args.bridge_switch_proxy or args.bridge_remove or args.bridge_recover_migration:
+    if args.bridge_discover_json or args.bridge_status_json or args.bridge_hosts_json or args.bridge_steam_preview_json or args.bridge_check_updates_json or args.bridge_prepare is not None or args.bridge_prepare_neuralhub or args.bridge_install or args.bridge_update or args.bridge_switch_proxy or args.bridge_remove or args.bridge_recover_migration:
         try:
             import community_bridge
             community_bridge.load_discovered_hosts()
-            if args.bridge_hosts_json and args.bridge_refresh_hosts:
+            if ((args.bridge_hosts_json and args.bridge_refresh_hosts)
+                    or (args.bridge_host_version and args.bridge_host_version not in community_bridge.HOST_SPECS)):
                 try:
                     community_bridge.refresh_host_specs()
                 except (OSError, ValueError, TimeoutError) as exc:
                     print("Host refresh unavailable; using saved profiles: " + str(exc), file=sys.stderr)
+            if args.bridge_hosts_json and args.bridge_refresh_hosts:
+                try:
+                    community_bridge.refresh_neuralhub_versions()
+                except (OSError, ValueError, TimeoutError) as exc:
+                    print("Daniel refresh unavailable; using saved releases: " + str(exc), file=sys.stderr)
+            host = args.bridge_host_version or community_bridge.DEFAULT_HOST_VERSION
+            neural_inputs = dict(proton=args.bridge_proton, appid=args.bridge_appid, model=args.bridge_model)
             if args.bridge_discover_json:
                 if args.exe is None:
                     parser.error("--bridge-discover-json requires --exe")
                 import bridge_discovery
                 result = bridge_discovery.discover(args.exe)
             elif args.bridge_status_json:
-                result = community_bridge.status(args.exe, args.bridge_runtime,
-                    args.bridge_host_version or community_bridge.DEFAULT_HOST_VERSION,
-                    experimental_hip7=args.bridge_experimental_hip7)
+                result = community_bridge.status(args.exe, args.bridge_runtime, host,
+                    experimental_hip7=args.bridge_experimental_hip7,
+                    proton=args.bridge_proton, appid=args.bridge_appid)
             elif args.bridge_hosts_json:
                 result = community_bridge.hosts_catalog()
             elif args.bridge_check_updates_json:
@@ -3062,24 +3105,30 @@ def main() -> int:
                 result = community_bridge.steam_launch_preview(
                     args.exe, steam_report=report,
                     manual_options=args.bridge_existing_options)
-            elif args.bridge_prepare is not None:
-                result = community_bridge.prepare(args.bridge_prepare, args.bridge_runtime,
-                    args.bridge_host_version or community_bridge.DEFAULT_HOST_VERSION,
-                    experimental_hip7=args.bridge_experimental_hip7)
+            elif args.bridge_prepare is not None or args.bridge_prepare_neuralhub:
+                runtime = community_bridge.validate_pair(host, args.bridge_runtime)[1]
+                if args.bridge_prepare_neuralhub or community_bridge.is_neuralhub(runtime):
+                    if args.exe is None:
+                        parser.error("NeuralHub preparation requires --exe")
+                    if args.bridge_experimental_hip7:
+                        parser.error("NeuralHub uses a dedicated HIP7 bundle, not --bridge-experimental-hip7")
+                    result = community_bridge.prepare_neuralhub(args.exe, args.approve_bridge_install,
+                        runtime, host, compiler=args.bridge_prepare, **neural_inputs)
+                else:
+                    result = community_bridge.prepare(args.bridge_prepare, runtime, host,
+                        experimental_hip7=args.bridge_experimental_hip7)
             else:
                 if args.exe is None:
                     parser.error("--bridge-install/--bridge-remove require --exe")
                 if args.bridge_install:
                     result = community_bridge.install(args.exe, args.approve_bridge_install, args.bridge_runtime,
-                                                      replace_existing=args.bridge_backup_and_replace,
-                                                      host=args.bridge_host_version or community_bridge.DEFAULT_HOST_VERSION,
-                                                      experimental_hip7=args.bridge_experimental_hip7, proxy=args.bridge_proxy)
+                        replace_existing=args.bridge_backup_and_replace, host=host,
+                        experimental_hip7=args.bridge_experimental_hip7, proxy=args.bridge_proxy, **neural_inputs)
                 elif args.bridge_switch_proxy:
                     result = community_bridge.switch_proxy(args.exe, args.approve_bridge_install, args.bridge_proxy)
                 elif args.bridge_update:
-                    result = community_bridge.switch_version(
-                        args.exe, args.approve_bridge_install, args.bridge_runtime,
-                        args.bridge_host_version or community_bridge.DEFAULT_HOST_VERSION)
+                    result = community_bridge.switch_version(args.exe, args.approve_bridge_install,
+                        args.bridge_runtime, host, **neural_inputs)
                 elif args.bridge_recover_migration:
                     result = community_bridge.recover_migration(args.exe, args.approve_bridge_remove)
                 else:
@@ -3091,7 +3140,7 @@ def main() -> int:
             # legacy Tkinter UI. Never fall through to gui() after success.
             return 0
         except (OSError, ValueError, TypeError, KeyError, TimeoutError,
-                RuntimeError) as exc:
+                RuntimeError, subprocess.SubprocessError, zipfile.BadZipFile) as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
             return 1
     if args.custom_games_json or args.add_custom_game or args.rename_custom_game or args.remove_custom_game:

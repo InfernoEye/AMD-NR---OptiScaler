@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tools import neuralhub09_r30_preflight as check
 from tools import neuralhub09_game_transaction as transaction
+from tools import neuralhub09_r30_prepare as initial
 from tools import neuralhub09_r30_resource_inventory as resources
 from tools.neuralhub09_cabinet_transaction import copy_new, atomic_json
 
@@ -25,6 +26,17 @@ PINS = {
     "AMDNRFinalImageFlow.dll": "20a4fd84f99610703661388312210164e1b893c0c1e35c34229b3b39dae997a8",
     "FSR4Fast/desktop/lossy/amd_fidelityfx_upscaler_dx12.dll": "d945b51950d4cc71a334dbdca0fe7085ce4f81f40be020e1784b9bc697a7d8c5",
 }
+
+
+def source_pins(host_version: str) -> dict:
+    # R30 keeps all historical pins. The same Host Link binary ABI in a
+    # separately verified upstream archive may ship changed defaults; those
+    # are accepted only if configure() recognizes every required key.
+    return PINS if host_version == initial.BASELINE_HOST_VERSION else {
+        name: digest for name, digest in PINS.items() if name != "OptiScaler.ini"
+    }
+
+
 SETTINGS = {
     "DLSS": {"NeuralHubEnabled": "true", "NeuralHubNrSelected": "true",
              "NeuralHubNrEnabled": "true", "NeuralHubNrModel": "B",
@@ -68,6 +80,7 @@ def configure(raw):
 def expand(runtime, payload, destination, approve=False):
     runtime = resources.safe_root(runtime)
     payload, hashes = transaction.verify_payload(payload)
+    base_record = json.loads(check.checked(payload, "r30-preparation.json", maximum=262144).read_text())
     destination = destination.expanduser().absolute()
     if any(p.is_symlink() for p in (destination, *destination.parents)) or destination.exists():
         raise ValueError("Destination must be new and not redirected.")
@@ -80,8 +93,9 @@ def expand(runtime, payload, destination, approve=False):
         raise ValueError("Choose a sibling of the runtime or verified base payload.")
     if not destination.parent.is_dir():
         raise ValueError("Destination parent must exist.")
-    for name, digest in PINS.items():
+    for name, digest in source_pins(base_record["amdnr"]).items():
         check.checked(runtime, name, digest)
+    check.checked(runtime, "OptiScaler.ini", maximum=4 * 1024**2)
     scan = resources.Scan()
     source_hashes = {}
     for folder in TREES:
@@ -116,10 +130,11 @@ def expand(runtime, payload, destination, approve=False):
                 final[name] = digest
         (staging / "OptiScaler.ini").write_text(config, encoding="utf-8")
         final["OptiScaler.ini"] = check.digest(staging / "OptiScaler.ini")
-        # No 0.8 selection claim: saved selector does not distinguish versions.
+        # Preserve the selected release and verified model across stages.
+        identity = {key: base_record[key] for key in ("schema", "amdnr", "runtime", "model")
+                    if key in base_record}
         atomic_json(staging / "r30-expanded.json", {
-            "schema": 1, "amdnr": "0.3.5.8.30", "runtime": "0.9.0",
-            "files": final, "resource_source_sha256": source_hashes,
+            **identity, "files": final, "resource_source_sha256": source_hashes,
             "install_ready": False, "rendering_verified": False})
         destination.mkdir(mode=0o700)
         for item in staging.iterdir():

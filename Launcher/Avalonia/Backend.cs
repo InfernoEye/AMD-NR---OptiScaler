@@ -10,6 +10,25 @@ using System.Threading.Tasks;
 
 namespace Amdnr.Linux.Desktop;
 
+internal sealed record BackendCommandResult(int ExitCode, string Output, string Diagnostics)
+{
+    internal string FailureMessage()
+    {
+        if (!string.IsNullOrWhiteSpace(Output))
+        {
+            try
+            {
+                using var document = JsonDocument.Parse(Output);
+                var root = document.RootElement;
+                return root.ValueKind == JsonValueKind.Object
+                    ? BridgeRuntimeCatalog.ReadString(root, "error") ?? Output : Output;
+            }
+            catch (JsonException) { return Output; }
+        }
+        return string.IsNullOrWhiteSpace(Diagnostics) ? "Backend exited with code " + ExitCode : Diagnostics;
+    }
+}
+
 /// <summary>Adapter to the independent, tested Linux installation manager.</summary>
 public sealed class Backend
 {
@@ -32,11 +51,14 @@ public sealed class Backend
                 "Linux installer backend not found. Run from repository root or set AMDNR_AVALONIA_BACKEND.");
     }
 
-    public async Task<(int ExitCode, string Output)> RunAsync(
-        IEnumerable<string> arguments, CancellationToken token = default)
-    {
-        return await RunScriptAsync(_script, arguments, token);
-    }
+    public Task<(int ExitCode, string Output)> RunAsync(
+        IEnumerable<string> arguments, CancellationToken token = default) =>
+        RunScriptAsync(_script, arguments, token);
+
+    // Structured commands return JSON on stdout and stage progress on stderr.
+    internal Task<BackendCommandResult> RunWithProgressAsync(IEnumerable<string> arguments,
+        IProgress<string>? progress = null, CancellationToken token = default) =>
+        RunCommandAsync(_script, arguments, token, progress);
 
     // Only the reviewed read-only NeuralHub preview is exposed here.
     public Task<(int ExitCode, string Output)> PreviewNeuralHubAsync(
@@ -54,8 +76,16 @@ public sealed class Backend
         }, token);
     }
 
-    private async Task<(int ExitCode, string Output)> RunScriptAsync(
+    private static async Task<(int ExitCode, string Output)> RunScriptAsync(
         string script, IEnumerable<string> arguments, CancellationToken token)
+    {
+        var result = await RunCommandAsync(script, arguments, token);
+        return (result.ExitCode, string.IsNullOrWhiteSpace(result.Diagnostics)
+            ? result.Output : (result.Output + Environment.NewLine + result.Diagnostics).Trim());
+    }
+
+    private static async Task<BackendCommandResult> RunCommandAsync(string script,
+        IEnumerable<string> arguments, CancellationToken token, IProgress<string>? progress = null)
     {
         using var process = new Process();
         process.StartInfo = new ProcessStartInfo
@@ -69,14 +99,30 @@ public sealed class Backend
         process.StartInfo.ArgumentList.Add(script);
         foreach (var argument in arguments)
             process.StartInfo.ArgumentList.Add(argument);
+        if (progress is not null)
+            process.StartInfo.Environment["PYTHONUNBUFFERED"] = "1";
         process.Start();
         var output = process.StandardOutput.ReadToEndAsync(token);
-        var errors = process.StandardError.ReadToEndAsync(token);
+        var errors = progress is null ? process.StandardError.ReadToEndAsync(token)
+            : ReadProgressAsync(process.StandardError, progress, token);
         await process.WaitForExitAsync(token);
-        var text = await output;
-        var errorText = await errors;
-        return (process.ExitCode, string.IsNullOrWhiteSpace(errorText)
-            ? text.Trim() : (text + Environment.NewLine + errorText).Trim());
+        return new BackendCommandResult(process.ExitCode, (await output).Trim(), (await errors).Trim());
+    }
+
+    private static async Task<string> ReadProgressAsync(StreamReader stream, IProgress<string> progress,
+        CancellationToken token)
+    {
+        var recent = new Queue<string>();
+        while (await stream.ReadLineAsync(token).ConfigureAwait(false) is { } line)
+        {
+            if (string.IsNullOrWhiteSpace(line)) continue;
+            var message = line.Trim();
+            if (message.Length > 1000) message = message[..1000];
+            if (recent.Count == 20) recent.Dequeue();
+            recent.Enqueue(message);
+            progress.Report(message);
+        }
+        return string.Join(Environment.NewLine, recent);
     }
 
     public async Task<IReadOnlyList<IndexedGameEntry>> DifferentialGamesAsync(
@@ -199,7 +245,8 @@ public sealed class Backend
                 StringValue("alias"),
                 row.GetProperty("tracked_files").GetInt32(),
                 StringValue("source_archive"),
-                row.GetProperty("custom").GetBoolean()));
+                row.GetProperty("custom").GetBoolean(), StringValue("record_kind"),
+                StringValue("installed_runtime")));
         }
         return results;
     }
@@ -657,7 +704,7 @@ public sealed record SteamUserOptions(string Status, string? Existing,
 
 public sealed record InstalledGameSummary(string Name, string Folder,
     string Executable, string Status, string? Alias, int TrackedFiles,
-    string? SourceArchive, bool Custom);
+    string? SourceArchive, bool Custom, string? RecordKind = null, string? Runtime = null);
 
 public sealed record ManagedComponent(string Asset, string Tag, int FileCount,
     IReadOnlyList<string> Modified);

@@ -17,7 +17,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from tools import neuralhub09_registry_transaction as base
-from tools.neuralhub09_cabinet_transaction import atomic_json
+from tools.neuralhub09_cabinet_transaction import atomic_json, exists, read_json
 from tools import neuralhub09_managed_game as game
 
 VALUE = "cabinet"
@@ -51,48 +51,77 @@ def binding(reg):
             "value":VALUE,"after":DESIRED}
 
 
-def apply(reg,journal,stop=None):
-    if journal.exists() or journal.is_symlink():
+_UNSET = object()
+
+
+def valid_value(value):
+    if value is not None and (not isinstance(value,str) or not re.fullmatch(r"[A-Za-z,]{1,255}",value)):
+        raise ValueError("Unsupported original Cabinet registry value.")
+    return value
+
+
+def apply(reg,journal,stop=None,*,transaction=None,expected_before=_UNSET,prepared=None):
+    if exists(journal):
         raise ValueError("Existing registry transaction.")
-    before = reg.get(VALUE)
-    record = {"schema":1,**binding(reg),"before":before,"phase":"prepared"}
+    before = valid_value(reg.get(VALUE))
+    if expected_before is not _UNSET and before!=expected_before:
+        raise ValueError("Registry changed during staging.")
+    record = {"schema":2,**binding(reg),"transaction":transaction,"before":before,"phase":"prepared"}
     atomic_json(journal,record)
+    if prepared is not None:
+        prepared()
     if stop == 0:
-        return
+        return record
     if reg.get(VALUE)!=before:
         raise ValueError("Registry changed before deployment.")
     if before!=DESIRED:
         reg.set(VALUE,DESIRED)
+        if reg.get(VALUE)!=DESIRED:
+            raise ValueError("Registry activation could not be verified.")
     if stop == 1:
-        return
+        return record
     record["phase"]="installed"
     atomic_json(journal,record)
+    return record
 
 
-def restore(reg,journal):
-    if journal.is_symlink() or not journal.is_file() or journal.stat().st_size>65536:
-        raise ValueError("Unsafe registry journal.")
-    record = json.loads(journal.read_text())
-    if (record.get("schema")!=1 or any(record.get(k)!=v for k,v in binding(reg).items())
+def load(reg,journal,transaction=None,expected_before=_UNSET):
+    record = read_json(journal,65536)
+    if (record.get("schema")!=2 or any(record.get(k)!=v for k,v in binding(reg).items())
+            or record.get("transaction")!=transaction
             or record.get("phase") not in ("prepared","installed","restored")):
         raise ValueError("Registry journal identity mismatch.")
+    before = valid_value(record["before"])
+    if expected_before is not _UNSET and before!=expected_before:
+        raise ValueError("Invalid Cabinet registry baseline.")
+    return record
+
+
+def recovery_plan(reg,journal,*,transaction=None,expected_before=_UNSET):
+    record = load(reg,journal,transaction,expected_before)
     before = record["before"]
-    if before is not None and not re.fullmatch(r"[A-Za-z,]+",before):
-        raise ValueError("Unsupported original registry value.")
-    if record["phase"]=="restored":
-        return
     current = reg.get(VALUE)
+    allowed = (before,) if record["phase"]=="restored" else (before,DESIRED)
+    if current not in allowed:
+        raise ValueError("External Cabinet registry change; refusing restoration.")
+    return record,current
+
+
+def restore(reg,journal,*,transaction=None,expected_before=_UNSET):
+    record,current = recovery_plan(reg,journal,transaction=transaction,expected_before=expected_before)
+    if record["phase"]=="restored":
+        return record
+    before = record["before"]
     if current!=before:
-        if current!=DESIRED:
-            raise ValueError("External registry change; refusing restoration.")
         if before is None:
             reg.delete(VALUE)
         else:
             reg.set(VALUE,before)
-    if reg.get(VALUE)!=before:
-        raise ValueError("Registry restoration failed.")
+        if reg.get(VALUE)!=before:
+            raise ValueError("Cabinet registry restoration failed.")
     record["phase"]="restored"
     atomic_json(journal,record)
+    return record
 
 
 def exercise(proton):

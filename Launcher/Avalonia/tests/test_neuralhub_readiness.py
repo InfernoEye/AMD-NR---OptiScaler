@@ -22,6 +22,10 @@ class NeuralHubReadinessTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
+        from tools import neuralhub09_persistent_proton_lab as lab
+        home = patch.object(lab.Path, "home", return_value=self.root)
+        home.start()
+        self.addCleanup(home.stop)
         self.cache = self.root / "private_cache"
         self.model = self.root / "owned_game" / nr.MODEL_NAME
         self.model.parent.mkdir()

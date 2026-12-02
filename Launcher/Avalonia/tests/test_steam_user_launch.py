@@ -152,6 +152,15 @@ class SteamUserLaunchTests(unittest.TestCase):
         self.assertIn('mangohud "/game/Binaries/Win64/amdnr-linux/run.sh" %command% -launch', outcome["preview"])
         self.assertTrue(outcome["review"])
 
+    def test_bridge_keeps_quoted_argument_bytes_and_only_merges_prefix(self):
+        options = ('LABEL="two  spaces" WINEDLLOVERRIDES="dxgi=n;MSVCP140=n,b" '
+                   'gamemoderun %command% --label "argument  with spaces" WINEDLLOVERRIDES=game-arg')
+        wrapper = '/game/Binaries/Win64/amdnr-linux/run.sh'
+        result = launch.preview_bridge_launch(options, wrapper, ('dxgi.dll',))
+        self.assertEqual(result['compose_status'], 'ready')
+        self.assertEqual(result['preview'], options.replace('dxgi=n;', '').replace(
+            '%command%', f'"{wrapper}" %command%'))
+
     def test_bridge_drops_empty_old_override_variable(self):
         result = launch.preview_bridge_launch(
             'WINEDLLOVERRIDES="dxgi=n,b" %command% -novid',

@@ -260,10 +260,9 @@ class LauncherTests(unittest.TestCase):
         ]
         with patch.object(launcher, "_github_json", return_value=releases) as getter:
             found = launcher.component_catalog()
-        self.assertEqual([x["asset"] for x in found], [
-            "v0.8.0-Runtime.zip", "v0.6.0-Runtime.zip", "v0.3.1-Runtime.zip"])
-        self.assertEqual(found[0]["tag"], "Alpha0.3.5.8")
-        self.assertEqual(found[2]["tag"], "Alpha0.3.1")
+        self.assertEqual([x["asset"] for x in found], ["v0.6.0-Runtime.zip", "v0.3.1-Runtime.zip"])
+        self.assertEqual(found[0]["tag"], "Alpha0.3.5.5R4")
+        self.assertEqual(found[1]["tag"], "Alpha0.3.1")
         self.assertIn("3zwr1", launcher.RELEASE_REPO)
         self.assertIn("per_page=100", getter.call_args.args[0])
 

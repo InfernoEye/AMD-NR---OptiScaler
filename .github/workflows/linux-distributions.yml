@@ -134,7 +134,7 @@ jobs:
           mkdir -p packaging/flatpak/backend
           cp Launcher/Avalonia/*.py packaging/flatpak/backend/
           cp Launcher/Avalonia/VERSION packaging/flatpak/backend/
-          cp -a Launcher/Avalonia/model-tools packaging/flatpak/backend/
+          cp -a Launcher/Avalonia/model-tools Launcher/Avalonia/tools packaging/flatpak/backend/
       - name: Install Flatpak tooling and Freedesktop runtime
         run: |
           sudo apt-get update

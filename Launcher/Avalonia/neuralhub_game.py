@@ -1,0 +1,241 @@
+"""Launcher adapter for a verified NeuralHub payload and the managed game lifecycle."""
+from __future__ import annotations
+
+from contextlib import contextmanager
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+
+from tools import neuralhub09_cabinet_transaction as cabinet
+from tools import neuralhub09_managed_lifecycle as lifecycle
+from tools import neuralhub09_live_install as live
+from tools import neuralhub09_r30_preflight as check
+import neuralhub_steam
+
+MARKER = ".amdnr-neuralhub-lifecycle"
+PROXY = "version.dll"
+
+
+def progress(message: str) -> None:
+    print(message, file=sys.stderr, flush=True)
+
+
+def state(exe: Path) -> dict | None:
+    """Return the durable receipt even when the preparation cache is gone."""
+    root = exe.resolve().parent
+    control = root / MARKER
+    if control.is_symlink():
+        raise ValueError(f"Redirected lifecycle journal: {control}")
+    path = control / "receipt.json"
+    if not path.exists() and not path.is_symlink():
+        return None
+    record = lifecycle.read_receipt(path)
+    meta = record.get("metadata")
+    if (not isinstance(meta, dict) or meta.get("manager") != "avalonia-neuralhub"
+            or meta.get("executable") != str(exe.resolve()) or record.get("game") != str(root)):
+        raise ValueError(f"Not a launcher-managed NeuralHub install for this executable: {path}")
+    return record
+
+
+def active(exe: Path) -> bool:
+    record = state(exe)
+    return record is not None and record.get("phase") != "restored"
+
+
+def inventory(exe: Path) -> dict | None:
+    record = state(exe)
+    if not record or record.get("phase") == "restored":
+        return None
+    meta = record["metadata"]
+    phase = record.get("phase")
+    problems = []
+    if phase == "staged":
+        from tools.neuralhub09_installed_wrapper import verify_installed
+        try:
+            activation = verify_installed(exe.resolve().parent)
+            if activation.get("executable") != str(exe.resolve()):
+                raise ValueError("NeuralHub wrapper is bound to another executable.")
+        except (OSError, ValueError, RuntimeError) as error:
+            problems.append(str(error))
+    else:
+        problems.append(f"Interrupted NeuralHub operation ({phase}). Recover before launching.")
+    return {
+        "installed": True, "status": "needs_attention" if problems else "community_managed",
+        "record_kind": "neuralhub", "installed_runtime": meta["runtime"],
+        "installed_host_version": meta["host"], "installed_proxy": PROXY,
+        "recovery_pending": phase != "staged", "problems": problems,
+        "files": len(record.get("hashes", {})), "rendering_verified": False,
+        "removal": "Use --bridge-remove (or the launcher) to restore the game and scoped prefix files.",
+    }
+
+
+def workspace_for(cache: Path, host: str, runtime: str, runner: Path,
+                  *, executable: Path | None = None, model: Path | None = None,
+                  compiler: Path | None = None) -> Path:
+    # Path identities choose a cache slot. verify_prepared also checks bytes and
+    # runner identity. Explicit source overrides must not select a default slot.
+    inputs = [host, runtime, str(runner), *(str(p.resolve()) if p else "" for p in (model, compiler))]
+    if model is not None or compiler is not None:
+        inputs.extend(check.digest(p) for p in (model, compiler) if p is not None)
+    key = hashlib.sha256(json.dumps(inputs, ensure_ascii=False).encode()).hexdigest()[:24]
+    return cache / "neuralhub-game" / key
+
+
+def prepared(cache: Path, host: str, runtime: str, *, exe: Path | None,
+             proton: Path | None = None, appid: str | None = None,
+             model: Path | None = None, compiler: Path | None = None) -> bool:
+    if exe is None:
+        return False
+    try:
+        from neuralhub_prepare import verify_prepared
+        ctx = neuralhub_steam.resolve(exe, proton=proton, appid=appid)
+        path = workspace_for(cache, host, runtime, ctx.proton, model=model, compiler=compiler)
+        verify_prepared(path, host, runtime, proton=ctx.proton, model=model)
+        return True
+    except (OSError, ValueError, RuntimeError):
+        return False
+
+
+def prepare(cache: Path, ctx: neuralhub_steam.SteamGame, host: str, runtime: str,
+            *, compiler: Path | None = None, model: Path | None = None,
+            approved: bool) -> dict:
+    if not approved:
+        raise ValueError("NeuralHub preparation requires approval for official vendor code in a private Proton prefix.")
+    from neuralhub_prepare import prepare as prepare_assets, verify_prepared
+    location = workspace_for(cache, host, runtime, ctx.proton, compiler=compiler, model=model)
+    root = location.parent
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if root.is_symlink():
+        raise ValueError(f"Redirected NeuralHub preparation cache: {root}")
+    with lifecycle.lock(root):
+        if location.is_symlink() or (location.exists() and not location.is_dir()):
+            raise ValueError(f"Unsafe NeuralHub cache entry: {location}")
+        if location.is_dir():
+            try:
+                return {**verify_prepared(location, host, runtime, proton=ctx.proton, model=model),
+                        "workspace": str(location)}
+            except (OSError, ValueError, RuntimeError) as error:
+                progress(f"Rebuilding failed or changed NeuralHub cache entry: {error}")
+        progress(f"Preparing verified AMDNR {host} / Daniel {runtime} assets…")
+        with tempfile.TemporaryDirectory(prefix="prepare-", dir=root) as work:
+            candidate = Path(work) / "workspace"
+            prepare_assets(host, runtime, candidate, proton=ctx.proton, executable=ctx.executable,
+                           model=model, compiler=compiler, archive_cache=root.parent / "neuralhub-assets",
+                           approved=approved)
+            verify_prepared(candidate, host, runtime, proton=ctx.proton, model=model)
+            if location.exists():
+                # Keep any changed cache bytes; existing game receipts never
+                # rely on them for uninstallation or prefix recovery.
+                recovery = Path(tempfile.mkdtemp(prefix="retired-", dir=root)).resolve()
+                if location.resolve().parent != root.resolve():
+                    raise ValueError(f"Redirected cache entry: {location}")
+                location.rename(recovery / location.name)
+            candidate.rename(location)
+            cabinet.sync_dir(root)
+        return {**verify_prepared(location, host, runtime, proton=ctx.proton, model=model),
+                "workspace": str(location)}
+
+
+class GameLifecycle(lifecycle.Lifecycle):
+    def __init__(self, ctx, reg, payload=None, hashes=None, sources=None, metadata=None):
+        self.ctx = ctx
+        super().__init__(ctx.executable.parent, reg, payload, hashes, sources,
+                         {"wrapper": str(ctx.executable.parent / "amdnr-linux/run.sh")},
+                         metadata=metadata)
+
+    def guard(self):
+        self.ctx.guard()
+        super().guard()
+
+
+@contextmanager
+def _transaction(ctx, **inputs):
+    with tempfile.TemporaryDirectory(prefix="amdnr-neuralhub-registry-") as temp:
+        reg = live.ExistingRegistry(ctx.proton, Path(temp), ctx.executable, ctx.prefix, ctx.appid,
+                                    ctx.guard, steam_client=ctx.client)
+        yield GameLifecycle(ctx, reg, **inputs)
+
+
+def _copy_payload(source: Path, target: Path, hashes: dict) -> None:
+    for name, digest in hashes.items():
+        src = check.checked(source, name, digest)
+        dst = target / name
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        # The lifecycle builds an isolated staging copy before deployment; that
+        # copy, not this short-lived assembly, shares no inodes with the cache.
+        try:
+            dst.hardlink_to(src)
+        except OSError:
+            shutil.copy2(src, dst)
+
+
+def install(ctx, host: str, runtime: str, assets: dict) -> dict:
+    from tools.neuralhub09_installed_wrapper import stage, verify_installed
+    from amdnr_launcher import _component_records
+
+    record = active(ctx.executable)
+    if record:
+        raise ValueError("Use Repair/Change Runtime, or recover the active NeuralHub transaction first.")
+    bundle = Path(assets["linux_bundle"])
+    src = Path(assets["payload"])
+    hashes = dict(assets["hashes"])
+    sources = cabinet.sources_for(bundle)
+    meta = {"manager": "avalonia-neuralhub", "host": host, "runtime": runtime,
+            "appid": ctx.appid, "executable": str(ctx.executable), "proton": str(ctx.proton),
+            "steam_client": str(ctx.client), "workspace": assets["workspace"]}
+    with tempfile.TemporaryDirectory(prefix="amdnr-neuralhub-payload-") as temp:
+        payload = Path(temp)
+        _copy_payload(src, payload, hashes)
+        wrapper_files = stage(payload, executable=ctx.executable, proton=ctx.proton,
+                              prefix=ctx.prefix, bundle=bundle, proxy=PROXY)
+        if hashes.keys() & wrapper_files.keys():
+            raise ValueError("NeuralHub host payload overlaps the compatibility wrapper.")
+        hashes.update(wrapper_files)
+        owned_addons = {str(name).casefold() for item in _component_records(ctx.executable).values()
+                        if isinstance(item, dict) for name in (*item.get("files", {}), *item.get("replaced", {}))}
+        overlap = sorted(name for name in hashes if name.casefold() in owned_addons)
+        if overlap:
+            raise ValueError("NeuralHub files overlap separately managed add-ons: " + ", ".join(overlap[:8]))
+        progress("Installing verified NeuralHub runtime, HIP7 pair and scoped Cabinet compatibility…")
+        with _transaction(ctx, payload=payload, hashes=hashes, sources=sources, metadata=meta) as tx:
+            try:
+                tx.install()
+                verify_installed(ctx.executable.parent)
+            except Exception as error:
+                try:
+                    if tx.status():
+                        tx.restore()
+                except Exception as recovery_error:
+                    raise ValueError(f"NeuralHub installation stopped: {error}. Automatic recovery stopped: "
+                                     f"{recovery_error}. Keep the journals and run managed recovery.") from error
+                raise
+    wrapper = ctx.executable.parent / "amdnr-linux/run.sh"
+    return {"installed": True, "selected_runtime": runtime, "host_version": host,
+            "installed_proxy": PROXY, "exe": str(ctx.executable), "steam_modified": False,
+            "launch_option_preview": f'"{wrapper}" %command%', "rendering_verified": False,
+            "warning": "Compatibility files installed. Launch via Steam to verify model initialization and rendering."}
+
+
+def installed_context(exe: Path, record: dict):
+    meta = record["metadata"]
+    ctx = neuralhub_steam.resolve(exe, appid=meta["appid"], proton=Path(meta["proton"]),
+                                client=Path(meta["steam_client"]))
+    if str(ctx.prefix) != record.get("prefix"):
+        raise ValueError("The original NeuralHub Steam prefix no longer resolves. Keep the recovery journals.")
+    return ctx
+
+
+def restore(exe: Path) -> dict:
+    record = state(exe)
+    if not record or record.get("phase") == "restored":
+        raise ValueError("No managed NeuralHub install to restore.")
+    ctx = installed_context(exe, record)
+    progress("Restoring NeuralHub-managed game files and scoped Proton settings…")
+    with _transaction(ctx) as tx:
+        restored = tx.restore(preserve_replaced_configs=True)
+    return {"removed": True, "steam_modified": False,
+            "preserved_configs": restored.get("preserved_configs", {}),
+            "warning": "Steam launch options were not changed."}

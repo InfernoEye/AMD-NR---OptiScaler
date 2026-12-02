@@ -1,0 +1,184 @@
+"""Read-only activation tests using a disposable game, Wine prefix and runner."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from tools import neuralhub09_installed_wrapper as wrapper
+from tools import neuralhub09_launch_options as launch
+from tools import neuralhub09_wrapper_runtime as runtime
+
+
+class InstalledWrapperTests(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory(prefix="amdnr-activation-")
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name).resolve()
+        self.game = self.root / "Game with spaces"
+        self.game.mkdir()
+        self.exe = self.game / "Example Game.exe"
+        self.exe.write_bytes(b"game")
+        self.prefix = self.root / "compatdata" / "123" / "pfx"
+        self.system = self.prefix / "drive_c/windows/system32"
+        self.system.mkdir(parents=True)
+        self.registry = self.prefix / "user.reg"
+        self.scoped = '[Software\\\\Wine\\\\AppDefaults\\\\Example Game.exe\\\\DllOverrides] 123\n'
+        self.registry.write_text('WINE REGISTRY Version 2\n' + self.scoped + '"cabinet"="native,builtin"\n')
+        self.proton = self.root / "Test Proton" / "proton"
+        self.proton.parent.mkdir()
+        self.proton.write_text('#!/usr/bin/env python3\nimport json, os, sys\n'
+                               'print(json.dumps({"argv": sys.argv[1:], "env": dict(os.environ)}))\n')
+        self.proton.chmod(0o755)
+        self.scratch = self.root / "staged"
+        self.scratch.mkdir()
+        for name in ("version.dll", "d3d12.dll", "d3d12core.dll"):
+            (self.scratch / name).write_bytes(name.encode())
+        self.bundle = self.root / "bundle"
+        self.inventory = {}
+        for name in launch.REQUIRED | {"hip/native-libs/libaux.so.1", "cabinet/native-libs/libwim.so.15"}:
+            path = self.bundle / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"stub:" + path.name.encode())
+            self.inventory[name] = runtime.digest(path)
+        self.receipt = self.bundle / "linux-compatibility.json"
+        self.receipt.write_text(json.dumps({"status": "compatibility_bundle_prepared",
+                                            "proton": str(self.proton), "files": self.inventory}))
+        self.original_cabinet = self.proton.parent / "files/lib/wine/x86_64-windows/cabinet.dll"
+        self.original_cabinet.parent.mkdir(parents=True)
+        shutil.copyfile(self.bundle / "cabinet/cabinet_original.dll", self.original_cabinet)
+        with patch.object(launch.cabinet, "ORIGINAL_SHA", runtime.digest(self.original_cabinet)):
+            self.hashes = wrapper.stage(self.scratch, executable=self.exe, prefix=self.prefix,
+                                        proton=self.proton, bundle=self.bundle, proxy="version.dll")
+        shutil.copytree(self.scratch, self.game, dirs_exist_ok=True)
+        for name in runtime.PREFIX_CABINET:
+            shutil.copyfile(self.bundle / "cabinet" / name, self.system / name)
+        self.installed = self.game / wrapper.WRAPPER
+
+    def test_staged_paths_and_hashes_match_verified_game(self):
+        self.assertEqual(set(self.hashes), {runtime.HIP_DLL} | {p.relative_to(self.game).as_posix()
+                                          for p in self.installed.rglob("*") if p.is_file()})
+        self.assertEqual((self.game / runtime.HIP_DLL).read_bytes(),
+                         (self.installed / runtime.HIP_PE).read_bytes())
+        for name, sha in self.hashes.items():
+            self.assertEqual(runtime.digest(self.game / name), sha)
+        record = wrapper.verify_installed(self.game)
+        self.assertEqual(record["executable"], str(self.exe))
+        self.assertFalse((self.installed / "cabinet/cabinet.dll").exists())
+        self.assertFalse((self.game / "cabinet.dll").exists())
+        self.assertTrue(os.access(self.installed / "run.sh", os.X_OK))
+
+    def test_actual_installed_wrapper_exec_preserves_arguments_and_environment(self):
+        original = {'PATH': os.defpath, 'STEAM_COMPAT_DATA_PATH': str(self.prefix.parent),
+                    'WINEDLLOVERRIDES': 'MSVCP140,*ddraw=n,b;dxgi=n',
+                    'WINEDLLPATH': '/user/Wine path', 'LD_LIBRARY_PATH': '/user/library',
+                    'LD_PRELOAD': 'libm.so.6', 'VKD3D_DISABLE_EXTENSIONS': 'VK_EXT_mesh_shader'}
+        args = ['waitforexitandrun', str(self.exe), '--label=two  spaces', '', 'x;$not_a_command', str(self.proton)]
+        process = subprocess.run([str(self.installed / 'run.sh'), '/usr/bin/env', str(self.proton), *args],
+                                 env=original, capture_output=True, text=True, timeout=15, check=True)
+        result = json.loads(process.stdout)
+        self.assertEqual(result['argv'], args)
+        env = result['env']
+        for name in ('STEAM_COMPAT_DATA_PATH', 'VKD3D_DISABLE_EXTENSIONS'):
+            self.assertEqual(env[name], original[name])
+        self.assertEqual(env['AMDNR_HIP_LIBRARY'], str(self.installed / runtime.HIP))
+        self.assertEqual(env['LD_PRELOAD'], 'libamdnr_signal_guard.so:libm.so.6')
+        self.assertEqual(env['LD_LIBRARY_PATH'].split(':'), [str(self.installed / p) for p in (
+            'hip/native-libs', 'hip/x86_64-unix', 'cabinet/native-libs')] + ['/user/library'])
+        self.assertEqual(env['WINEDLLPATH'].split(':'), [str(self.installed / 'hip'),
+                                                        str(self.installed / 'cabinet'), '/user/Wine path'])
+        overrides = env['WINEDLLOVERRIDES'].split(';')
+        self.assertEqual(overrides[:2], original['WINEDLLOVERRIDES'].split(';'))
+        self.assertIn('amdhip64_7=b,n', overrides)
+        self.assertIn('version=n,b', overrides)
+        self.assertIn('cabinet_original=n,b', overrides)
+        self.assertIn('amdnr_lzms=b,n', overrides)
+        self.assertFalse(any(o.startswith('cabinet=') for o in overrides))
+        self.assertEqual(runtime.launch_environment(self.game, env, 'version.dll'), env)
+
+    def test_conflicting_existing_environment_is_not_overwritten(self):
+        for original in ({'AMDNR_HIP_LIBRARY': '/other/hip.so'},
+                         {'LD_PRELOAD': '/other/libamdnr_signal_guard.so:libm.so.6'},
+                         {'WINEDLLOVERRIDES': 'dxgi=b;msvcp140=n,b'},
+                         {'WINEDLLOVERRIDES': 'Cabinet.DLL=n,b'},
+                         {'WINEDLLOVERRIDES': 'foo,*AMDHIP64_7.DLL=n,b'}):
+            with self.subTest(original=original):
+                before = original.copy()
+                with self.assertRaises(ValueError):
+                    runtime.launch_environment(self.game, original, 'version.dll')
+                self.assertEqual(original, before)
+
+    def test_wrong_steam_runner_prefix_or_target_are_blocked(self):
+        record = wrapper.verify_installed(self.game)
+        env = {'STEAM_COMPAT_DATA_PATH': str(self.prefix.parent)}
+        cmd = [str(self.proton), 'waitforexitandrun', str(self.exe)]
+        other = self.game / 'Other.exe'
+        other.write_bytes(b'other')
+        other_pfx = self.root / 'alternate/pfx'
+        other_pfx.mkdir(parents=True)
+        for argv, environment, want in (
+            (cmd, {}, 'Use this wrapper in Steam'),
+            (cmd, {'STEAM_COMPAT_DATA_PATH': str(other_pfx.parent)}, 'different Proton prefix'),
+            (cmd, {**env, 'WINEPREFIX': str(other_pfx)}, 'different Proton prefix'),
+            (['proton', *cmd[1:]], env, 'verified Proton runner'),
+            ([str(self.root / 'other/proton'), *cmd], env, 'verified Proton runner'),
+            ([cmd[0], 'getnativepath', cmd[2]], env, 'Unsupported Proton invocation'),
+            ([*cmd[:2], str(other)], env, 'different game executable'),
+        ):
+            with self.subTest(argv=argv, env=environment):
+                with self.assertRaisesRegex(ValueError, want):
+                    runtime.check_command(argv, environment, record)
+
+    def test_tampering_with_bridge_cabinet_game_or_runner_blocks_activation(self):
+        for path in (self.installed / runtime.HIP, self.installed / 'hip/x86_64-unix/amdhip64_7.so',
+                     self.installed / 'cabinet/x86_64-unix/amdnr_lzms.so', self.game / 'version.dll',
+                     self.system / 'amdnr_lzms.dll', self.proton, self.original_cabinet,
+                     self.installed / 'launch.py'):
+            with self.subTest(path=path):
+                original = path.read_bytes()
+                path.write_bytes(b'modified')
+                with self.assertRaisesRegex(ValueError, 'Changed activation file'):
+                    wrapper.verify_installed(self.game)
+                path.write_bytes(original)
+
+    def test_untracked_loader_file_and_missing_scope_block_activation(self):
+        unknown = self.installed / 'hip/x86_64-windows/foreign.dll'
+        unknown.write_bytes(b'other')
+        with self.assertRaisesRegex(ValueError, 'untracked game-local'):
+            wrapper.verify_installed(self.game)
+        unknown.unlink()
+        for text, reason in (
+            (self.scoped.replace('Example Game', 'Other Game') + '"cabinet"="native,builtin"\n',
+             'executable-scoped Cabinet'),
+            (self.scoped + '"cabinet"="builtin"\n', 'executable-scoped Cabinet'),
+            (self.scoped + '"cabinet"="native,builtin"\n' + self.scoped, 'Duplicate Cabinet'),
+            (self.scoped + '"cabinet"="native,builtin"\n[Software\\\\Wine\\\\DllOverrides] 123\n'
+                           '"*cabinet.dll"="native,builtin"\n', 'Global Cabinet'),
+        ):
+            self.registry.write_text(text)
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
+                wrapper.verify_installed(self.game)
+
+    def test_unrelated_prefix_hip_copy_blocks_launch_without_being_changed(self):
+        previous = self.system / 'AMDHIP64_7.DLL'
+        previous.write_bytes(b'other HIP')
+        with self.assertRaisesRegex(ValueError, 'Changed activation file'):
+            wrapper.verify_installed(self.game)
+        self.assertEqual(previous.read_bytes(), b'other HIP')
+
+    def test_bad_inventory_value_cannot_skip_hash_verification(self):
+        receipt = self.installed / runtime.RECEIPT
+        record = json.loads(receipt.read_text())
+        record['files'][runtime.HIP] = None
+        receipt.write_text(json.dumps(record))
+        with self.assertRaisesRegex(ValueError, 'Invalid NeuralHub activation inventory'):
+            wrapper.verify_installed(self.game)
+
+
+if __name__ == '__main__':
+    unittest.main()
