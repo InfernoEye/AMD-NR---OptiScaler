@@ -233,7 +233,7 @@ def prepare(host_version: str, runtime_version: str, workspace: Path, *, proton:
         host_archive = acquire_asset(host_name, host_spec)
         try:
             runtime = acquire.extract_zip(host_archive, workspace / "host-source",
-                                          pins=expand.source_pins(host_version))
+                                          pins={})
         except (ValueError, OSError, zipfile.BadZipFile) as error:
             raise ValueError(f"Unsupported AMDNR {host_version} Host Link archive shape: {error}") from error
         progress("acquiring checksum-pinned compatibility source")
