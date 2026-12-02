@@ -2536,6 +2536,12 @@ public sealed class MainWindow : Window
                         supported.Add(new ReleaseEntry(component.Tag ?? "",
                             component.Asset, component.Asset, 0, false));
                 }
+                // A setup/repair refresh must not discard choices the user
+                // checked but has not applied yet.
+                var pendingAddons = selectedAddons.Where(x =>
+                    (x.Option.IsChecked == true) != installedAddons.ContainsKey(x.Release.Asset))
+                    .ToDictionary(x => x.Release.Asset, x => x.Option.IsChecked == true,
+                                  StringComparer.OrdinalIgnoreCase);
                 installedAddons.Clear();
                 foreach (var component in installed)
                     installedAddons[component.Asset] = component;
@@ -2552,7 +2558,9 @@ public sealed class MainWindow : Window
                     var toggle = new CheckBox
                     {
                         Content = release.Name + (existing ? " (installed)" : ""),
-                        Foreground = ForegroundBrush, IsChecked = existing,
+                        Foreground = ForegroundBrush,
+                        IsChecked = pendingAddons.TryGetValue(release.Asset, out var pendingChoice)
+                            ? pendingChoice : existing,
                     };
                     toggle.IsCheckedChanged += (_, _) => Buttons();
                     extraAddonOptions.Children.Add(toggle);
