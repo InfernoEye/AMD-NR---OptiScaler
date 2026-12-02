@@ -90,6 +90,48 @@ class SteamUserLaunchTests(unittest.TestCase):
                 self.assertIsNone(launch.preview_launch_options(original, "dxgi.dll")["preview"])
         self.assertIsNone(launch.preview_launch_options("", "OptiScaler.asi")["preview"])
 
+    def legacy_neuralhub_options(self):
+        return ('PROTON_LOG=1 PROTON_LOG_DIR="$HOME" WINEDEBUG=-all,+loaddll '
+                'AMDNR_HIP_TRACE=0 AMD_LOG_LEVEL=0 '
+                'LD_PRELOAD="$HOME/.cache/amdnr-linux/neuralhub-game-bridge-v2/x86_64-unix/libamdnr_signal_guard.so" '
+                'AMDNR_HIP_LIBRARY="$HOME/.cache/amdnr-linux/neuralhub-game-bridge-v2/native-libs/libamdhip64.so.7" '
+                'WINEDLLPATH="$HOME/.cache/amdnr-linux/neuralhub-game-bridge-v2:$HOME/.cache/amdnr-linux/neuralhub-lzms-dev/cabinet-proxy-v1" '
+                'WINEDLLOVERRIDES="amdhip64_7=b,n;dxgi=n;version,d3d12,d3d12core=n,b;cabinet_original=n,b;amdnr_lzms=b,n" %command%')
+
+    def test_legacy_neuralhub_recipe_migrates_and_is_idempotent(self):
+        wrapper = "/game/amdnr-linux/run.sh"
+        result = launch.preview_bridge_launch(self.legacy_neuralhub_options(), wrapper)
+        self.assertEqual(result["compose_status"], "ready")
+        self.assertEqual(len(result["removed"]), 8)
+        self.assertIn('PROTON_LOG_DIR="$HOME"', result["preview"])
+        self.assertIn("WINEDEBUG=-all,+loaddll", result["preview"])
+        for obsolete in ("LD_PRELOAD=", "AMDNR_HIP_LIBRARY=", "WINEDLLPATH=", "WINEDLLOVERRIDES="):
+            self.assertNotIn(obsolete, result["preview"])
+        again = launch.preview_bridge_launch(result["preview"], wrapper)
+        self.assertEqual(again["compose_status"], "already_configured")
+        self.assertEqual(again["preview"], result["preview"])
+
+    def test_legacy_neuralhub_recipe_preserves_unrelated_override_and_arguments(self):
+        original = self.legacy_neuralhub_options().replace(
+            'amdnr_lzms=b,n"', 'amdnr_lzms=b,n;msvcp140=n,b"') + " -novid"
+        result = launch.preview_bridge_launch("MANGOHUD=1 " + original, "/game/amdnr-linux/run.sh")
+        self.assertEqual(result["compose_status"], "ready")
+        self.assertIn('WINEDLLOVERRIDES="msvcp140=n,b"', result["preview"])
+        self.assertIn("MANGOHUD=1", result["preview"])
+        self.assertTrue(result["preview"].endswith("%command% -novid"))
+
+    def test_partial_or_modified_neuralhub_recipe_is_not_removed(self):
+        for original in (
+            self.legacy_neuralhub_options().replace("dxgi=n;", "dxgi=n,b;"),
+            self.legacy_neuralhub_options().replace("libamdnr_signal_guard.so", "other.so"),
+            self.legacy_neuralhub_options().replace('LD_PRELOAD="', 'LD_PRELOAD="/other.so:'),
+        ):
+            with self.subTest(original=original):
+                result = launch.preview_bridge_launch(original, "/game/amdnr-linux/run.sh")
+                self.assertEqual(result["compose_status"], "needs_review")
+                self.assertIsNone(result["preview"])
+                self.assertEqual(result["removed"], [])
+
     def test_bridge_preview_preserves_wrappers_and_game_arguments(self):
         existing = 'MANGOHUD=1 gamemoderun %command% -novid'
         outcome = launch.preview_bridge_launch(existing, '/mnt/Games/My Game/amdnr-linux/run.sh')
