@@ -85,6 +85,23 @@ class OfficialProvisionTests(unittest.TestCase):
             self.assertTrue(provision.prepare_import_drive(self.cache, self.workspace)["import_ready"])
         self.assertEqual((self.live/"version.dll").read_bytes(), b"existing AMDNR")
 
+    def test_import_drive_reuses_previous_prepared_payload_model(self):
+        nr = provision.prep.nr
+        previous = self.cache / "neuralhub-game" / "old-preparation"
+        data = b"MZ" + b"owned NR fixture" * 40
+        digest = hashlib.sha256(data).hexdigest()
+        source = previous / provision.prep.PAYLOAD / "files" / provision.prep.check.PRIVATE / "data" / ("nr-" + digest + ".dll")
+        source.parent.mkdir(parents=True)
+        source.write_bytes(data)
+        provision.files.atomic_json(previous / provision.prep.RECEIPT, {
+            "schema": 2, "status": "prepared", "host_version": self.host,
+            "runtime_version": self.runtime, "model": {"sha256": digest, "file_version": "310.9.16.0"}})
+        with patch.object(nr, "inspect_pe", return_value={"architecture": "x86_64", "file_version": "310.9.16.0"}), patch.object(nr, "find_in_installed_steam_games", side_effect=AssertionError("previous model should be reused")):
+            result = provision.prepare_import_drive(self.cache, self.workspace)
+            self.assertTrue(result["import_ready"])
+            self.assertEqual((self.workspace/provision.IMPORT/nr.MODEL_NAME).read_bytes(), data)
+        self.assertEqual(source.read_bytes(), data)
+
     def test_import_drive_without_owned_model_remains_empty(self):
         result = provision.prepare_import_drive(self.cache, self.workspace)
         self.assertFalse(result["import_ready"])
