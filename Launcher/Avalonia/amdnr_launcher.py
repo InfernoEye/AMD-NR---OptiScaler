@@ -2865,6 +2865,8 @@ def main() -> int:
                         help="Acknowledge Wine is not a security sandbox and vendor code can access host files")
     parser.add_argument("--neuralhub-lab-manager", action="store_true",
                         help="Run the real official NeuralHub GUI in the isolated Proton lab to import owned models; requires vendor execution approvals")
+    parser.add_argument("--neuralhub-auto-wine-bundle", action="store_true",
+                        help="Prepare or verify a local manager compatibility bundle with explicit vendor approval")
     parser.add_argument("--neuralhub-wine-bundle", type=Path, metavar="DIR",
                         help="Use a locally built verified Wine Cabinet/LZMS compatibility bundle.")
     parser.add_argument("--neuralhub-native-cabinet", type=Path, metavar="DLL",
@@ -2991,6 +2993,7 @@ def main() -> int:
                     acknowledge_host_access=args.neuralhub_acknowledge_host_access,
                     native_cabinet=args.neuralhub_native_cabinet,
                     wine_bundle=args.neuralhub_wine_bundle,
+                    auto_wine_bundle=args.neuralhub_auto_wine_bundle,
                     force_x11=args.neuralhub_manager_x11,
                     fresh_webview_profile=args.neuralhub_fresh_webview_profile,
                     software_webview=args.neuralhub_webview_software,
