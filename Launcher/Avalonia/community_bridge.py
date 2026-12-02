@@ -1678,7 +1678,10 @@ def _force_remove_all(exe: Path) -> dict:
             sync_dir(target)
         except (OSError, ValueError) as error:
             issues.append("Switch journal: " + str(error))
+    legacy_preserved = next((outcome["preserved_bridge"] for outcome in outcomes
+                             if "preserved_bridge" in outcome), None)
     return {"removed": not issues, "forced": True, "partial": bool(issues),
+            "preserved_bridge": legacy_preserved,
             "issues": issues, "components_removed": components,
             "outcomes": outcomes, "fallback": fallback,
             "prefix_recovery_required": prefix_review, "abandoned_switch": saved_switch,
