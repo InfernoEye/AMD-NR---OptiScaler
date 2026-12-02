@@ -163,10 +163,60 @@ def discover_host_specs(*, opener=None) -> dict:
     return found
 
 
+def load_discovered_hosts() -> None:
+    """Load bounded, strictly validated release metadata for offline rollback."""
+    path = cache_dir() / "discovered-hosts.json"
+    if not path.exists():
+        return
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > 1024 * 1024:
+        raise ValueError("Unsafe discovered host metadata cache.")
+    records = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(records, dict):
+        raise ValueError("Invalid discovered host metadata cache.")
+    for host, spec in records.items():
+        if host in HOST_SPECS:
+            continue
+        if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){4}", host) or not isinstance(spec, dict):
+            raise ValueError("Invalid cached host profile.")
+        runtime = spec.get("lmxxf")
+        if (not isinstance(runtime, list) or len(runtime) != 2 or
+                not all(isinstance(x, str) for x in runtime) or
+                not re.fullmatch(r"[0-9]+(?:\.[0-9]+){2,4}", runtime[0]) or
+                not re.fullmatch(r"[0-9a-f]{64}", runtime[1]) or
+                not isinstance(spec.get("sha256"), str) or
+                not re.fullmatch(r"[0-9a-f]{64}", spec["sha256"]) or
+                any(type(spec.get(k)) is not int or not 0 < spec[k] <= 1024**3
+                    for k in ("size", "lmxxf_size"))):
+            raise ValueError("Invalid cached host archive metadata.")
+        HOST_SPECS[host] = {"sha256": spec["sha256"], "size": spec["size"],
+                            "lmxxf": tuple(runtime), "lmxxf_size": spec["lmxxf_size"],
+                            "daniel": (), "status": "upstream_discovered"}
+
+
 def refresh_host_specs() -> dict:
-    """Refresh official metadata in this CLI process, without replacing reviewed pins."""
+    """Retain the first observed digest for each host to preserve rollback identity."""
+    load_discovered_hosts()
     discovered = discover_host_specs()
+    if not discovered:
+        return discovered
     HOST_SPECS.update(discovered)
+    records = {host: spec for host, spec in HOST_SPECS.items()
+               if spec.get("status") == "upstream_discovered"}
+    directory = cache_dir()
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / "discovered-hosts.json"
+    if path.is_symlink():
+        raise ValueError("Redirected host metadata cache.")
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=directory,
+                                         delete=False) as stream:
+            temporary = Path(stream.name)
+            json.dump(records, stream, sort_keys=True)
+        temporary.replace(path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
     return discovered
 
 
