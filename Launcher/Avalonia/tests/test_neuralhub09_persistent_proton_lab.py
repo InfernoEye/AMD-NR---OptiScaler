@@ -34,6 +34,52 @@ class PersistentNeuralHubLabTests(unittest.TestCase):
         self.addCleanup(self.sha_patch.stop)
         self.size_patch = patch.object(lab, "prepare", wraps=lab.prepare)
 
+    def test_import_drive_survives_proton_startup(self):
+        workspace = self.home / "vendor"
+        root = workspace / lab.LAB_NAME
+        folder = workspace / "model-import"
+        folder.mkdir(parents=True)
+        (folder / "nvngx_dlssnr.dll").write_bytes(b"fixture")
+        dos = root / "compatdata/pfx/dosdevices"
+        dos.mkdir(parents=True)
+        drive = dos / "s:"
+        drive.symlink_to(folder)
+        env = lab._isolated_environment(root)
+        self.assertNotIn("PROTON_SET_GAME_DRIVE", env)
+        lab.configure_import_drive(env, root, folder)
+
+        def proton_start(command, child_env, child_root, log, timeout):
+            # Emulate Proton's setup_game_dir_drive, including deleting
+            # the manually created drive before the Windows command runs.
+            drive.unlink(missing_ok=True)
+            if child_env.get("PROTON_SET_GAME_DRIVE") == "1":
+                library = child_env["STEAM_COMPAT_LIBRARY_PATHS"]
+                if library in child_env["STEAM_COMPAT_INSTALL_PATH"]:
+                    drive.symlink_to(library)
+            self.assertEqual(command[:5], [str(self.proton), "run", "cmd.exe", "/d", "/c"])
+            self.assertIn(r"S:\nvngx_dlssnr.dll", command[5])
+            self.assertEqual(child_root, root)
+            ok = (drive / "nvngx_dlssnr.dll").is_file()
+            return {"status": "exited", "returncode": 0 if ok else 1,
+                    "output_tail": "AMDNR_IMPORT_DRIVE_READY" if ok else "",
+                    "log": str(root / log)}
+
+        with patch.object(lab, "_run_logged", side_effect=proton_start):
+            lab.verify_import_drive(self.proton, env, root, folder)
+            self.assertEqual(drive.resolve(), folder)
+            # Merely creating S: without the environment is not sufficient.
+            env.pop("PROTON_SET_GAME_DRIVE")
+            with self.assertRaisesRegex(ValueError, "did not expose"):
+                lab.verify_import_drive(self.proton, env, root, folder)
+            self.assertFalse(drive.exists())
+
+    def test_import_drive_rejects_unrelated_folder(self):
+        workspace = self.home / "vendor"
+        root = workspace / lab.LAB_NAME
+        workspace.mkdir()
+        with self.assertRaisesRegex(ValueError, "Invalid private"):
+            lab.configure_import_drive({}, root, self.home)
+
     def test_manager_bundle_builds_once_and_verifies_on_reuse(self):
         from tools import neuralhub09_linux_prepare as linux
         from tools import neuralhub09_launch_options as launch
