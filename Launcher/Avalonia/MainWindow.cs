@@ -3345,9 +3345,7 @@ public sealed class MainWindow : Window
                     "Approve original NeuralHub execution and Wine host-file access above first.";
                 return;
             }
-            // This is the combination that displayed the genuine Tauri/WebView2 UI
-            // and allowed the publisher's NR DLL import on Linux: owned cabinet.dll
-            // plus Wine's X11/XWayland presentation. Do not silently drop either.
+            // Keep the hardware-tested X11/WebView2 presentation settings.
             if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DISPLAY")))
             {
                 neuralHubSourceStatus.IsVisible = true;
@@ -3355,20 +3353,11 @@ public sealed class MainWindow : Window
                     "NeuralHub's verified Linux UI path needs an X11/XWayland DISPLAY.";
                 return;
             }
-            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            var usualCabinet = Path.Combine(home, "Pobrane", "cabinet.dll");
-            var cabinet = File.Exists(usualCabinet)
-                ? usualCabinet
-                : await PickFileAsync(
-                    "Select your own x64 Windows cabinet.dll (required for NeuralHub 0.9)",
-                    new FilePickerFileType("Windows cabinet.dll")
-                    { Patterns = new[] { "cabinet.dll" } });
-            if (string.IsNullOrWhiteSpace(cabinet)) return;
             busy = true;
             neuralHubRunManager.IsEnabled = false;
             neuralHubSourceStatus.IsVisible = true;
             neuralHubSourceStatus.Text =
-                "Opening NeuralHub 0.9 through Proton/X11 with the verified WebView2 " +
+                "Preparing local Wine compatibility and opening NeuralHub 0.9 through Proton/X11 with the WebView2 " +
                 "disable-GPU switch and a fresh browser profile (no backup). " +
                 "Imported NR model and index remain untouched.";
             try
@@ -3376,7 +3365,7 @@ public sealed class MainWindow : Window
                 var (exit, raw) = await _backend.RunAsync(new[]
                 {
                     "--neuralhub-lab-manager",
-                    "--neuralhub-native-cabinet", cabinet,
+                    "--neuralhub-auto-wine-bundle",
                     "--neuralhub-manager-x11",
                     "--neuralhub-fresh-webview-profile",
                     "--neuralhub-host-webview-disable-gpu",
@@ -3388,7 +3377,7 @@ public sealed class MainWindow : Window
                 // combines that with JSON stdout. Do not parse the combined stream
                 // as one JSON document after closing the vendor window.
                 neuralHubQuickStatus.Text =
-                    "NEURALHUB OPENED  /  model ready; actual in-game rendering still unverified.";
+                    "MANAGER SESSION FINISHED  /  verify model readiness separately.";
                 neuralHubSourceStatus.Text =
                     "NeuralHub 0.9 manager session finished. The original model files " +
                     "remain in the isolated NeuralHub/data store. No game installation " +
