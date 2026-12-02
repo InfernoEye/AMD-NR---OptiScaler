@@ -11,6 +11,43 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools import neuralhub09_managed_lifecycle as managed
 
 
+class CabinetExportsTests(unittest.TestCase):
+    def test_selected_cabinet_ordinals_and_extra_exports_are_preserved(self):
+        import struct
+        from tools.neuralhub_lzms import build_cabinet_proxy as proxy
+        data = bytearray(4096)
+        def put(off, fmt, *values):
+            struct.pack_into("<"+fmt, data, off, *values)
+        data[:2] = b"MZ"
+        put(60, "I", 128)
+        data[128:132] = b"PE\\0\\0"
+        put(132, "HH", 0x8664, 1)
+        put(148, "H", 240)
+        opt = 152
+        put(opt, "H", 0x20b)
+        put(opt+112, "II", 0x1000, 0x300)
+        put(opt+240+8, "IIII", 2048, 0x1000, 2048, 512)
+        # One sparse table beginning at ordinal 38, including a collision at
+        # the historical preferred ordinal 40 and an existing Decompress.
+        names = {38: "FCICreate", 39: "FDICreate", 40: "FDICopy",
+                 42: "ExtraExport", 44: "Decompress"}
+        put(512+16, "IIIIII", 38, 7, len(names), 0x1040, 0x1080, 0x10c0)
+        for i, (ordinal, name) in enumerate(names.items()):
+            put(512+0x40+(ordinal-38)*4, "I", 0x1400)
+            put(512+0x80+i*4, "I", 0x1100+i*32)
+            put(512+0xc0+i*2, "H", ordinal-38)
+            raw = name.encode()+b"\\0"
+            pos = 512+0x100+i*32
+            data[pos:pos+len(raw)] = raw
+        self.assertEqual(proxy.export_table(bytes(data)), names)
+        lines = proxy.forwarding_lines(names)
+        self.assertIn("    ExtraExport=cabinet_original.ExtraExport @42", lines)
+        self.assertIn("    Decompress=amdnr_lzms.Decompress @44", lines)
+        self.assertIn("    CreateDecompressor=amdnr_lzms.CreateDecompressor @41", lines)
+        self.assertIn("    CloseDecompressor=amdnr_lzms.CloseDecompressor @45", lines)
+        self.assertIn("    FDICopy=cabinet_original.FDICopy @40", lines)
+
+
 class FakeRegistry:
     def __init__(self, pfx):
         self.key = managed.registry.key_for("fixture.exe")
