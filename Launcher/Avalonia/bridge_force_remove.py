@@ -211,3 +211,80 @@ def quarantine_recorded_bridge(folder: Path, record: dict) -> dict:
             "restored_originals": doc["restored_originals"],
             "missing_originals": doc["missing_originals"],
             "prefix_recovery": "requires_review"}
+
+
+def quarantine_neuralhub(exe: Path, record: dict, reason: str) -> dict:
+    """Detach recorded game files even if prefix restoration cannot proceed.
+
+    Retain the lifecycle and game journals, including ownership links, in the
+    recovery snapshot. Never infer ownership from a payload's borrowed files.
+    """
+    from tools import neuralhub09_managed_game as game
+    from tools import neuralhub09_managed_lifecycle as lifecycle
+    from tools.neuralhub09_cabinet_transaction import atomic_json, sync_dir
+
+    root = exe.resolve().parent
+    control = root / lifecycle.MARKER
+    journal = root / game.MARKER
+    if (record.get("game_identity") != game.identity(root) or
+            record.get("control_identity") != game.identity(control)):
+        raise ValueError("NeuralHub recovery receipt is not bound to this installation.")
+    game.manifest(record["hashes"])
+    names = []
+    if journal.exists() or journal.is_symlink():
+        owned = game.load(root, journal, record["hashes"], record["transaction"])
+        if owned["phase"] in ("prepared", "staged"):
+            names = owned["owned"]
+    elif record["phase"] not in ("prepared", "cleaning", "restored"):
+        raise ValueError("Game ownership journal missing; cannot distinguish owned from borrowed files.")
+    if exe.name.casefold() in {name.casefold() for name in names}:
+        raise ValueError("Invalid ownership of selected game executable.")
+    base = _safe_member(root, ".amdnr-force-removals")
+    base.mkdir(mode=0o700, exist_ok=True)
+    snapshot = base / uuid.uuid4().hex
+    snapshot.mkdir(mode=0o700)
+    doc = {"game": str(root), "reason": reason, "transaction": record["transaction"],
+           "planned": names, "moved": [], "issues": [], "state": "moving",
+           "prefix": record.get("prefix"), "prefix_recovery": "requires_review"}
+    atomic_json(snapshot / "manifest.json", doc)
+    for name in names:
+        try:
+            path = game.relative(name)
+            parent = root
+            for part in path.parts[:-1]:
+                parent = _safe_member(parent, part)
+            if not parent.is_dir():
+                continue
+            # Include case variants, but never follow a redirected ancestor.
+            for src in parent.iterdir():
+                if src.name.casefold() != path.name.casefold():
+                    continue
+                if not (src.is_file() or src.is_symlink()):
+                    raise ValueError("Tracked file path is now a directory: " + name)
+                rel = src.relative_to(root).as_posix()
+                dst = snapshot / "original" / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(src, dst)
+                sync_dir(src.parent)
+                sync_dir(dst.parent)
+                doc["moved"].append(rel)
+                atomic_json(snapshot / "manifest.json", doc)
+        except (OSError, ValueError) as error:
+            doc["issues"].append(name + ": " + str(error))
+            atomic_json(snapshot / "manifest.json", doc)
+    if not doc["issues"]:
+        for name in (game.MARKER, lifecycle.MARKER):
+            source = _safe_member(root, name)
+            if source.exists():
+                destination = snapshot / "original" / name
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(source, destination)
+                sync_dir(root)
+                sync_dir(destination.parent)
+        # Empty owned directories may be removed; keep any unrelated contents.
+        if journal.exists():
+            raise ValueError("Game journal was not detached.")
+    doc["state"] = "partial" if doc["issues"] else "quarantined"
+    atomic_json(snapshot / "manifest.json", doc)
+    return {"forced_quarantine": str(snapshot), "moved": doc["moved"],
+            "issues": doc["issues"], "prefix_recovery": "requires_review"}
