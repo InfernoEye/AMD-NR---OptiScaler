@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Test registry value ownership with our own disposable Proton prefix.
 
-Never accepts a real prefix. Uses reg.exe, not direct user.reg editing.
+Never accepts a real prefix. Uses Win32 registry APIs, not direct user.reg editing.
 """
 from __future__ import annotations
 
@@ -17,6 +17,45 @@ import sys
 KEY = r"HKCU\Software\Wine\AppDefaults\amdnr-registry-test.exe\DllOverrides"
 VALUE = "cabinet"
 DESIRED = "native,builtin"
+
+GUEST = r"""
+#include <windows.h>
+#include <stdio.h>
+#include <string.h>
+#define KEY "Software\\Wine\\AppDefaults\\amdnr-registry-test.exe\\DllOverrides"
+int main(int argc, char **argv) {
+    HKEY key = NULL;
+    LONG rc;
+    DWORD type=0, size=256;
+    char data[256]={0};
+    const char *op, *name;
+    FILE *out;
+    if (argc < 3) return 90;
+    op=argv[1]; name=argv[2];
+    if (strcmp(name,"cabinet") && strcmp(name,"unrelated")) return 91;
+    out=fopen("registry-result.txt","wb");
+    if (!out) return 92;
+    if (!strcmp(op,"set") && argc==4) {
+        rc=RegCreateKeyExA(HKEY_CURRENT_USER,KEY,0,NULL,0,KEY_SET_VALUE,NULL,&key,NULL);
+        if (!rc) rc=RegSetValueExA(key,name,0,REG_SZ,(const BYTE *)argv[3],(DWORD)strlen(argv[3])+1);
+    } else if (!strcmp(op,"get") && argc==3) {
+        rc=RegOpenKeyExA(HKEY_CURRENT_USER,KEY,0,KEY_QUERY_VALUE,&key);
+        if (!rc) rc=RegQueryValueExA(key,name,NULL,&type,(BYTE *)data,&size);
+        if (!rc && (type!=REG_SZ || size<1 || size>sizeof(data) || data[size-1]!=0 || strlen(data)+1!=size))
+            rc=ERROR_INVALID_DATA;
+    } else if (!strcmp(op,"delete") && argc==3) {
+        rc=RegOpenKeyExA(HKEY_CURRENT_USER,KEY,0,KEY_SET_VALUE,&key);
+        if (!rc) rc=RegDeleteValueA(key,name);
+    } else rc=ERROR_INVALID_PARAMETER;
+    if (key) {
+        if (!rc && strcmp(op,"get")) rc=RegFlushKey(key);
+        RegCloseKey(key);
+    }
+    fprintf(out,"%ld\n",rc);
+    if (!rc && !strcmp(op,"get")) fprintf(out,"%s\n",data);
+    return fclose(out) ? 93 : 0;
+}
+"""
 
 
 class Registry:
@@ -35,63 +74,49 @@ class Registry:
                          "WINEPREFIX": str(compat / "pfx"), "WINEARCH": "win64",
                          "SteamAppId": "0", "SteamGameId": "0"})
 
-    def run(self, *args):
-        return subprocess.run([str(self.proton), "run", "reg.exe", *args],
-                              env=self.env, cwd=self.scratch, capture_output=True,
-                              text=True, errors="replace", timeout=180)
+        source = scratch / "registry-helper.c"
+        self.exe = scratch / "registry-helper.exe"
+        source.write_text(GUEST)
+        subprocess.run(["x86_64-w64-mingw32-gcc", "-O2", str(source),
+                        "-o", str(self.exe), "-ladvapi32"], check=True,
+                       capture_output=True, text=True, timeout=90)
 
-    def checked(self, *args):
-        result = self.run(*args)
-        if result.returncode:
-            raise ValueError("Registry command failed: " + result.stdout[-500:] + result.stderr[-1000:])
-        return result.stdout
+    def call(self, operation, name, *args):
+        marker = self.scratch / "registry-result.txt"
+        marker.unlink(missing_ok=True)
+        result = subprocess.run([str(self.proton), "run", str(self.exe),
+                                 operation, name, *args], env=self.env,
+                                cwd=self.scratch, capture_output=True,
+                                text=True, errors="replace", timeout=180)
+        if result.returncode or not marker.is_file() or marker.stat().st_size > 1024:
+            raise ValueError("Registry helper did not produce a valid result: " + json.dumps({
+                "operation": operation, "returncode": result.returncode,
+                "stderr": result.stderr[-2000:]}))
+        lines = marker.read_text(encoding="ascii").splitlines()
+        if not lines or not lines[0].isdecimal():
+            raise ValueError("Invalid registry helper result.")
+        code = int(lines[0])
+        if operation == "get" and code == 2 and len(lines) == 1:
+            return None
+        if code:
+            raise ValueError(f"Win32 registry {operation} failed: {code}")
+        if operation == "get":
+            if len(lines) != 2 or not re.fullmatch(r"[a-zA-Z,]+", lines[1]):
+                raise ValueError("Unsupported registry string.")
+            return lines[1]
+        if len(lines) != 1:
+            raise ValueError("Unexpected registry helper output.")
 
     def get(self, name):
-        # Query the whole known key; a failed query is never treated as absence.
-        # Wine console output can disappear under Proton. Redirect inside
-        # the Windows guest instead of relying on the host stdout pipe.
-        output_file = self.scratch / "registry-query.txt"
-        output_file.unlink(missing_ok=True)
-        guest_path = "Z:" + str(output_file).replace("/", "\\")
-        command = 'reg.exe query "' + KEY + '" > "' + guest_path + '"'
-        self.checked("query", KEY)
-        result = subprocess.run([str(self.proton), "run", "cmd.exe", "/d", "/c", command],
-                                env=self.env, cwd=self.scratch, capture_output=True,
-                                text=True, errors="replace", timeout=180)
-        if result.returncode or not output_file.is_file():
-            raise ValueError("Guest registry query failed: " + json.dumps({
-                "returncode": result.returncode, "stdout": result.stdout[-2000:],
-                "stderr": result.stderr[-2000:]}))
-        raw = output_file.read_bytes()
-        if not raw:
-            raise ValueError("Guest registry query produced empty output.")
-        output = raw.decode("utf-16" if raw.startswith(b"\xff\xfe") else
-                            "utf-16-le" if b"\x00" in raw else "utf-8", errors="replace")
-        self.last_query = output
-        rows = []
-        for line in output.splitlines():
-            match = re.match(r"^\s+(\S+)\s+(REG_\S+)(?:\s+(.*))?$", line)
-            if match and match[1].casefold() == name.casefold():
-                rows.append((match[2], match[3] or ""))
-        if len(rows) > 1:
-            raise ValueError("Ambiguous registry query.")
-        if not rows:
-            return None
-        if rows[0][0] != "REG_SZ" or not re.fullmatch(r"[a-zA-Z,]+", rows[0][1]):
-            raise ValueError("Unsupported existing registry value; refusing modification.")
-        return rows[0][1]
+        return self.call("get", name)
 
     def set(self, name, value):
-        self.checked("add", KEY, "/v", name, "/t", "REG_SZ", "/d", value, "/f")
-        actual = self.get(name)
-        if actual != value:
-            raise ValueError("Registry write verification failed: " + json.dumps({
-                "name": name, "expected": value, "actual": actual,
-                "query_stdout": self.last_query[-4000:],
-            }))
+        self.call("set", name, value)
+        if self.get(name) != value:
+            raise ValueError("Registry write verification failed: " + name)
 
     def delete(self, name):
-        self.checked("delete", KEY, "/v", name, "/f")
+        self.call("delete", name)
         if self.get(name) is not None:
             raise ValueError("Registry deletion verification failed.")
 
