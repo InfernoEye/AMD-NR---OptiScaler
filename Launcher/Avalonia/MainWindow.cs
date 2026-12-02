@@ -2435,6 +2435,7 @@ public sealed class MainWindow : Window
         bool neuralPrepared = false;
         string neuralProvisionPhase = "not_started";
         string neuralDeploymentTarget = "";
+        string neuralDeploymentWindows = "";
         bool neuralImportReady = false;
         string neuralImportVersion = "";
         bool bootstrappingCatalog = false;
@@ -2881,6 +2882,7 @@ public sealed class MainWindow : Window
             neuralPrepared = false;
             neuralProvisionPhase = "not_started";
             neuralDeploymentTarget = "";
+            neuralDeploymentWindows = "";
             neuralImportReady = false;
             neuralImportVersion = "";
             neuralPreparationStatus.Text = "";
@@ -2910,6 +2912,7 @@ public sealed class MainWindow : Window
                 {
                     neuralProvisionPhase = BridgeRuntimeCatalog.ReadString(provision, "phase") ?? "not_started";
                     neuralDeploymentTarget = BridgeRuntimeCatalog.ReadString(provision, "deployment_target") ?? "";
+                    neuralDeploymentWindows = BridgeRuntimeCatalog.ReadString(provision, "deployment_windows") ?? "";
                     neuralImportReady = provision.TryGetProperty("import_ready", out var importReady) && importReady.ValueKind == JsonValueKind.True;
                     neuralImportVersion = BridgeRuntimeCatalog.ReadString(provision, "model_version") ?? "";
                 }
@@ -2926,7 +2929,9 @@ public sealed class MainWindow : Window
                         Environment.NewLine + "2. Open This PC (My Computer) > S: and select nvngx_dlssnr.dll." +
                         Environment.NewLine + @"   File: S:\nvngx_dlssnr.dll" +
                         Environment.NewLine + @"   If S: is missing: C:\AMDNR-Import\nvngx_dlssnr.dll" +
-                        Environment.NewLine + "3. Install to this staging executable (not the live game): " + neuralDeploymentTarget +
+                        Environment.NewLine + "3. In Add Game, open This PC > G: and select " + neuralDeploymentWindows + "." +
+                        Environment.NewLine + "Install the NeuralHub loader there, then close the manager. G: is the protected game deployment folder." +
+                        Environment.NewLine + "Linux fallback path: " + neuralDeploymentTarget +
                         Environment.NewLine + "If S: is empty, choose your own NR source DLL.";
                 }
             }
@@ -2981,7 +2986,7 @@ public sealed class MainWindow : Window
             neuralProgress.IsVisible = true;
             neuralFeedback.Text = restoring ? "Restoring the managed game files and Proton settings…"
                 : preparing ? "Installing NeuralHub and compiling Linux compatibility dependencies…"
-                : launchingManager ? @"In NeuralHub: Import nvngx_dlssnr.dll > This PC > S: > nvngx_dlssnr.dll. Then install to: " + neuralDeploymentTarget
+                : launchingManager ? @"In NeuralHub: Import nvngx_dlssnr.dll > This PC > S: > nvngx_dlssnr.dll. Then Add Game > G: > " + neuralDeploymentWindows
                 : "Verifying the vendor deployment and integrating with AMDNR…";
             _status.Text = neuralFeedback.Text;
             var acceptProgress = true;
