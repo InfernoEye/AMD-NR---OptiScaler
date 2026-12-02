@@ -2296,9 +2296,9 @@ public sealed class MainWindow : Window
         neuralPanel.Children.Add(neuralPreparationStatus);
         var neuralApproval = new CheckBox
         {
-            Content = Text("I approve preparing the selected release and, if needed, running the original " +
-                "vendor model import in an isolated Proton prefix. Proton is not a security sandbox: " +
-                "vendor software can access host files. The game is closed.", 12),
+            Content = Text("I approve all three steps for this selected release: installing and launching NeuralHub " +
+                "in a private Proton prefix, and integrating its deployment into AMDNR. " +
+                "Proton is not a security sandbox: vendor software can access host files. The game is closed.", 12),
             Foreground = ForegroundBrush,
         };
         var neuralRemoveApproval = new CheckBox
@@ -3014,7 +3014,10 @@ public sealed class MainWindow : Window
             finally
             {
                 neuralProgress.IsVisible = false;
-                neuralApproval.IsChecked = false;
+                // One approval covers the three-step workflow for the selected pair.
+                // Selection/input changes still revoke approval; preparation and
+                // manager exit (including retryable failures) do not.
+                if (!provisioning) neuralApproval.IsChecked = false;
                 neuralRemoveApproval.IsChecked = false;
                 _neuralHubOperationActive = false;
                 _busy = false;
