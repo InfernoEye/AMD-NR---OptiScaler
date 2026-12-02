@@ -90,8 +90,13 @@ def expand(runtime, payload, destination, approve=False):
         raise ValueError("Choose a sibling of the runtime or verified base payload.")
     if not destination.parent.is_dir():
         raise ValueError("Destination parent must exist.")
-    for name, digest in source_pins(base_record["amdnr"]).items():
-        check.checked(runtime, name, digest)
+    if base_record["schema"] == 1:
+        for name, digest in source_pins(base_record["amdnr"]).items():
+            check.checked(runtime, name, digest)
+    else:
+        check.checked(runtime, "OptiScaler.dll", hashes["version.dll"])
+        for name in PINS:
+            check.checked(runtime, name)
     check.checked(runtime, "OptiScaler.ini", maximum=4 * 1024**2)
     scan = resources.Scan()
     source_hashes = {}
