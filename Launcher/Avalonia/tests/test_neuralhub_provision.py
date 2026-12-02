@@ -164,6 +164,7 @@ class OfficialProvisionTests(unittest.TestCase):
         self.assertEqual(result["phase"], "manager_closed")
         self.assertEqual(manager.call_args.kwargs["deployment_target"], self.target)
         self.assertEqual(manager.call_args.kwargs["wine_bundle"], self.workspace/provision.prep.LINUX_BUNDLE)
+        self.assertEqual(manager.call_args.kwargs["import_folder"], self.workspace/provision.IMPORT)
         self.assertEqual((self.live/"version.dll").read_bytes(), b"existing AMDNR")
 
 
