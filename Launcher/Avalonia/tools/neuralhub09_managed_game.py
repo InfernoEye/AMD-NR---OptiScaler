@@ -204,7 +204,7 @@ def _replacement(path):
     return {"sha256":_config_digest(path),"identity":identity(path)}
 
 
-def recovery_plan(root,journal,hashes,*,transaction=None,backup=None,preserve_replaced_configs=False):
+def recovery_plan(root,journal,hashes,*,transaction=None,backup=None,preserve_replaced_configs=False,force_owned=False):
     record = load(root,journal,hashes,transaction)
     if record["phase"] == "restored":
         return record, record.get("preserved_configs",{})
@@ -212,7 +212,8 @@ def recovery_plan(root,journal,hashes,*,transaction=None,backup=None,preserve_re
         return record,{}
     preserved = {}
     replacements = record.get("replacement_configs",{})
-    if not isinstance(replacements,dict) or not set(replacements)<=PRESERVABLE_FILES.intersection(record["owned"]):
+    allowed = set(record["owned"]) if force_owned else PRESERVABLE_FILES.intersection(record["owned"])
+    if not isinstance(replacements,dict) or not set(replacements)<=allowed:
         raise ValueError("Invalid replacement configuration inventory.")
     for name in record["owned"]:
         source = safe(journal/"staging",name)
@@ -221,9 +222,9 @@ def recovery_plan(root,journal,hashes,*,transaction=None,backup=None,preserve_re
             raise ValueError("Changed game ownership link: "+name)
         live = exists(target)
         replaced = live and (not target.is_file() or identity(target)!=identity(source))
-        saved = safe(backup,name) if name in PRESERVABLE_FILES and backup is not None and (name in PRESERVABLE_CONFIGS or preserve_replaced_configs) else None
+        saved = safe(backup,name) if backup is not None and (force_owned or name in PRESERVABLE_CONFIGS or (preserve_replaced_configs and name in PRESERVABLE_FILES)) else None
         if replaced or name in replacements:
-            if not preserve_replaced_configs or saved is None:
+            if not (preserve_replaced_configs or force_owned) or saved is None:
                 raise ValueError("Game target was externally replaced; move it aside and retry: "+name)
             if live:
                 current = _replacement(target)
@@ -270,9 +271,9 @@ def _publish_config_copy(journal,target,saved,digest):
         raise ValueError("Config backup could not be verified: "+str(saved))
 
 
-def recover(root,journal,hashes,guard_fn,*,transaction=None,backup=None,preserve_replaced_configs=False):
+def recover(root,journal,hashes,guard_fn,*,transaction=None,backup=None,preserve_replaced_configs=False,force_owned=False):
     record,preserved = recovery_plan(root,journal,hashes,transaction=transaction,backup=backup,
-                                     preserve_replaced_configs=preserve_replaced_configs)
+                                     preserve_replaced_configs=preserve_replaced_configs,force_owned=force_owned)
     if record["phase"] == "restored":
         return record
     guard_fn()
