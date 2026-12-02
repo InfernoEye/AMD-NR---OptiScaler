@@ -92,7 +92,8 @@ def prepared(cache: Path, host: str, runtime: str, *, exe: Path | None,
     try:
         from neuralhub_prepare import verify_prepared
         ctx = neuralhub_steam.resolve(exe, proton=proton, appid=appid)
-        path = workspace_for(cache, host, runtime, ctx.proton, model=model, compiler=compiler)
+        from neuralhub_provision import workspace_for as provision_workspace
+        path = provision_workspace(cache, ctx, host, runtime, model=model, compiler=compiler)
         verify_prepared(path, host, runtime, proton=ctx.proton, model=model)
         return True
     except (OSError, ValueError, RuntimeError):
@@ -104,39 +105,8 @@ def prepare(cache: Path, ctx: neuralhub_steam.SteamGame, host: str, runtime: str
             approved: bool) -> dict:
     if not approved:
         raise ValueError("NeuralHub preparation requires approval for official vendor code in a private Proton prefix.")
-    from neuralhub_prepare import prepare as prepare_assets, verify_prepared
-    location = workspace_for(cache, host, runtime, ctx.proton, compiler=compiler, model=model)
-    root = location.parent
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if root.is_symlink():
-        raise ValueError(f"Redirected NeuralHub preparation cache: {root}")
-    with lifecycle.lock(root):
-        if location.is_symlink() or (location.exists() and not location.is_dir()):
-            raise ValueError(f"Unsafe NeuralHub cache entry: {location}")
-        if location.is_dir():
-            try:
-                return {**verify_prepared(location, host, runtime, proton=ctx.proton, model=model),
-                        "workspace": str(location)}
-            except (OSError, ValueError, RuntimeError) as error:
-                progress(f"Rebuilding failed or changed NeuralHub cache entry: {error}")
-        progress(f"Preparing verified AMDNR {host} / Daniel {runtime} assets…")
-        with tempfile.TemporaryDirectory(prefix="prepare-", dir=root) as work:
-            candidate = Path(work) / "workspace"
-            prepare_assets(host, runtime, candidate, proton=ctx.proton, executable=ctx.executable,
-                           model=model, compiler=compiler, archive_cache=root.parent / "neuralhub-assets",
-                           approved=approved)
-            verify_prepared(candidate, host, runtime, proton=ctx.proton, model=model)
-            if location.exists():
-                # Keep any changed cache bytes; existing game receipts never
-                # rely on them for uninstallation or prefix recovery.
-                recovery = Path(tempfile.mkdtemp(prefix="retired-", dir=root)).resolve()
-                if location.resolve().parent != root.resolve():
-                    raise ValueError(f"Redirected cache entry: {location}")
-                location.rename(recovery / location.name)
-            candidate.rename(location)
-            cabinet.sync_dir(root)
-        return {**verify_prepared(location, host, runtime, proton=ctx.proton, model=model),
-                "workspace": str(location)}
+    from neuralhub_provision import complete
+    return complete(cache, ctx, host, runtime, compiler=compiler, model=model, approved=approved)
 
 
 class GameLifecycle(lifecycle.Lifecycle):
