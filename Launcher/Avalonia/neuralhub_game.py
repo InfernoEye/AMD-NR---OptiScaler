@@ -265,14 +265,14 @@ def installed_context(exe: Path, record: dict):
     return ctx
 
 
-def restore(exe: Path) -> dict:
+def restore(exe: Path, *, force: bool = False) -> dict:
     record = state(exe)
     if not record or record.get("phase") == "restored":
         raise ValueError("No managed NeuralHub install to restore.")
     ctx = installed_context(exe, record)
     progress("Restoring NeuralHub-managed game files and scoped Proton settings…")
     with _transaction(ctx) as tx:
-        restored = tx.restore(preserve_replaced_configs=True)
+        restored = tx.restore(preserve_replaced_configs=True, **({"force_owned": True} if force else {}))
     return {"removed": True, "steam_modified": False,
             "preserved_configs": restored.get("preserved_configs", {}),
             "warning": "Steam launch options were not changed."}
