@@ -50,12 +50,36 @@ class PersistentNeuralHubLabTests(unittest.TestCase):
         self.assertEqual(lab.configure_game_drive(root, target), r"G:\Game-Win64-Shipping.exe")
         self.assertEqual(drive.resolve(), target.parent)
         self.assertEqual((drive / target.name).read_bytes(), b"fixture")
+        fallback = dos.parent / "drive_c/AMDNR-Game"
+        self.assertEqual(fallback.resolve(), target.parent)
+        self.assertEqual((fallback / target.name).read_bytes(), b"fixture")
         self.assertEqual((live / target.name).read_bytes(), b"original")
         old = list(dos.glob(".amdnr-previous-g-*"))
         self.assertEqual(len(old), 1)
         self.assertEqual(old[0].resolve(), live)
         lab.configure_game_drive(root, target)
         self.assertEqual(list(dos.glob(".amdnr-previous-g-*")), old)
+
+    def test_game_drive_probe_detects_missing_g_and_verified_c_fallback(self):
+        workspace = self.home / "vendor"
+        root = workspace / lab.LAB_NAME
+        dos = root / "compatdata/pfx/dosdevices"
+        dos.mkdir(parents=True)
+        target = workspace / "vendor-game" / "Game.exe"
+        target.parent.mkdir()
+        target.write_bytes(b"fixture")
+        lab.configure_game_drive(root, target)
+
+        def probe(command, env, root, log, timeout):
+            if log == "neuralhub-game-drive-g.log":
+                (dos / "g:").unlink()
+                return {"status": "exited", "returncode": 1, "output_tail": ""}
+            return {"status": "exited", "returncode": 0, "output_tail": "Game.exe"}
+
+        with patch.object(lab, "_run_logged", side_effect=probe):
+            self.assertEqual(lab.verify_game_drive(self.proton, {}, root, target,
+                                                  verb="runinprefix"),
+                             {"g": False, "c": True})
 
     def test_import_drive_survives_proton_startup(self):
         workspace = self.home / "vendor"
