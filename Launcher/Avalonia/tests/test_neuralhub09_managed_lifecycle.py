@@ -330,6 +330,21 @@ class ManagedLifecycleTests(unittest.TestCase):
         self.recover().restore()
         self.assertEqual(list(log.parent.iterdir()), [log])
 
+    def test_approved_repair_preserves_changed_proxy(self):
+        for replace_inode in (False, True):
+            with self.subTest(replace_inode=replace_inode):
+                tx = self.tx()
+                tx.install()
+                target = self.game / "version.dll"
+                if replace_inode:
+                    target.unlink()
+                target.write_bytes(b"replacement loader")
+                restored = self.recover().restore(preserve_replaced_configs=True)
+                self.assertEqual(Path(restored["preserved_configs"]["version.dll"]).read_bytes(),
+                                 b"replacement loader")
+                self.assertFalse(target.exists())
+                self.assert_recovery(tx)
+
     def test_identical_external_game_replacement_does_not_change_prefix(self):
         self.tx().install()
         target = self.game / "version.dll"
