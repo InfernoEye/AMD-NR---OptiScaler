@@ -208,7 +208,7 @@ def normalize_code_object(path: Path, arch: str) -> str:
 
 
 def probe(proton: Path, package: Path | None, *, gpu_arch: str = "auto",
-          native_hip: Path | None = None,
+          native_hip: Path | None = None, linux_bundle: Path | None = None,
           hipcc: str = "hipcc", winegcc: str = "winegcc", timeout: int = 180) -> dict:
     # The GPU identity comes from local DRM/ROCm, never a guess based on
     # a marketing name or the user manually typing an ISA code.
@@ -221,8 +221,40 @@ def probe(proton: Path, package: Path | None, *, gpu_arch: str = "auto",
     proton = Path(proton).expanduser().resolve(strict=True)
     if proton.name != "proton" or not proton.is_file() or not os.access(proton, os.X_OK):
         raise ValueError("Select an executable Proton launcher named proton.")
-    standalone = native_hip is not None
-    if standalone:
+    standalone = native_hip is not None or linux_bundle is not None
+    if linux_bundle is not None:
+        if native_hip is not None or package is not None:
+            raise ValueError("Choose only the automated Linux bundle.")
+        bundle = linux_bundle.expanduser().absolute()
+        if any(p.is_symlink() for p in (bundle, *bundle.parents)):
+            raise ValueError("Refusing redirected compatibility bundle.")
+        marker = bundle / "linux-compatibility.json"
+        if marker.is_symlink() or not marker.is_file() or marker.stat().st_size > 262144:
+            raise ValueError("Missing or invalid compatibility receipt.")
+        record = json.loads(marker.read_text(encoding="utf-8"))
+        if record.get("status") != "compatibility_bundle_prepared" or record.get("proton") != str(proton):
+            raise ValueError("Bundle was not prepared for this Proton runner.")
+        files = record.get("files", {})
+        required = {"hip/x86_64-windows/amdhip64_7.dll", "hip/x86_64-unix/amdhip64_7.so",
+                    "hip/x86_64-unix/libamdnr_signal_guard.so", "hip/native-libs/libamdhip64.so.7"}
+        if not isinstance(files, dict) or not required <= set(files):
+            raise ValueError("Incomplete compatibility receipt.")
+        import hashlib
+        for relative, expected in files.items():
+            rel = Path(relative)
+            if rel.is_absolute() or ".." in rel.parts:
+                raise ValueError("Unsafe bundle receipt path.")
+            candidate = bundle / rel
+            if any(p.is_symlink() for p in (candidate, *candidate.parents)) or not candidate.is_file():
+                raise ValueError("Missing or redirected bundle file: " + relative)
+            with candidate.open("rb") as stream:
+                if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
+                    raise ValueError("Modified bundle file: " + relative)
+        root = bundle / "hip"
+        dll = root / "x86_64-windows/amdhip64_7.dll"
+        unix = root / "x86_64-unix/amdhip64_7.so"
+        hip = root / "native-libs/libamdhip64.so.7"
+    elif standalone:
         if package is not None:
             raise ValueError("Choose either a legacy package or the dedicated bridge.")
         report = dedicated.status()
@@ -269,7 +301,7 @@ def probe(proton: Path, package: Path | None, *, gpu_arch: str = "auto",
             if stream.read(2) != b"MZ":
                 raise ValueError("winegcc did not emit an x64 PE guest.")
         shutil.copy2(dll, scratch / "amdhip64_7.dll")
-        if standalone:
+        if standalone and linux_bundle is None:
             layout = scratch / "bridge"
             unix_dir = layout / "x86_64-unix"
             pe_dir = layout / "x86_64-windows"
@@ -324,6 +356,7 @@ def probe(proton: Path, package: Path | None, *, gpu_arch: str = "auto",
             "hip_kernel_execution_verified": passed,
             "occupancy_verified": passed and standalone,
             "dedicated_bridge": standalone,
+            "automated_linux_bundle": str(bundle) if linux_bundle is not None else None,
             "neuralhub_rendering_verified": False, "game_files_modified": False,
             "temporary_prefix": True, "proton": str(proton),
             "stderr_tail": finished.stderr[-2500:],
@@ -336,13 +369,14 @@ def main() -> int:
     modes = p.add_mutually_exclusive_group(required=True)
     modes.add_argument("--package", type=Path)
     modes.add_argument("--native-hip", type=Path, help="Use verified dedicated bridge with installed ROCm HIP7 library")
+    modes.add_argument("--linux-bundle", type=Path, help="Test the exact generated Linux compatibility bundle")
     p.add_argument("--arch", default="auto", help="auto selects the only ROCm GPU; explicit gfx target must be present")
     p.add_argument("--hipcc", default="hipcc")
     p.add_argument("--winegcc", default="winegcc")
     args = p.parse_args()
     try:
         result = probe(args.proton, args.package, gpu_arch=args.arch,
-                       hipcc=args.hipcc, winegcc=args.winegcc, native_hip=args.native_hip)
+                       hipcc=args.hipcc, winegcc=args.winegcc, native_hip=args.native_hip, linux_bundle=args.linux_bundle)
     except (ValueError, OSError, subprocess.TimeoutExpired) as error:
         print(json.dumps({"passed": False, "error": str(error)}))
         return 1
