@@ -119,6 +119,50 @@ def installed_proxy(exe: Path) -> str | None:
 
 
 
+def discover_host_specs(*, opener=None) -> dict:
+    """Discover official host/lmxxf pairs without granting legacy Daniel support."""
+    opener = opener or urllib.request.urlopen
+    request = urllib.request.Request(
+        "https://api.github.com/repos/3zwr1/AMD-NR---OptiScaler/releases?per_page=30",
+        headers={"Accept": "application/vnd.github+json", "User-Agent": "AMDNR-Linux-launcher"})
+    with opener(request, timeout=12) as response:
+        payload = response.read(2 * 1024 * 1024 + 1)
+    if len(payload) > 2 * 1024 * 1024:
+        raise ValueError("Host release metadata exceeds size limit.")
+    records = json.loads(payload)
+    if not isinstance(records, list):
+        raise ValueError("Invalid host release metadata.")
+    found = {}
+    for record in records:
+        if not isinstance(record, dict) or record.get("draft") or record.get("prerelease"):
+            continue
+        tag = record.get("tag_name")
+        if not isinstance(tag, str) or not re.fullmatch(r"Alpha[0-9]+(?:\.[0-9]+){4}", tag):
+            continue
+        host = tag[5:]
+        if host in HOST_SPECS:
+            continue
+        assets = record.get("assets")
+        if not isinstance(assets, list):
+            continue
+        def valid(asset):
+            return (isinstance(asset, dict) and isinstance(asset.get("name"), str)
+                    and type(asset.get("size")) is int and 0 < asset["size"] <= 1024**3
+                    and isinstance(asset.get("digest"), str)
+                    and re.fullmatch(r"sha256:[0-9a-f]{64}", asset["digest"]))
+        core = [a for a in assets if valid(a) and a["name"] == f"AMDNR-v{host}.zip"]
+        lmxxf = [a for a in assets if valid(a) and
+                 re.fullmatch(r"AMDNR-lmxxf-[0-9]+(?:\.[0-9]+){2,4}\.zip", a["name"])]
+        if len(core) != 1 or len(lmxxf) != 1:
+            continue
+        runtime = lmxxf[0]
+        version = runtime["name"][len("AMDNR-lmxxf-"):-4]
+        found[host] = {"sha256": core[0]["digest"][7:], "size": core[0]["size"],
+                       "daniel": (), "lmxxf": (version, runtime["digest"][7:]),
+                       "lmxxf_size": runtime["size"], "status": "upstream_discovered"}
+    return found
+
+
 def validate_host(host: str) -> str:
     if host not in HOST_SPECS:
         raise ValueError(f"AMDNR {host!r} has no reviewed Linux bridge profile.")
