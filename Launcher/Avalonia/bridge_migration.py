@@ -124,6 +124,12 @@ def mark_installed(snapshot: Path) -> None:
         raise ValueError("Unexpected migration state before bridge installation.")
     doc["status"] = "installed"
     _manifest(snapshot, doc)
+    # New successful replacement owns the active migration; older originals
+    # remain recoverable on disk, but must not be automatically restored.
+    root = Path(doc["root"])
+    for previous in _installed_snapshots(root):
+        if previous != snapshot:
+            retain_after_full_uninstall(previous)
 
 
 def retain_after_full_uninstall(snapshot: Path) -> dict:
@@ -144,11 +150,10 @@ def retain_after_full_uninstall(snapshot: Path) -> dict:
             "restored_to_game": False}
 
 
-def latest_installed_snapshot(executable: Path) -> Path | None:
-    root = game_root(executable)
+def _installed_snapshots(root: Path) -> list[Path]:
     base = root / SNAPSHOTS
     if not base.exists():
-        return None
+        return []
     if base.is_symlink() or not base.is_dir():
         raise ValueError("Unsafe migration history directory.")
     installed = []
@@ -159,6 +164,19 @@ def latest_installed_snapshot(executable: Path) -> Path | None:
         document = json.loads(record.read_text(encoding="utf-8"))
         if document.get("status") == "installed":
             installed.append(folder)
+    return installed
+
+
+def retain_ambiguous_history(executable: Path) -> list[dict]:
+    """Preserve old backup bytes without guessing which originals to restore."""
+    installed = _installed_snapshots(game_root(executable))
+    if len(installed) <= 1:
+        return []
+    return [retain_after_full_uninstall(snapshot) for snapshot in installed]
+
+
+def latest_installed_snapshot(executable: Path) -> Path | None:
+    installed = _installed_snapshots(game_root(executable))
     if len(installed) > 1:
         raise ValueError("Several installed snapshots exist; select recovery manually.")
     return installed[0] if installed else None
