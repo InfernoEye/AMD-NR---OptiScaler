@@ -2190,7 +2190,7 @@ public sealed class MainWindow : Window
         var replaceApproval = new CheckBox
         {
             Content = "Back up and replace existing AMDNR/ReShade hooks if needed.",
-            Foreground = ForegroundBrush, IsChecked = false, IsVisible = false,
+            Foreground = ForegroundBrush, IsChecked = false, IsVisible = true,
         };
         corePanel.Children.Add(replaceApproval);
         var addonConflicts = Text("", 12, MutedBrush);
@@ -2208,7 +2208,7 @@ public sealed class MainWindow : Window
         {
             Content = "I approve force removal of tracked AMDNR components and bridge files. " +
                       "Preserve modified files in recovery snapshots; do not restore the old AMDNR.",
-            Foreground = ForegroundBrush, IsChecked = false, IsVisible = false,
+            Foreground = ForegroundBrush, IsChecked = false, IsVisible = true,
         };
         var refresh = Button("REFRESH STATUS");
         actions.Children.Add(install);
@@ -2625,8 +2625,7 @@ public sealed class MainWindow : Window
                 DisplayRuntimes(Host()).Contains(actualInstalledRuntime);
             uninstall.IsVisible = !neuralManaged;
             uninstall.IsEnabled = writable && !neuralManaged && bridgeInstalled;
-            forceUninstall.IsEnabled = !locked && bridgeStatusKnown && !neuralManaged && bridgeInstalled &&
-                confirmForce.IsChecked == true;
+            forceUninstall.IsEnabled = !Busy() && confirmForce.IsChecked == true;
             refresh.IsEnabled = !locked;
             hostPicker.IsEnabled = !locked && catalogLoaded;
             proxyPicker.IsEnabled = !locked && catalogLoaded && !neuralManaged;
@@ -3966,19 +3965,12 @@ public sealed class MainWindow : Window
         };
         forceUninstall.Click += async (_, _) =>
         {
-            if (busy || !bridgeInstalled || confirmForce.IsChecked != true) return;
+            if (Busy() || confirmForce.IsChecked != true) return;
             busy = true;
+            _busy = true;
             Buttons();
-            var removed = new List<string>();
             try
             {
-                var managed = await _backend.InstalledComponentsAsync(gameExe);
-                foreach (var component in managed)
-                {
-                    await _backend.RemoveComponentAsync(gameExe, component.Asset,
-                        backupModified: true, forceRemove: true);
-                    removed.Add(component.Asset);
-                }
                 var (exit, result) = await _backend.RunAsync(new[]
                 {
                     "--bridge-remove", "--bridge-remove-all", "--bridge-force-remove",
@@ -3994,27 +3986,28 @@ public sealed class MainWindow : Window
                     fallback.ValueKind == JsonValueKind.Object &&
                     fallback.TryGetProperty("forced_quarantine", out var saved))
                     recovery = " Recovery snapshot: " + (saved.GetString() ?? "");
-                feedback.Text = prefixNeedsReview
-                    ? "Recorded AMDNR game files quarantined; modified bytes preserved." +
-                      " The upstream manager could not finish Proton-prefix restoration." +
-                      " Review prefix recovery before another bridge install." + recovery
-                    : "Force removal completed. Managed components removed: " +
-                      removed.Count + ". Modified files and prior AMDNR installations were " +
-                      "retained in recovery snapshots. Remove the bridge Steam launch option manually.";
+                bool partial = report.RootElement.TryGetProperty("partial", out var incomplete) && incomplete.GetBoolean();
+                var issues = report.RootElement.TryGetProperty("issues", out var problems) &&
+                    problems.ValueKind == JsonValueKind.Array
+                    ? string.Join("; ", problems.EnumerateArray().Select(p => p.GetString())) : "";
+                feedback.Text = partial
+                    ? "Force removal performed where possible. Remaining paths: " + issues + recovery
+                    : prefixNeedsReview
+                        ? "Recorded AMDNR game files quarantined; modified bytes preserved. Proton prefix restoration needs review." + recovery
+                        : "Force removal completed. Prior AMDNR installations and modified files retained in recovery snapshots. Remove the bridge Steam launch option manually.";
                 await Check();
                 await LoadOptionalAddons();
             }
             catch (Exception ex)
             {
-                feedback.Text = "Force removal stopped after removing " + removed.Count +
-                    " managed components. Recovery snapshots are retained. " +
-                    "Remaining issue: " + ex.Message;
+                feedback.Text = "Force removal encountered an error. Recovery snapshots are retained. Remaining issue: " + ex.Message;
                 await Check();
                 await LoadOptionalAddons();
             }
             finally
             {
                 confirmForce.IsChecked = false;
+                _busy = false;
                 busy = false;
                 Buttons();
             }
