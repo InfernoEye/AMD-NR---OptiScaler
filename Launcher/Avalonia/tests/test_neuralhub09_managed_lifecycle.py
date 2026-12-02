@@ -20,7 +20,7 @@ class CabinetExportsTests(unittest.TestCase):
             struct.pack_into("<"+fmt, data, off, *values)
         data[:2] = b"MZ"
         put(60, "I", 128)
-        data[128:132] = b"PE\\0\\0"
+        data[128:132] = bytes((80, 69, 0, 0))
         put(132, "HH", 0x8664, 1)
         put(148, "H", 240)
         opt = 152
@@ -36,7 +36,7 @@ class CabinetExportsTests(unittest.TestCase):
             put(512+0x40+(ordinal-38)*4, "I", 0x1400)
             put(512+0x80+i*4, "I", 0x1100+i*32)
             put(512+0xc0+i*2, "H", ordinal-38)
-            raw = name.encode()+b"\\0"
+            raw = name.encode()+bytes((0,))
             pos = 512+0x100+i*32
             data[pos:pos+len(raw)] = raw
         self.assertEqual(proxy.export_table(bytes(data)), names)
