@@ -168,6 +168,20 @@ class OfficialProvisionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "different game"):
             provision._read(self.workspace, other, self.host, self.runtime)
 
+    def test_completed_workspace_can_repeat_install_and_manager_launch(self):
+        record = {**provision._binding(self.ctx, self.host, self.runtime),
+                  "setup": ["setup", "digest", 1]}
+        provision._write(self.workspace, record, "prepared")
+        with patch.object(provision.prep.launch, "verify"), patch.object(provision.prep.lab, "installed_manager"), patch.object(provision.prep.linux, "prepare") as compile_bundle:
+            result = provision.provision(self.cache, self.ctx, self.host, self.runtime, approved=True)
+            self.assertEqual(result["phase"], "prepared")
+            compile_bundle.assert_not_called()
+        with patch.object(provision.prep.lab, "run_installed_manager",
+                          return_value={"status": "vendor_manager_exited"}):
+            result = provision.launch_manager(self.cache, self.ctx, self.host, self.runtime, approved=True)
+        self.assertEqual(result["phase"], "manager_closed")
+        self.assertEqual((self.live/"version.dll").read_bytes(), b"existing AMDNR")
+
     def test_manager_launch_keeps_workflow_pending_until_completion(self):
         record = {**provision._binding(self.ctx, self.host, self.runtime),
                   "setup": ["setup", "digest", 1]}
