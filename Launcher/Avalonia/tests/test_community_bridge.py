@@ -284,10 +284,22 @@ class BridgeTests(unittest.TestCase):
                 discovered = bridge.refresh_host_specs()
             self.assertEqual(set(discovered), {"0.3.5.8.30", "0.3.5.8.100"})
             self.assertEqual(bridge.hosts_catalog()["default"], "0.3.5.8.100")
-            self.assertEqual(bridge.compatible_runtimes("0.3.5.8.30"), ("lmxxf",))
+            self.assertEqual(bridge.compatible_runtimes("0.3.5.8.30"),
+                             ("lmxxf", *bridge.DANIEL_VERSIONS, "latest"))
+            self.assertEqual(bridge.validate_pair("0.3.5.8.30", "latest"),
+                             ("0.3.5.8.30", "0.6.0"))
+            for version in bridge.DANIEL_VERSIONS:
+                self.assertEqual(bridge.validate_pair("0.3.5.8.100", version),
+                                 ("0.3.5.8.100", version))
             for host in discovered:
                 del bridge.HOST_SPECS[host]
+            cache = bridge.cache_dir() / "discovered-hosts.json"
+            saved = json.loads(cache.read_text())
+            saved["0.3.5.8.30"]["daniel"] = []
+            cache.write_text(json.dumps(saved))
             bridge.load_discovered_hosts()
+            self.assertEqual(bridge.compatible_runtimes("0.3.5.8.30"),
+                             ("lmxxf", *bridge.DANIEL_VERSIONS, "latest"))
             self.assertEqual(bridge.HOST_SPECS["0.3.5.8.30"]["lmxxf_size"], 5678)
             self.assertEqual(bridge.hosts_catalog()["default"], "0.3.5.8.100")
             src = self.root / "source"
