@@ -568,16 +568,76 @@ def _component_manifest(executable: Path) -> Path:
     return state / "amdnr" / "managed-components" / f"{key}.json"
 
 
-def _component_records(executable: Path) -> dict:
+def _component_root_identity(executable: Path) -> list:
+    stat = executable.resolve().parent.stat()
+    return [stat.st_dev, stat.st_ino]
+
+
+def _read_component_registry(executable: Path) -> dict:
     path = _component_manifest(executable)
     if not path.exists():
-        return {}
+        return {"format": 1, "components": {}}
     if path.is_symlink() or path.stat().st_size > 4 * 1024 * 1024:
         raise ValueError("Invalid component registry")
     data = json.loads(path.read_text())
     if not isinstance(data, dict) or data.get("format") != 1 or not isinstance(data.get("components"), dict):
         raise ValueError("Invalid component registry")
-    return data["components"]
+    return data
+
+
+def _component_records(executable: Path) -> dict:
+    data = _read_component_registry(executable)
+    records = data["components"]
+    identity = data.get("root_identity")
+    if identity is not None:
+        # A re-created Steam directory at the same path is a new installation.
+        return records if identity == _component_root_identity(executable) else {}
+    # Older receipts have only the path hash. If every owned path disappeared
+    # (or every replacement reverted to its original bytes), the old receipt
+    # no longer establishes an installed add-on. Preserve ambiguous edits.
+    root = executable.resolve().parent
+    active = {}
+    for asset, record in records.items():
+        if not isinstance(record, dict) or not isinstance(record.get("files"), dict) or not isinstance(record.get("replaced", {}), dict):
+            raise ValueError("Invalid component record")
+        owned = record["files"]
+        replaced = record.get("replaced", {})
+        def remains(name, original=None):
+            target = _component_target(root, name)
+            if not target.exists() and not target.is_symlink():
+                return False
+            if original is not None and target.is_file() and not target.is_symlink():
+                return _digest(target) != original
+            return True
+        if any(remains(n) for n in owned) or any(
+                remains(n, info.get("original_sha256")) for n, info in replaced.items()):
+            active[asset] = record
+    return active
+
+
+def _retire_stale_components(executable: Path) -> None:
+    """Archive stale receipts and backups without touching the new game."""
+    data = _read_component_registry(executable)
+    active = _component_records(executable)
+    stale = set(data["components"]) - set(active)
+    if not stale:
+        return
+    import uuid
+    manifest = _component_manifest(executable)
+    history = manifest.parent / "retired-components"
+    if history.is_symlink():
+        raise ValueError("Unsafe component recovery directory")
+    history.mkdir(mode=0o700, exist_ok=True)
+    retired = history / (manifest.stem + "-" + uuid.uuid4().hex)
+    retired.mkdir(mode=0o700)
+    shutil.copy2(manifest, retired / "manifest.json")
+    for asset in stale:
+        backup = _component_backup_dir(executable, asset)
+        if backup.is_symlink() or backup.parent.is_symlink():
+            raise ValueError("Unsafe component backups")
+        if backup.exists():
+            backup.rename(retired / backup.name)
+    _save_component_records(executable, active)
 
 
 def _save_component_records(executable: Path, records: dict) -> None:
@@ -589,7 +649,8 @@ def _save_component_records(executable: Path, records: dict) -> None:
                                      prefix=".components-", delete=False) as stream:
         temp = Path(stream.name)
         os.chmod(temp, 0o600)
-        json.dump({"format": 1, "components": records}, stream, indent=2)
+        json.dump({"format": 1, "root_identity": _component_root_identity(executable),
+                   "components": records}, stream, indent=2)
         stream.flush()
         os.fsync(stream.fileno())
     try:
@@ -818,6 +879,7 @@ def install_component(executable: Path, tag: str, asset: str,
     if preview["conflict_count"] and (not replace_conflicts or
                                        preview["conflict_count"] != preview["replaceable_count"]):
         raise ValueError("Component would overwrite game files: " + ", ".join(preview["conflicts"][:6]))
+    _retire_stale_components(executable)
     records = _component_records(executable)
     if asset in records:
         raise ValueError("Component already managed")
