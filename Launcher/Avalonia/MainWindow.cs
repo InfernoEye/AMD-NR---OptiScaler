@@ -2278,8 +2278,8 @@ public sealed class MainWindow : Window
         neuralPanel.Children.Add(Text("NEURALHUB  /  NEW RUNTIMES", 19,
             AccentBrush, FontWeight.Bold));
         neuralPanel.Children.Add(Text(
-            "Choose a NeuralHub runtime for the selected AMDNR host. Setup uses Steam/Proton " +
-            "and a legally owned DLSS NR model source. A managed installation does not verify in-game rendering.",
+            "Choose a NeuralHub runtime for the selected AMDNR host. Install the patched official manager, " +
+            "import your own NR model and deploy to the staging executable, then complete AMDNR integration. Rendering is not verified.",
             13, MutedBrush));
         neuralPanel.Children.Add(Text("NEURALHUB VERSION", 12, AccentBrush, FontWeight.Bold));
         var neuralVersionPicker = new ComboBox
@@ -2308,13 +2308,14 @@ public sealed class MainWindow : Window
         };
         neuralPanel.Children.Add(neuralApproval);
         neuralPanel.Children.Add(neuralRemoveApproval);
-        var neuralPrepare = Button("PREPARE ONLY");
-        var neuralSetup = Button("SET UP NEURALHUB", true);
+        var neuralPrepare = Button("1. INSTALL NEURALHUB & DEPENDENCIES");
+        var neuralManager = Button("2. LAUNCH NEURALHUB MANAGER");
+        var neuralSetup = Button("3. COMPLETE AMDNR INTEGRATION", true);
         var neuralRemove = Button("UNINSTALL NEURALHUB");
         var neuralRecover = Button("RECOVER INTERRUPTED OPERATION");
         var neuralRefresh = Button("REFRESH NEURALHUB STATUS");
         var neuralButtons = new WrapPanel { ItemSpacing = 8, LineSpacing = 8 };
-        foreach (var action in new[] { neuralPrepare, neuralSetup, neuralRemove, neuralRecover, neuralRefresh })
+        foreach (var action in new[] { neuralPrepare, neuralManager, neuralSetup, neuralRemove, neuralRecover, neuralRefresh })
         {
             action.IsEnabled = false;
             neuralButtons.Children.Add(action);
@@ -2432,6 +2433,8 @@ public sealed class MainWindow : Window
         bool neuralNeedsAttention = false;
         bool neuralPreparationKnown = false;
         bool neuralPrepared = false;
+        string neuralProvisionPhase = "not_started";
+        string neuralDeploymentTarget = "";
         bool bootstrappingCatalog = false;
         int bridgeStatusRequest = 0;
         int neuralStatusRequest = 0;
@@ -2640,9 +2643,11 @@ public sealed class MainWindow : Window
             bool sameNeuralPair = neuralManaged && actualInstalledHost == Host() && actualInstalledRuntime == neural?.Version;
             bool neuralWritable = writable && catalogLoaded && neuralPreparationKnown && neural?.Installable == true;
             neuralVersionPicker.IsEnabled = !locked && catalogLoaded && hostCatalog?.NeuralHub.Length > 0;
-            neuralPrepare.IsEnabled = neuralWritable && !neuralPrepared && neuralApproval.IsChecked == true;
-            neuralSetup.IsEnabled = neuralWritable && neuralApproval.IsChecked == true;
-            neuralSetup.Content = sameNeuralPair ? "REPAIR NEURALHUB" : bridgeInstalled ? "CHANGE TO NEURALHUB" : "SET UP NEURALHUB";
+            var managerReady = neuralProvisionPhase is "manager_ready" or "manager_closed" or "prepared";
+            neuralPrepare.IsEnabled = neuralWritable && !managerReady && neuralApproval.IsChecked == true;
+            neuralManager.IsEnabled = neuralWritable && managerReady && neuralProvisionPhase != "prepared" && neuralApproval.IsChecked == true;
+            neuralSetup.IsEnabled = neuralWritable && (neuralProvisionPhase is "manager_closed" or "prepared") && neuralApproval.IsChecked == true;
+            neuralSetup.Content = sameNeuralPair && neuralPrepared ? "3. REPAIR NEURALHUB" : "3. COMPLETE AMDNR INTEGRATION";
             neuralRemove.IsVisible = neuralManaged && !migrationPending;
             neuralRecover.IsVisible = bridgeStatusKnown && migrationPending;
             neuralRemoveApproval.IsVisible = neuralManaged || neuralRecover.IsVisible;
@@ -2873,6 +2878,8 @@ public sealed class MainWindow : Window
             var host = Host();
             neuralPreparationKnown = false;
             neuralPrepared = false;
+            neuralProvisionPhase = "not_started";
+            neuralDeploymentTarget = "";
             neuralPreparationStatus.Text = "";
             Buttons();
             if (!catalogLoaded || choice?.Installable != true || string.IsNullOrEmpty(host)) return;
@@ -2896,9 +2903,18 @@ public sealed class MainWindow : Window
                 var recovery = BridgeRuntimeCatalog.RequiresRecovery(root);
                 neuralPreparationKnown = !recovery;
                 neuralPrepared = BridgeRuntimeCatalog.IsPrepared(root, host, choice.Version);
+                if (root.TryGetProperty("vendor_provision", out var provision))
+                {
+                    neuralProvisionPhase = BridgeRuntimeCatalog.ReadString(provision, "phase") ?? "not_started";
+                    neuralDeploymentTarget = BridgeRuntimeCatalog.ReadString(provision, "deployment_target") ?? "";
+                }
                 neuralPreparationStatus.Text = recovery ? "Interrupted operation requires recovery; changes are blocked."
-                    : neuralPrepared ? "Prepared for this host/runtime. In-game rendering is not verified."
-                    : "Not prepared. Set Up can prepare automatically, or choose Prepare Only.";
+                    : neuralPrepared ? "Genuine vendor deployment prepared. Rendering is not verified."
+                    : neuralProvisionPhase == "manager_closed" ? "Manager closed. Complete integration if model import and game deployment finished, or reopen the manager."
+                    : neuralProvisionPhase == "manager_ready" ? "Dependencies ready. Launch the manager, import your NR model, and install to the staging executable below."
+                    : "First install the selected NeuralHub manager and compatibility dependencies.";
+                if (neuralDeploymentTarget.Length > 0 && (neuralProvisionPhase is "manager_ready" or "manager_closed"))
+                    neuralPreparationStatus.Text += Environment.NewLine + "Select this staging executable in NeuralHub (not the live game): " + neuralDeploymentTarget;
             }
             catch (Exception ex)
             {
@@ -2915,13 +2931,15 @@ public sealed class MainWindow : Window
             var removing = action == "remove";
             var restoring = removing || recovering;
             var preparing = action == "prepare";
+            var launchingManager = action == "manager";
+            var provisioning = preparing || launchingManager;
             var choice = SelectedNeural();
             var host = Host();
             var version = choice?.Version ?? "";
             if (restoring ? ((!recovering && !neuralManaged) || neuralRemoveApproval.IsChecked != true)
                 : (!neuralPreparationKnown || choice?.Installable != true || neuralApproval.IsChecked != true)) return;
             var command = recovering ? "--bridge-recover-migration" : removing ? "--bridge-remove" :
-                preparing ? "--bridge-prepare-neuralhub" : bridgeInstalled ? "--bridge-update" : "--bridge-install";
+                preparing ? "--bridge-prepare-neuralhub" : launchingManager ? "--bridge-launch-neuralhub-manager" : bridgeInstalled ? "--bridge-update" : "--bridge-install";
             var args = new List<string> { command,
                 restoring ? "--approve-bridge-remove" : "--approve-bridge-install", "--exe", gameExe };
             if (!restoring)
@@ -2948,8 +2966,9 @@ public sealed class MainWindow : Window
             Buttons();
             neuralProgress.IsVisible = true;
             neuralFeedback.Text = restoring ? "Restoring the managed game files and Proton settings…"
-                : preparing ? "Preparing NeuralHub in a private workspace; no game installation requested…"
-                : "Checking prerequisites and the managed game installation…";
+                : preparing ? "Installing NeuralHub and compiling Linux compatibility dependencies…"
+                : launchingManager ? "Import your NR model and install to the staging executable in NeuralHub: " + neuralDeploymentTarget
+                : "Verifying the vendor deployment and integrating with AMDNR…";
             _status.Text = neuralFeedback.Text;
             var acceptProgress = true;
             try
@@ -2963,23 +2982,25 @@ public sealed class MainWindow : Window
                 var result = await _backend.RunWithProgressAsync(args, progress);
                 acceptProgress = false;
                 if (result.ExitCode != 0) throw new InvalidOperationException(result.FailureMessage());
-                if (preparing)
+                if (provisioning)
                 {
                     using var receipt = JsonDocument.Parse(result.Output);
-                    if (!BridgeRuntimeCatalog.IsPrepared(receipt.RootElement, host, version))
-                        throw new InvalidOperationException("The backend did not confirm preparation of the selected runtime.");
+                    var phase = BridgeRuntimeCatalog.ReadString(receipt.RootElement, "phase");
+                    if (phase is not ("manager_ready" or "manager_closed" or "prepared"))
+                        throw new InvalidOperationException("The backend did not confirm the requested provisioning step.");
                 }
                 await Check();
-                if (!bridgeStatusKnown || migrationPending || (preparing && !neuralPrepared))
+                if (!bridgeStatusKnown || migrationPending || (provisioning && neuralProvisionPhase is not ("manager_ready" or "manager_closed" or "prepared")))
                     throw new InvalidOperationException("The resulting state could not be verified. Refresh NeuralHub status before retrying.");
                 if (removing && neuralManaged)
                     throw new InvalidOperationException("A managed NeuralHub record remains. Check the recovery details before retrying.");
-                if (!restoring && !preparing && (!neuralManaged || !bridgeInstalled || neuralNeedsAttention ||
+                if (!restoring && !provisioning && (!neuralManaged || !bridgeInstalled || neuralNeedsAttention ||
                     actualInstalledRuntime != version || actualInstalledHost != host))
                     throw new InvalidOperationException("The selected installation is not confirmed or needs attention. See managed status above.");
                 neuralFeedback.Text = recovering ? "Interrupted operation recovered. Review the current managed status above."
                     : removing ? "Managed NeuralHub removed. Shared add-ons were not removed. Review any copied launcher command in Steam manually."
-                    : preparing ? "NeuralHub preparation confirmed. No game installation was requested."
+                    : preparing ? "Official manager and compatibility dependencies ready. Launch NeuralHub next."
+                    : launchingManager ? "Manager closed. Complete AMDNR integration after importing the model and deploying to the staging executable."
                     : "Managed NeuralHub installed and recorded. Review Steam launch options below; rendering is not verified.";
                 _status.Text = neuralFeedback.Text;
                 await LoadOptionalAddons();
@@ -3861,6 +3882,7 @@ public sealed class MainWindow : Window
         neuralApproval.IsCheckedChanged += (_, _) => Buttons();
         neuralRemoveApproval.IsCheckedChanged += (_, _) => Buttons();
         neuralPrepare.Click += async (_, _) => await ManageNeuralHub("prepare");
+        neuralManager.Click += async (_, _) => await ManageNeuralHub("manager");
         neuralSetup.Click += async (_, _) => await ManageNeuralHub("setup");
         neuralRemove.Click += async (_, _) => await ManageNeuralHub("remove");
         neuralRecover.Click += async (_, _) => await ManageNeuralHub("recover");
