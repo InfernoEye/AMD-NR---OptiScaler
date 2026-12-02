@@ -1458,8 +1458,15 @@ def _remove_legacy(exe: Path, approved: bool, *, restore_previous: bool = True,
     migration = None
     from bridge_migration import (latest_installed_snapshot, restore_snapshot,
                                   retain_after_full_uninstall)
-    old_snapshot = latest_installed_snapshot(exe)
-    if old_snapshot is not None and not keep_migration:
+    if keep_migration:
+        # Runtime switches do not restore historical hooks. Preserve ambiguous
+        # old migration histories without selecting an arbitrary original.
+        from bridge_migration import retain_ambiguous_history
+        retain_ambiguous_history(exe)
+        old_snapshot = None
+    else:
+        old_snapshot = latest_installed_snapshot(exe)
+    if old_snapshot is not None:
         migration = (restore_snapshot(old_snapshot) if restore_previous
                      else retain_after_full_uninstall(old_snapshot))
         if restore_previous and migration["blocked"]:
