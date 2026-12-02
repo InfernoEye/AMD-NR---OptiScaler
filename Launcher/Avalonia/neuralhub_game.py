@@ -208,6 +208,9 @@ def install(ctx, host: str, runtime: str, assets: dict) -> dict:
     if hashes != assets["hashes"]:
         raise ValueError("NeuralHub payload changed after preparation.")
     sources = cabinet.sources_for(bundle)
+    # AMDNR R30 discovers HIP through the Windows driver location. Deploy
+    # the same locally built PE in System32 under the prefix transaction.
+    sources["amdhip64_7.dll"] = bundle / "hip/x86_64-windows/amdhip64_7.dll"
     meta = {"manager": "avalonia-neuralhub", "host": host, "runtime": runtime,
             "appid": ctx.appid, "executable": str(ctx.executable), "proton": str(ctx.proton),
             "steam_client": str(ctx.client), "workspace": assets["workspace"]}
