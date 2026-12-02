@@ -187,6 +187,41 @@ def remove_overlapping_addons(exe: Path, names) -> list:
     return removed
 
 
+def backup_install_conflicts(exe: Path, hashes: dict) -> dict:
+    """Preserve existing hooks/private host and differing deployment targets."""
+    from bridge_migration import game_root, snapshot_existing
+    from tools.neuralhub09_managed_game import manifest, relative
+    manifest(hashes)
+    root = exe.resolve().parent
+    outer = game_root(exe)
+    protected = {"optiscaler.ini", check.PRIVATE.casefold(), *check.PROXIES}
+    conflicts = set()
+    for entry in root.iterdir():
+        name = entry.name.casefold()
+        if name in protected:
+            conflicts.add(entry)
+        elif name == "amdnr-linux" and (entry.is_symlink() or not entry.is_dir() or
+                any(not child.name.startswith("launch.log") or not child.is_file()
+                    or child.is_symlink() for child in entry.iterdir())):
+            conflicts.add(entry)
+    for name, digest in hashes.items():
+        target = root / relative(name)
+        if any(p in conflicts for p in (target, *target.parents)):
+            continue
+        if any(p.is_symlink() for p in (target, *target.parents)):
+            raise ValueError("Redirected deployment target: " + name)
+        if target.exists():
+            if not target.is_file():
+                raise ValueError("Non-file deployment target: " + name)
+            if check.digest(target) != digest:
+                conflicts.add(target)
+    paths = [p.relative_to(outer).as_posix() for p in conflicts
+             if not any(parent in conflicts for parent in p.parents)]
+    if paths:
+        progress(f"Backing up {len(paths)} conflicting game paths before replacement…")
+    return snapshot_existing(exe, paths_override=paths)
+
+
 def install(ctx, host: str, runtime: str, assets: dict) -> dict:
     from tools.neuralhub09_installed_wrapper import stage, verify_installed
     record = active(ctx.executable)
@@ -211,23 +246,37 @@ def install(ctx, host: str, runtime: str, assets: dict) -> dict:
         hashes.update(wrapper_files)
         ctx.guard()
         replaced_addons = remove_overlapping_addons(ctx.executable, hashes)
+        from bridge_migration import mark_installed, restore_snapshot
+        backup = backup_install_conflicts(ctx.executable, hashes)
+        snapshot = backup.get("snapshot")
+        if snapshot:
+            meta["migration_snapshot"] = snapshot
         progress("Installing verified NeuralHub runtime, HIP7 pair and scoped Cabinet compatibility…")
-        with _transaction(ctx, payload=payload, hashes=hashes, sources=sources, metadata=meta) as tx:
-            try:
-                tx.install()
-                verify_installed(ctx.executable.parent)
-            except Exception as error:
+        try:
+            with _transaction(ctx, payload=payload, hashes=hashes, sources=sources, metadata=meta) as tx:
                 try:
-                    if tx.status():
-                        tx.restore()
-                except Exception as recovery_error:
-                    raise ValueError(f"NeuralHub installation stopped: {error}. Automatic recovery stopped: "
-                                     f"{recovery_error}. Keep the journals and run managed recovery.") from error
-                raise
+                    tx.install()
+                    verify_installed(ctx.executable.parent)
+                    if snapshot:
+                        mark_installed(Path(snapshot))
+                except Exception as error:
+                    try:
+                        if tx.status():
+                            tx.restore()
+                    except Exception as recovery_error:
+                        raise ValueError(f"NeuralHub installation stopped: {error}. Automatic recovery stopped: "
+                                         f"{recovery_error}. Keep the journals and run managed recovery.") from error
+                    raise
+        except Exception as error:
+            if snapshot and not active(ctx.executable):
+                restored = restore_snapshot(Path(snapshot))
+                if restored["blocked"]:
+                    raise ValueError(f"{error}. Original files retained at {snapshot}; recovery is pending.") from error
+            raise
     wrapper = ctx.executable.parent / "amdnr-linux/run.sh"
     return {"installed": True, "selected_runtime": runtime, "host_version": host,
             "installed_proxy": PROXY, "exe": str(ctx.executable), "steam_modified": False,
-            "replaced_addons": replaced_addons,
+            "replaced_addons": replaced_addons, "migration_snapshot": snapshot,
             "launch_option_preview": f'"{wrapper}" %command%', "rendering_verified": False,
             "warning": "Compatibility files installed. Launch via Steam to verify model initialization and rendering."}
 
