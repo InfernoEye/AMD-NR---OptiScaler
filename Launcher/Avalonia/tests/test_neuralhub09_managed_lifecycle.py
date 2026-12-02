@@ -182,6 +182,40 @@ class ManagedLifecycleTests(unittest.TestCase):
         self.recover().restore()
         self.assert_recovery(tx)
 
+    def test_system32_hip_is_managed_and_restored_with_cabinet(self):
+        source = self.base / "compiled-hip.dll"
+        source.write_bytes(b"locally compiled HIP7 PE")
+        self.sources[managed.prefix.HIP] = source
+        target = self.system / managed.prefix.HIP
+        for existing in (None, b"prior HIP DLL"):
+            with self.subTest(existing=existing):
+                if existing is not None:
+                    target.write_bytes(existing)
+                tx = self.tx()
+                record = tx.install()
+                self.assertEqual(target.read_bytes(), source.read_bytes())
+                self.assertEqual(record["cabinet_hashes"][managed.prefix.HIP],
+                                 managed.files.digest(source))
+                self.assertTrue(tx.status(verify=True)["integrity"]["ok"])
+                self.recover().restore()
+                if existing is None:
+                    self.assertFalse(target.exists())
+                else:
+                    self.assertEqual(target.read_bytes(), existing)
+                    target.unlink()
+                self.assert_recovery(tx)
+
+    def test_interrupted_prefix_with_hip_restores_previous_state(self):
+        source = self.base / "compiled-hip.dll"
+        source.write_bytes(b"locally compiled HIP7 PE")
+        self.sources[managed.prefix.HIP] = source
+        tx = self.tx()
+        tx.install(stop="prefix")
+        self.assertTrue((self.system / managed.prefix.HIP).exists())
+        self.recover().restore()
+        self.assertFalse((self.system / managed.prefix.HIP).exists())
+        self.assert_recovery(tx)
+
     def test_identical_cabinet_is_borrowed_without_prefix_file_writes(self):
         before = self.prepare_borrowed_cabinet()
         tx = self.tx()
