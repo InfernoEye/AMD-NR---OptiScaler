@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 from pathlib import Path
 import shutil
 import sys
@@ -69,8 +68,8 @@ def _import_source(cache, model=None):
         for folder in sorted(model_cache.glob("nvidia-nr-*")):
             try:
                 source = folder / nr.MODEL_NAME
-                data = nr.inventory(source)
                 prep._guard(source)
+                data = nr.inventory(source)
                 if data["cc_model_eligible"] and nr._verified_cache(folder, data):
                     candidates.append(data)
             except (OSError, ValueError):
@@ -78,6 +77,26 @@ def _import_source(cache, model=None):
     if candidates:
         selected = max(candidates, key=lambda x: x["version_components"])
         return nr.verify_host_link_model(Path(selected["input"]))
+    # Earlier launcher preparations may already contain the exact owned DLL
+    # under its content-addressed Host Link filename. Reuse its verified bytes,
+    # not a generated index or an arbitrary model file.
+    game_cache = cache / "neuralhub-game"
+    prep._guard(game_cache)
+    previous = []
+    if game_cache.is_dir():
+        for workspace in sorted(game_cache.iterdir())[:256]:
+            try:
+                prep._guard(workspace)
+                record = json.loads(prep.check.checked(workspace, prep.RECEIPT, maximum=262144).read_text())
+                if record.get("schema") != 2 or record.get("status") != "prepared":
+                    continue
+                identity = prep.initial.model_identity(record["model"])
+                source = workspace / prep.PAYLOAD / "files" / prep.check.PRIVATE / "data" / ("nr-" + identity["sha256"] + ".dll")
+                previous.append(nr.verify_host_link_model(source, expected=identity))
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+    if previous:
+        return max(previous, key=lambda x: tuple(map(int, x["file_version"].split("."))))
     for candidate in nr.find_in_installed_steam_games():
         if candidate["cc_model_eligible"]:
             prepared = nr.prepare(Path(candidate["input"]), model_cache)
@@ -106,7 +125,7 @@ def prepare_import_drive(cache, workspace, model=None):
                 if not target.is_file():
                     raise ValueError("Invalid previous NR import file.")
                 if prep.check.digest(target) != source["sha256"]:
-                    target.rename(folder / ("previous-" + uuid4().hex + ".dll"))
+                    target.rename(workspace / ("previous-model-" + uuid4().hex + ".dll"))
             if not target.exists():
                 pending = folder / (".model-" + uuid4().hex)
                 try:
@@ -121,7 +140,7 @@ def prepare_import_drive(cache, workspace, model=None):
     # Never point the manager at an unverified stale DLL.
     if identity is None and (target.exists() or target.is_symlink()):
         prep._guard(target)
-        target.rename(folder / ("unverified-" + uuid4().hex + ".dll"))
+        target.rename(workspace / ("unverified-model-" + uuid4().hex + ".dll"))
     dos = workspace / prep.lab.LAB_NAME / "compatdata/pfx/dosdevices"
     prep._guard(dos)
     dos.mkdir(mode=0o700, exist_ok=True)
