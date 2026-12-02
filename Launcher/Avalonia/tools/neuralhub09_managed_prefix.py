@@ -19,6 +19,17 @@ from tools.neuralhub_lzms import build_cabinet_proxy as proxy
 
 MARKER = ".amdnr-neuralhub-prefix"
 NAMES = files.NAMES
+HIP = "amdhip64_7.dll"
+
+
+def inventory_names(inventory):
+    """Accept historical Cabinet-only and current Cabinet + HIP receipts."""
+    keys = set(inventory)
+    if keys == set(NAMES):
+        return NAMES
+    if keys == set(NAMES) | {HIP}:
+        return (*NAMES, HIP)
+    raise ValueError("Invalid managed prefix file inventory.")
 
 
 def state(path):
@@ -37,28 +48,29 @@ def safe_system(pfx):
     return system
 
 
-def check_case(system):
+def check_case(system, names=NAMES):
     for path in system.iterdir():
-        if path.name.casefold() in NAMES and path.name not in NAMES:
+        if path.name.casefold() in names and path.name not in names:
             raise ValueError("Cabinet case conflict: "+path.name)
 
 
 def _borrowed(before,expected):
-    return (expected is not None and set(before)==set(expected)==set(NAMES)
+    return (expected is not None and set(before)==set(expected)
             and all(before[n].get("kind")=="file" and before[n].get("sha256")==expected[n]
-                    for n in NAMES))
+                    for n in before))
 
 
 def plan(system,journal,*,expected=None):
     if files.exists(journal):
         raise ValueError("Existing prefix transaction.")
-    check_case(system)
-    before = {name:state(system/name) for name in NAMES}
+    names = inventory_names(expected) if expected is not None else NAMES
+    check_case(system, names)
+    before = {name:state(system/name) for name in names}
     if _borrowed(before,expected):
         return before
     # Replace the prefix copies with the verified selected-Proton bundle.
     # The actual prior bytes (including an older proxy) are retained for rollback.
-    if any(before[n]["kind"] not in ("absent","file","symlink") for n in NAMES):
+    if any(before[n]["kind"] not in ("absent","file","symlink") for n in names):
         raise ValueError("Unsupported Cabinet target type.")
     return before
 
@@ -106,10 +118,11 @@ def retire_orphan(system, journal, guard):
 
 
 def source_hashes(sources):
-    if sources is None or set(sources)!=set(NAMES):
-        raise ValueError("Invalid Cabinet source inventory.")
+    if sources is None:
+        raise ValueError("Invalid prefix source inventory.")
+    names = inventory_names(sources)
     hashes = {}
-    for name in NAMES:
+    for name in names:
         source = sources[name]
         if any(p.is_symlink() for p in (source,*source.parents)) or not source.is_file():
             raise ValueError("Unsafe Cabinet source: "+name)
@@ -119,6 +132,7 @@ def source_hashes(sources):
 
 def stage(system,journal,sources,guard,stop=None,*,transaction=None,expected=None,prepared=None):
     expected = source_hashes(sources) if expected is None else expected
+    names = inventory_names(expected)
     before = plan(system,journal,expected=expected)
     borrowed = _borrowed(before,expected)
     journal.mkdir(mode=0o700)
@@ -142,7 +156,7 @@ def stage(system,journal,sources,guard,stop=None,*,transaction=None,expected=Non
     # interpreted from its final system32 location, never from the journal.
     originals = journal/"originals"
     originals.mkdir()
-    for name in NAMES:
+    for name in names:
         if before[name]["kind"] != "absent":
             original = originals/name
             os.link(system/name,original,follow_symlinks=False)
@@ -151,7 +165,7 @@ def stage(system,journal,sources,guard,stop=None,*,transaction=None,expected=Non
     files.sync_dir(originals)
     record["originals_layout"] = 1
     after = {}
-    for name in NAMES:
+    for name in names:
         target = journal/name
         files.copy_new(sources[name],target)
         after[name] = state(target)
@@ -162,7 +176,7 @@ def stage(system,journal,sources,guard,stop=None,*,transaction=None,expected=Non
     if prepared is not None:
         prepared()
     guard()
-    for i,name in enumerate((*NAMES[1:],NAMES[0]),1):
+    for i,name in enumerate((*names[1:],names[0]),1):
         target = system/name
         if state(target)!=before[name]:
             raise ValueError("Target changed during stage: "+name)
@@ -192,7 +206,8 @@ def load(system,journal,transaction=None,expected=None):
             or record.get("phase") not in ("preparing","prepared","staged","restored")):
         raise ValueError("Invalid prefix transaction.")
     before,hashes = record["before"],record["hashes"]
-    if (set(before)!=set(NAMES) or set(game.manifest(hashes))!=set(NAMES)
+    names = inventory_names(game.manifest(hashes))
+    if (set(before)!=set(names)
             or (expected is not None and hashes!=expected)):
         raise ValueError("Invalid Cabinet file inventory.")
     mode = record.get("mode","managed")
@@ -201,21 +216,22 @@ def load(system,journal,transaction=None,expected=None):
                                          and record.get("after")!=before):
             raise ValueError("Invalid borrowed Cabinet state.")
         return record
-    if mode!="managed" or any(before[n].get("kind") not in ("absent","file","symlink") for n in NAMES):
+    if mode!="managed" or any(before[n].get("kind") not in ("absent","file","symlink") for n in names):
         raise ValueError("Invalid original Cabinet state.")
-    if record.get("originals_layout") != 1 and (before["cabinet.dll"].get("kind") not in ("file","symlink") or any(before[n]["kind"]!="absent" for n in NAMES[1:])):
+    if record.get("originals_layout") != 1 and (names != NAMES or before["cabinet.dll"].get("kind") not in ("file","symlink") or any(before[n]["kind"]!="absent" for n in NAMES[1:])):
         raise ValueError("Invalid legacy Cabinet backup layout.")
     if record["phase"] in ("prepared","staged"):
         after = record["after"]
-        if set(after)!=set(NAMES) or any(
-                after[n].get("kind")!="file" or after[n].get("sha256")!=hashes[n] for n in NAMES):
+        if set(after)!=set(names) or any(
+                after[n].get("kind")!="file" or after[n].get("sha256")!=hashes[n] for n in names):
             raise ValueError("Invalid staged Cabinet state.")
     return record
 
 
 def verify_staged(system,record):
-    check_case(system)
-    if any(state(system/n)!=record["after"][n] for n in NAMES):
+    names = inventory_names(record["hashes"])
+    check_case(system, names)
+    if any(state(system/n)!=record["after"][n] for n in names):
         raise ValueError("Installed Cabinet mismatch.")
 
 
@@ -226,7 +242,8 @@ def recovery_plan(system,journal,*,transaction=None,expected=None):
         # replaces them after staging. Recovery does not touch those paths.
         return record
     before,after = record["before"],record["after"]
-    for name in NAMES:
+    names = inventory_names(record["hashes"])
+    for name in names:
         prior = before[name]
         if prior["kind"] == "absent":
             continue
@@ -242,8 +259,8 @@ def recovery_plan(system,journal,*,transaction=None,expected=None):
             source = original
         if not source.is_file() or source.stat().st_size>64*1024**2 or files.digest(source)!=prior["sha256"]:
             raise ValueError("Original Cabinet backup bytes changed: "+name)
-    check_case(system)
-    for name in NAMES:
+    check_case(system, names)
+    for name in names:
         saved = journal/name
         if saved.is_symlink() or state(saved)!=after[name]:
             raise ValueError("Changed staged Cabinet binary: "+name)
@@ -261,7 +278,8 @@ def recover(system,journal,sources,guard,*,transaction=None,expected=None):
     guard()
     if record["phase"] != "preparing" and record.get("mode")!="borrowed":
         before,after = record["before"],record["after"]
-        for name in NAMES:
+        names = inventory_names(record["hashes"])
+        for name in names:
             target = system/name
             current = state(target)
             if current == before[name]:
@@ -282,7 +300,7 @@ def recover(system,journal,sources,guard,*,transaction=None,expected=None):
                 os.replace(pending,target)
                 files.sync_dir(journal)
             files.sync_dir(system)
-        if any(state(system/n)!=before[n] for n in NAMES):
+        if any(state(system/n)!=before[n] for n in names):
             raise ValueError("Cabinet restoration verification failed.")
     record["phase"]="restored"
     files.atomic_json(journal/"receipt.json",record)
