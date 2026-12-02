@@ -87,8 +87,6 @@ def host_asset(version, *, opener=None):
     if not isinstance(version, str) or not HOST_VERSION.fullmatch(version):
         raise ValueError(f"Invalid AMDNR host version: {version!r}.")
     name = f"AMDNR-v{version}.zip"
-    if name == R30:
-        return name, SPECS[R30]
     return name, _exact(HOST_REPO, "Alpha" + version, name, 1024**3, opener)
 
 
