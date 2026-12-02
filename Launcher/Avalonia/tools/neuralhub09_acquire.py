@@ -238,9 +238,12 @@ def run(workspace,approve):
         raise ValueError("Choose new non-redirected workspace.")
     if community.VERSION!="0.3.7":
         raise ValueError("Unreviewed community release version.")
+    specs = dict(SPECS)
+    for name, spec in (host_asset("0.3.5.8.30"), setup_asset("0.9.0")):
+        specs[name] = spec
     report={"schema":1,"status":"preview","workspace":str(workspace),
             "packages":{n:{"url":s[0],"sha256":s[1],"expected_bytes":s[2]}
-                        for n,s in SPECS.items()},
+                        for n,s in specs.items()},
             "installer_executed":False,"game_modified":False,"prefix_modified":False,
             "install_ready":False}
     if not approve:
@@ -249,7 +252,7 @@ def run(workspace,approve):
     sync_dir(workspace.parent)
     receipt=workspace/"acquisition.json"
     try:
-        for name,spec in SPECS.items():
+        for name,spec in specs.items():
             print("Acquiring "+name,file=sys.stderr,flush=True)
             report["status"]="acquiring"
             atomic_json(receipt,report)
