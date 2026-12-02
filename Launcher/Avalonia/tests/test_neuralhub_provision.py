@@ -1,0 +1,94 @@
+from pathlib import Path
+import hashlib
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+import neuralhub_provision as provision
+
+
+class OfficialProvisionTests(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name)
+        self.cache = self.root / "cache"
+        self.live = self.root / "game"
+        self.live.mkdir()
+        self.exe = self.live / "Shipping.exe"
+        self.exe.write_bytes(b"game executable")
+        (self.live / "version.dll").write_bytes(b"existing AMDNR")
+        self.ctx = SimpleNamespace(executable=self.exe, appid="123", proton=self.root/"proton",
+                                   guard=lambda: None)
+        self.host, self.runtime = "0.3.5.8.30", "0.9.0"
+        self.workspace = provision.workspace_for(self.cache, self.ctx, self.host, self.runtime)
+        self.workspace.mkdir(parents=True)
+        self.target = provision._target(self.workspace, self.ctx)
+        self.target.parent.mkdir()
+        self.target.write_bytes(self.exe.read_bytes())
+        self.vendor = self.workspace / provision.prep.lab.LAB_NAME / provision.prep.VENDOR_RELATIVE
+        self.vendor.mkdir(parents=True)
+
+    def test_completion_cannot_assemble_before_manager_session(self):
+        with patch.object(provision.prep.initial, "prepare") as assembly:
+            with self.assertRaisesRegex(ValueError, "Launch the official manager"):
+                provision.complete(self.cache, self.ctx, self.host, self.runtime, approved=True)
+            assembly.assert_not_called()
+        self.assertEqual((self.live/"version.dll").read_bytes(), b"existing AMDNR")
+
+    def test_manager_close_alone_does_not_count_as_game_deployment(self):
+        with self.assertRaisesRegex(ValueError, "has not deployed"):
+            provision.capture(self.workspace, self.ctx, self.runtime)
+        self.assertEqual((self.live/"version.dll").read_bytes(), b"existing AMDNR")
+
+    def test_capture_requires_official_index_and_preserves_its_bytes(self):
+        deployed = self.target.parent / "version.dll"
+        deployed.write_bytes(b"vendor game hook")
+        with patch.object(provision.loader, "loader_files", return_value={"version.dll": deployed}),              patch.object(provision.prep, "_host"):
+            with self.assertRaisesRegex(ValueError, "Missing"):
+                provision.capture(self.workspace, self.ctx, self.runtime)
+            data = self.vendor / "data"
+            data.mkdir()
+            model = b"vendor imported model"
+            digest = hashlib.sha256(model).hexdigest()
+            filename = "nr-" + digest + ".dll"
+            (data/filename).write_bytes(model)
+            index = data/"index.ini"
+            original = ("[nr]\nFile=" + filename + "\nSha256=" + digest +
+                        "\nFileVersion=310.9.16.0\nModels=HT, CC\n")
+            index.write_text(original)
+            identity = {"sha256": digest, "file_version": "310.9.16.0", "input": str(data/filename)}
+            with patch.object(provision.prep.nr, "verify_host_link_model", return_value=identity):
+                vendor, selected, imported_index, evidence = provision.capture(self.workspace, self.ctx, self.runtime)
+            self.assertEqual(vendor, self.vendor)
+            self.assertEqual(selected, identity)
+            self.assertEqual(imported_index.read_text(), original)
+            self.assertEqual(evidence["model_index"], hashlib.sha256(original.encode()).hexdigest())
+        self.assertEqual((self.live/"version.dll").read_bytes(), b"existing AMDNR")
+
+    def test_phase_persists_and_is_bound_to_game(self):
+        record = provision._binding(self.ctx, self.host, self.runtime)
+        provision._write(self.workspace, record, "manager_ready")
+        result = provision.status(self.cache, self.ctx, self.host, self.runtime)
+        self.assertEqual(result["phase"], "manager_ready")
+        self.assertEqual(result["deployment_target"], str(self.target))
+        other = SimpleNamespace(executable=self.live/"Other.exe", appid="456", proton=self.ctx.proton)
+        with self.assertRaisesRegex(ValueError, "different game"):
+            provision._read(self.workspace, other, self.host, self.runtime)
+
+    def test_manager_launch_keeps_workflow_pending_until_completion(self):
+        record = {**provision._binding(self.ctx, self.host, self.runtime),
+                  "setup": ["setup", "digest", 1]}
+        provision._write(self.workspace, record, "manager_ready")
+        with patch.object(provision.prep.lab, "run_installed_manager",
+                          return_value={"status": "vendor_manager_exited"}) as manager:
+            result = provision.launch_manager(self.cache, self.ctx, self.host, self.runtime, approved=True)
+        self.assertEqual(result["phase"], "manager_closed")
+        self.assertEqual(manager.call_args.kwargs["deployment_target"], self.target)
+        self.assertEqual(manager.call_args.kwargs["wine_bundle"], self.workspace/provision.prep.LINUX_BUNDLE)
+        self.assertEqual((self.live/"version.dll").read_bytes(), b"existing AMDNR")
+
+
+if __name__ == "__main__":
+    unittest.main()
