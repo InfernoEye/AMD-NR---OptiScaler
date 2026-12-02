@@ -28,7 +28,7 @@ def valid_prefix(compat: Path) -> Path | None:
 def process_matches(exe: Path, appid: str, proc: Path = Path("/proc")) -> list[dict]:
     matches = []
     for entry in proc.iterdir():
-        if not entry.name.isdecimal():
+        if not entry.name.isdecimal() or int(entry.name) == os.getpid():
             continue
         try:
             if entry.stat().st_uid != os.getuid():
@@ -39,7 +39,15 @@ def process_matches(exe: Path, appid: str, proc: Path = Path("/proc")) -> list[d
             # matching executable basename AND Steam AppID for those paths.
             names = [a.decode(errors="replace").replace("\\", "/").rsplit("/", 1)[-1].casefold()
                      for a in args]
-            if exe.name.casefold() not in names:
+            if not names:
+                continue
+            # Wine typically exposes the Windows executable as argv[0].
+            # Also accept an explicit Wine loader followed by the executable,
+            # but never match an arbitrary Python/shell/diagnostic argument.
+            loader = names[0]
+            is_wine = loader in {"wine", "wine64", "wine-preloader", "wine64-preloader"}
+            if names[0] != exe.name.casefold() and not (
+                    is_wine and len(names) > 1 and names[1] == exe.name.casefold()):
                 continue
             with (entry / "environ").open("rb") as stream:
                 raw = stream.read(1024 * 1024)
