@@ -157,6 +157,33 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual((first / "original/version.dll").read_text(), "first")
         self.assertEqual((second / "original/version.dll").read_text(), "second")
 
+    def test_neuralhub_replacement_preserves_conflicting_files_and_unrelated_resources(self):
+        import hashlib
+        from bridge_migration import restore_snapshot
+        private = self.root / modern.check.PRIVATE
+        private.mkdir()
+        (private / "neuralhub_host.dll").write_bytes(b"old host")
+        (self.root / "OptiScaler.ini").write_bytes(b"old config")
+        (self.root / "dxgi.dll").write_bytes(b"old hook")
+        (self.root / "LICENSE").write_bytes(b"old license")
+        (self.root / "unrelated.dat").write_bytes(b"game owned")
+        (self.root / "same.txt").write_bytes(b"same")
+        hashes = {name: hashlib.sha256(data).hexdigest() for name, data in {
+            "version.dll": b"new hook", "OptiScaler.ini": b"new config",
+            "LICENSE": b"new license", "same.txt": b"same",
+        }.items()}
+        backup = modern.backup_install_conflicts(self.exe, hashes)
+        snapshot = Path(backup["snapshot"])
+        for name, data in {"OptiScaler.ini": b"old config", "dxgi.dll": b"old hook",
+                           "LICENSE": b"old license",
+                           modern.check.PRIVATE + "/neuralhub_host.dll": b"old host"}.items():
+            self.assertFalse((self.root / name).exists())
+            self.assertEqual((snapshot / "original" / name).read_bytes(), data)
+        self.assertEqual((self.root / "unrelated.dat").read_bytes(), b"game owned")
+        self.assertEqual((self.root / "same.txt").read_bytes(), b"same")
+        self.assertFalse(restore_snapshot(snapshot)["blocked"])
+        self.assertEqual((self.root / "OptiScaler.ini").read_bytes(), b"old config")
+
     def test_interrupted_switch_restores_old_runtime(self):
         old = {"host": self.host, "runtime": "lmxxf", "proxy": "winmm.dll"}
         new = {"host": self.host, "runtime": "0.9.0", "proxy": "version.dll"}
