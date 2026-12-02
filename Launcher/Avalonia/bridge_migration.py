@@ -178,6 +178,35 @@ def _installed_snapshots(root: Path) -> list[Path]:
     return installed
 
 
+def retain_all_for_force_remove(executable: Path) -> dict:
+    """Abandon all historical rollback attempts without reinstalling old hooks."""
+    root = game_root(executable)
+    base = root / SNAPSHOTS
+    retained, issues = [], []
+    if not base.exists():
+        return {"retained": retained, "issues": issues}
+    if base.is_symlink() or not base.is_dir():
+        return {"retained": retained, "issues": ["Unsafe migration history: " + str(base)]}
+    for snapshot in base.iterdir():
+        try:
+            if snapshot.is_symlink() or not snapshot.is_dir():
+                raise ValueError("Unsafe snapshot")
+            path = snapshot / MANIFEST
+            if path.is_symlink() or not path.is_file():
+                raise ValueError("Missing or redirected manifest")
+            doc = json.loads(path.read_text(encoding="utf-8"))
+            if doc.get("root") != str(root):
+                raise ValueError("Wrong migration root")
+            if doc.get("status") in ("installed", "moving", "backed_up", "needs_recovery"):
+                doc["previous_status"] = doc["status"]
+                doc["status"] = "retained_after_uninstall"
+                _manifest(snapshot, doc)
+                retained.append(str(snapshot))
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            issues.append(str(snapshot) + ": " + str(error))
+    return {"retained": retained, "issues": issues}
+
+
 def retain_ambiguous_history(executable: Path) -> list[dict]:
     """Preserve old backup bytes without guessing which originals to restore."""
     installed = _installed_snapshots(game_root(executable))
