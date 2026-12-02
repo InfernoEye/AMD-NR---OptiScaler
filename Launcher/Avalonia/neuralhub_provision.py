@@ -100,7 +100,10 @@ def provision(cache, ctx, host, runtime, *, model=None, compiler=None, approved=
             _progress("Building HIP7, native ROCm, signal guard and Cabinet compatibility before starting NeuralHub…")
             prep.linux.prepare(ctx.proton, prep.linux.discover_native_hip(), bundle,
                                approved=True, source_archive=archive)
-        setup = prep.acquire.ensure_cached(assets, name, (record["setup_url"], digest, size))
+        # Release acquisition expects (url, sha256, exact_size, byte_limit).
+        # The lab identity intentionally has only three fields. Published
+        # setup metadata uses the exact asset size as its download limit.
+        setup = prep.acquire.ensure_cached(assets, name, (record["setup_url"], digest, size, size))
         root = workspace / prep.lab.LAB_NAME
         if root.exists():
             try:
