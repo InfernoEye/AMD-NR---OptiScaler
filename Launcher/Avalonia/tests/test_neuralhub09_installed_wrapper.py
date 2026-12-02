@@ -58,6 +58,7 @@ class InstalledWrapperTests(unittest.TestCase):
         shutil.copytree(self.scratch, self.game, dirs_exist_ok=True)
         for name in runtime.PREFIX_CABINET:
             shutil.copyfile(self.bundle / "cabinet" / name, self.system / name)
+        shutil.copyfile(self.bundle / runtime.HIP_PE, self.system / runtime.HIP_DLL)
         self.installed = self.game / wrapper.WRAPPER
 
     def test_staged_paths_and_hashes_match_verified_game(self):
@@ -204,6 +205,16 @@ class InstalledWrapperTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Changed activation file'):
             wrapper.verify_installed(self.game)
         self.assertEqual(previous.read_bytes(), b'other HIP')
+
+    def test_new_install_requires_system32_hip_and_old_receipt_remains_readable(self):
+        (self.system / runtime.HIP_DLL).unlink()
+        with self.assertRaises((ValueError, OSError)):
+            wrapper.verify_installed(self.game)
+        receipt = self.installed / runtime.RECEIPT
+        record = json.loads(receipt.read_text())
+        record["schema"] = 1
+        receipt.write_text(json.dumps(record))
+        wrapper.verify_installed(self.game)
 
     def test_bad_inventory_value_cannot_skip_hash_verification(self):
         receipt = self.installed / runtime.RECEIPT
