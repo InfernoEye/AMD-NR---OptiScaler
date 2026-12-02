@@ -114,6 +114,20 @@ class RoutingTests(unittest.TestCase):
                 modern.install(self.ctx, self.host, "0.9.0", assets)
         verify.assert_called_once_with(payload)
 
+    def test_overlapping_addons_are_replaced_without_additional_approval(self):
+        records = {"overlap.zip": {"files": {"LICENSE": "old"}, "replaced": {}},
+                   "unrelated.zip": {"files": {"other.dll": "old"}, "replaced": {}}}
+        with patch.object(cli, "_component_records", return_value=records), \
+                patch.object(cli, "remove_component", return_value={"removed": True}) as remove:
+            self.assertEqual(modern.remove_overlapping_addons(self.exe, ["license"]), [{"removed": True}])
+        remove.assert_called_once_with(self.exe, "overlap.zip", backup_modified=True, force=True)
+
+    def test_legacy_recovery_uses_backup_and_replace(self):
+        choice = {"host": self.host, "runtime": "lmxxf", "proxy": "winmm.dll"}
+        with patch.object(bridge, "_install_legacy", return_value={"installed": True}) as install:
+            transition._install(self.exe, choice, None)
+        self.assertTrue(install.call_args.kwargs["replace_existing"])
+
     def test_interrupted_switch_restores_old_runtime(self):
         old = {"host": self.host, "runtime": "lmxxf", "proxy": "winmm.dll"}
         new = {"host": self.host, "runtime": "0.9.0", "proxy": "version.dll"}
