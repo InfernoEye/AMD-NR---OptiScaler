@@ -27,6 +27,9 @@ from tools.neuralhub09_cabinet_transaction import atomic_json,copy_new,exists,re
 MARKER = ".amdnr-neuralhub-managed"
 PRESERVABLE_CONFIGS = frozenset({"OptiScaler.ini",check.PRIVATE+"/settings.ini",check.PRIVATE+"/neuralhub.ini"})
 CONFIG_LIMIT = 4*1024**2
+# The approved launcher repair path also preserves a replaced AMDNR proxy.
+PRESERVABLE_FILES = PRESERVABLE_CONFIGS | {"version.dll"}
+RECOVERY_LIMIT = 512*1024**2
 
 
 def identity(path):
@@ -192,7 +195,7 @@ def load(root,journal,hashes,transaction=None):
 
 
 def _config_digest(path):
-    if path.is_symlink() or not path.is_file() or path.stat().st_size>CONFIG_LIMIT:
+    if path.is_symlink() or not path.is_file() or path.stat().st_size>RECOVERY_LIMIT:
         raise ValueError("Unsafe or oversized managed configuration: "+str(path))
     return check.digest(path)
 
@@ -209,7 +212,7 @@ def recovery_plan(root,journal,hashes,*,transaction=None,backup=None,preserve_re
         return record,{}
     preserved = {}
     replacements = record.get("replacement_configs",{})
-    if not isinstance(replacements,dict) or not set(replacements)<=PRESERVABLE_CONFIGS.intersection(record["owned"]):
+    if not isinstance(replacements,dict) or not set(replacements)<=PRESERVABLE_FILES.intersection(record["owned"]):
         raise ValueError("Invalid replacement configuration inventory.")
     for name in record["owned"]:
         source = safe(journal/"staging",name)
@@ -218,7 +221,7 @@ def recovery_plan(root,journal,hashes,*,transaction=None,backup=None,preserve_re
             raise ValueError("Changed game ownership link: "+name)
         live = exists(target)
         replaced = live and (not target.is_file() or identity(target)!=identity(source))
-        saved = safe(backup,name) if name in PRESERVABLE_CONFIGS and backup is not None else None
+        saved = safe(backup,name) if name in PRESERVABLE_FILES and backup is not None and (name in PRESERVABLE_CONFIGS or preserve_replaced_configs) else None
         if replaced or name in replacements:
             if not preserve_replaced_configs or saved is None:
                 raise ValueError("Game target was externally replaced; move it aside and retry: "+name)
