@@ -116,20 +116,30 @@ class ManagedLifecycleTests(unittest.TestCase):
         self.assertEqual(self.reg.values, {"unrelated": "builtin"})
         self.assertFalse(tx.prefix_journal.exists())
 
-    def test_nonidentical_or_redirected_cabinet_is_not_borrowed(self):
+    def test_nonidentical_cabinet_and_aliases_are_replaced_and_restored(self):
         self.prepare_borrowed_cabinet()
+        self.cabinet.write_bytes(b"older patched Cabinet")
         alias = self.system / "amdnr_lzms.dll"
-        alias.write_bytes(b"not a matching build")
-        tx = self.tx()
-        with self.assertRaisesRegex(ValueError, "migration required"):
-            tx.preflight()
         alias.unlink()
         alias.symlink_to(self.sources["amdnr_lzms.dll"])
-        with self.assertRaisesRegex(ValueError, "migration required"):
-            tx.install()
-        self.assertFalse(tx.control.exists())
+        before = {name: managed.prefix.state(self.system / name) for name in managed.prefix.NAMES}
+        tx = self.tx()
+        self.assertIsNone(tx.preflight())
+        tx.install()
+        for name, source in self.sources.items():
+            self.assertEqual((self.system / name).read_bytes(), source.read_bytes())
+            self.assertFalse((self.system / name).is_symlink())
+        self.recover().restore()
+        self.assertEqual(before, {name: managed.prefix.state(self.system / name) for name in before})
         self.assertTrue(alias.is_symlink())
-        self.assertEqual(self.reg.probes, 0)
+
+    def test_missing_cabinet_is_installed_and_removed(self):
+        self.cabinet.unlink()
+        tx = self.tx()
+        tx.install()
+        self.assertTrue(self.cabinet.is_file())
+        self.recover().restore()
+        self.assertFalse(self.cabinet.exists())
 
     def test_changed_borrowed_cabinet_is_reported_but_not_removed(self):
         self.prepare_borrowed_cabinet()
