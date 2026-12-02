@@ -2903,6 +2903,8 @@ def main() -> int:
                         help="Read-only bounded discovery of GPU/Proton and local x64 compiler candidates")
     parser.add_argument("--bridge-status-json", action="store_true",
                         help="Read-only community ROCm bridge compatibility and conflict status")
+    parser.add_argument("--bridge-refresh-hosts", action="store_true",
+                        help="Refresh official AMDNR host catalogue online")
     parser.add_argument("--bridge-hosts-json", action="store_true",
                         help="Show reviewed AMDNR host versions and allowed runtime combinations")
     parser.add_argument("--bridge-host-version", type=str, default=None,
@@ -3036,6 +3038,12 @@ def main() -> int:
     if args.bridge_discover_json or args.bridge_status_json or args.bridge_hosts_json or args.bridge_steam_preview_json or args.bridge_check_updates_json or args.bridge_prepare is not None or args.bridge_install or args.bridge_update or args.bridge_switch_proxy or args.bridge_remove or args.bridge_recover_migration:
         try:
             import community_bridge
+            community_bridge.load_discovered_hosts()
+            if args.bridge_hosts_json and args.bridge_refresh_hosts:
+                try:
+                    community_bridge.refresh_host_specs()
+                except (OSError, ValueError, TimeoutError) as exc:
+                    print("Host refresh unavailable; using saved profiles: " + str(exc), file=sys.stderr)
             if args.bridge_discover_json:
                 if args.exe is None:
                     parser.error("--bridge-discover-json requires --exe")
