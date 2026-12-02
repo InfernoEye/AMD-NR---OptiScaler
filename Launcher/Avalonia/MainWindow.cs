@@ -2646,8 +2646,8 @@ public sealed class MainWindow : Window
             bool neuralWritable = writable && catalogLoaded && neuralPreparationKnown && neural?.Installable == true;
             neuralVersionPicker.IsEnabled = !locked && catalogLoaded && hostCatalog?.NeuralHub.Length > 0;
             var managerReady = neuralProvisionPhase is "manager_ready" or "manager_closed" or "prepared";
-            neuralPrepare.IsEnabled = neuralWritable && !managerReady && neuralApproval.IsChecked == true;
-            neuralManager.IsEnabled = neuralWritable && managerReady && neuralProvisionPhase != "prepared" && neuralApproval.IsChecked == true;
+            neuralPrepare.IsEnabled = neuralWritable && neuralApproval.IsChecked == true;
+            neuralManager.IsEnabled = neuralWritable && managerReady && neuralApproval.IsChecked == true;
             neuralSetup.IsEnabled = neuralWritable && (neuralProvisionPhase is "manager_closed" or "prepared") && neuralApproval.IsChecked == true;
             neuralSetup.Content = sameNeuralPair && neuralPrepared ? "3. REPAIR NEURALHUB" : "3. COMPLETE AMDNR INTEGRATION";
             neuralRemove.IsVisible = neuralManaged && !migrationPending;
@@ -2917,11 +2917,11 @@ public sealed class MainWindow : Window
                     neuralImportVersion = BridgeRuntimeCatalog.ReadString(provision, "model_version") ?? "";
                 }
                 neuralPreparationStatus.Text = recovery ? "Interrupted operation requires recovery; changes are blocked."
-                    : neuralPrepared ? "Genuine vendor deployment prepared. Rendering is not verified."
+                    : neuralPrepared ? "Cached vendor deployment ready. You can repeat steps 1 and 2, or complete integration directly. Rendering is not verified."
                     : neuralProvisionPhase == "manager_closed" ? "Manager closed. Complete integration if model import and game deployment finished, or reopen the manager."
                     : neuralProvisionPhase == "manager_ready" ? "Dependencies ready. Launch the manager, import your NR model, and install to the staging executable below."
                     : "First install the selected NeuralHub manager and compatibility dependencies.";
-                if (neuralDeploymentTarget.Length > 0 && (neuralProvisionPhase is "manager_ready" or "manager_closed"))
+                if (neuralDeploymentTarget.Length > 0 && (neuralProvisionPhase is "manager_ready" or "manager_closed" or "prepared"))
                 {
                     neuralPreparationStatus.Text += Environment.NewLine + Environment.NewLine +
                         (neuralImportReady ? "NR model ready (" + neuralImportVersion + ")." : "The launcher checks the local model cache when you launch NeuralHub.") +
