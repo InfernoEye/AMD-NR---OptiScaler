@@ -34,6 +34,29 @@ class PersistentNeuralHubLabTests(unittest.TestCase):
         self.addCleanup(self.sha_patch.stop)
         self.size_patch = patch.object(lab, "prepare", wraps=lab.prepare)
 
+    def test_game_drive_points_only_to_private_deployment_and_reuses_mapping(self):
+        workspace = self.home / "vendor"
+        root = workspace / lab.LAB_NAME
+        dos = root / "compatdata/pfx/dosdevices"
+        dos.mkdir(parents=True)
+        target = workspace / "vendor-game" / "Game-Win64-Shipping.exe"
+        target.parent.mkdir()
+        target.write_bytes(b"fixture")
+        live = workspace / "live-game"
+        live.mkdir()
+        (live / target.name).write_bytes(b"original")
+        drive = dos / "g:"
+        drive.symlink_to(live)
+        self.assertEqual(lab.configure_game_drive(root, target), r"G:\Game-Win64-Shipping.exe")
+        self.assertEqual(drive.resolve(), target.parent)
+        self.assertEqual((drive / target.name).read_bytes(), b"fixture")
+        self.assertEqual((live / target.name).read_bytes(), b"original")
+        old = list(dos.glob(".amdnr-previous-g-*"))
+        self.assertEqual(len(old), 1)
+        self.assertEqual(old[0].resolve(), live)
+        lab.configure_game_drive(root, target)
+        self.assertEqual(list(dos.glob(".amdnr-previous-g-*")), old)
+
     def test_import_drive_survives_proton_startup(self):
         workspace = self.home / "vendor"
         root = workspace / lab.LAB_NAME
