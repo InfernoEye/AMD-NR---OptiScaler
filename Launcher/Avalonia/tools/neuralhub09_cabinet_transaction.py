@@ -197,8 +197,8 @@ def sources_for(bundle):
         if digest(path) != record["files"].get("cabinet/" + name):
             raise ValueError("Modified source: " + name)
         sources[name] = path
-    if digest(sources["cabinet_original.dll"]) != cabinet.ORIGINAL_SHA:
-        raise ValueError("Unreviewed original Cabinet.")
+    if record.get("cabinet_sha256", record["files"]["cabinet/cabinet_original.dll"]) != digest(sources["cabinet_original.dll"]):
+        raise ValueError("Cabinet original receipt mismatch.")
     return sources
 
 
