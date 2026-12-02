@@ -34,6 +34,54 @@ class PersistentNeuralHubLabTests(unittest.TestCase):
         self.addCleanup(self.sha_patch.stop)
         self.size_patch = patch.object(lab, "prepare", wraps=lab.prepare)
 
+    def test_manager_bundle_builds_once_and_verifies_on_reuse(self):
+        from tools import neuralhub09_linux_prepare as linux
+        from tools import neuralhub09_launch_options as launch
+        libraries = self.home / "libraries"
+        libraries.mkdir()
+        hip = libraries / "libamdhip64.so.7.0"
+        hip.write_bytes(b"test HIP")
+        (libraries / "libamdhip64.so.7").symlink_to(hip)
+        def build(proton, native_hip, output, *, approved):
+            self.assertEqual(native_hip, hip)
+            self.assertTrue(approved)
+            output.mkdir(parents=True)
+        with (patch.object(linux, "prepare", side_effect=build) as prepared,
+              patch.object(launch, "verify") as verified):
+            first = lab.prepare_manager_bundle(lab.lab_location(), self.proton,
+                                               library_dirs=[libraries])
+            second = lab.prepare_manager_bundle(lab.lab_location(), self.proton,
+                                                library_dirs=[libraries])
+            self.assertEqual(first, second)
+            prepared.assert_called_once()
+            self.assertEqual(verified.call_count, 2)
+            verified.side_effect = ValueError("tampered bundle")
+            with self.assertRaisesRegex(ValueError, "tampered"):
+                lab.prepare_manager_bundle(lab.lab_location(), self.proton,
+                                           library_dirs=[libraries])
+            prepared.assert_called_once()
+
+    def test_manager_bundle_refuses_missing_and_ambiguous_hip(self):
+        from tools import neuralhub09_linux_prepare as linux
+        libraries = self.home / "libraries"
+        libraries.mkdir()
+        with patch.object(linux, "prepare") as prepared:
+            with self.assertRaisesRegex(ValueError, "found 0"):
+                lab.prepare_manager_bundle(lab.lab_location(), self.proton,
+                                           library_dirs=[libraries])
+            for name in ("libamdhip64.so.7.0", "libamdhip64.so.7.1"):
+                (libraries / name).write_bytes(b"test")
+            with self.assertRaisesRegex(ValueError, "found 2"):
+                lab.prepare_manager_bundle(lab.lab_location(), self.proton,
+                                           library_dirs=[libraries])
+            prepared.assert_not_called()
+
+    def test_manager_auto_bundle_requires_consent(self):
+        with patch.object(lab, "prepare_manager_bundle") as prepared:
+            with self.assertRaisesRegex(ValueError, "approval"):
+                lab.run_installed_manager(auto_wine_bundle=True)
+            prepared.assert_not_called()
+
     def test_preview_instructions_scoped_to_webview_process(self):
         self.assertIn("msedgewebview2.exe", lab.WEBVIEW_REG_KEY)
         self.assertNotIn("NeuralHub.exe", lab.WEBVIEW_REG_KEY)
