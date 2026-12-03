@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - feature/native-linux-launcher
+      - feature/neuralhub-game-integration
     tags:
       - 'linux-v*'
     paths:
@@ -42,6 +43,9 @@ jobs:
       - name: Stamp first beta launcher version
         if: github.ref == 'refs/heads/feature/native-linux-launcher'
         run: echo "linux-v0.1.0-beta.1" > Launcher/Avalonia/VERSION
+      - name: Stamp NeuralHub integration test build
+        if: github.ref == 'refs/heads/feature/neuralhub-game-integration'
+        run: echo "linux-neuralhub-test-${GITHUB_SHA:0:8}" > Launcher/Avalonia/VERSION
       - name: Publish self-contained Linux launcher
         run: >-
           dotnet publish Launcher/Avalonia/Amdnr.Avalonia.csproj
