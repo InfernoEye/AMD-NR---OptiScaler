@@ -2437,6 +2437,7 @@ public sealed class MainWindow : Window
         string neuralDeploymentTarget = "";
         string neuralDeploymentWindows = "";
         bool neuralImportReady = false;
+        bool neuralStageVerified = false;
         string neuralImportVersion = "";
         bool bootstrappingCatalog = false;
         int bridgeStatusRequest = 0;
@@ -2649,7 +2650,9 @@ public sealed class MainWindow : Window
             var managerReady = neuralProvisionPhase is "manager_ready" or "manager_closed" or "prepared";
             neuralPrepare.IsEnabled = neuralWritable && neuralApproval.IsChecked == true;
             neuralManager.IsEnabled = neuralWritable && managerReady && neuralApproval.IsChecked == true;
-            neuralSetup.IsEnabled = neuralWritable && (neuralProvisionPhase is "manager_closed" or "prepared") && neuralApproval.IsChecked == true;
+            neuralSetup.IsEnabled = neuralWritable &&
+                (neuralProvisionPhase == "prepared" || (neuralProvisionPhase == "manager_closed" && neuralStageVerified)) &&
+                neuralApproval.IsChecked == true;
             neuralSetup.Content = sameNeuralPair && neuralPrepared ? "3. REPAIR NEURALHUB" : "3. COMPLETE AMDNR INTEGRATION";
             neuralRemove.IsVisible = neuralManaged && !migrationPending;
             neuralRecover.IsVisible = bridgeStatusKnown && migrationPending;
@@ -2892,6 +2895,7 @@ public sealed class MainWindow : Window
             neuralDeploymentTarget = "";
             neuralDeploymentWindows = "";
             neuralImportReady = false;
+            neuralStageVerified = false;
             neuralImportVersion = "";
             neuralPreparationStatus.Text = "";
             Buttons();
@@ -2923,15 +2927,25 @@ public sealed class MainWindow : Window
                     neuralDeploymentWindows = BridgeRuntimeCatalog.ReadString(provision, "deployment_windows") ?? "";
                     neuralImportReady = provision.TryGetProperty("import_ready", out var importReady) && importReady.ValueKind == JsonValueKind.True;
                     neuralImportVersion = BridgeRuntimeCatalog.ReadString(provision, "model_version") ?? "";
+                    neuralStageVerified = provision.TryGetProperty("stage_verified", out var staged) && staged.ValueKind == JsonValueKind.True;
                 }
                 var provisionError = root.TryGetProperty("vendor_provision", out var details)
                     ? BridgeRuntimeCatalog.ReadString(details, "error") : null;
                 neuralPreparationStatus.Text = recovery ? "Interrupted operation requires recovery; changes are blocked."
                     : !string.IsNullOrWhiteSpace(provisionError) ? provisionError
                     : neuralPrepared ? "Cached vendor deployment ready. You can repeat steps 1 and 2, or complete integration directly. Rendering is not verified."
-                    : neuralProvisionPhase == "manager_closed" ? "Manager closed. Complete integration if model import and game deployment finished, or reopen the manager."
+                    : neuralProvisionPhase == "prepared" ? "Cached payload needs repair. Complete integration to rebuild from the vendor deployment."
+                    : neuralProvisionPhase == "manager_closed" ? "Vendor model and staging loader verified. Complete integration into the live game."
                     : neuralProvisionPhase == "manager_ready" ? "Dependencies ready. Launch the manager, import your NR model, and install to the staging executable below."
                     : "First install the selected NeuralHub manager and compatibility dependencies.";
+                if (root.TryGetProperty("vendor_provision", out var probeDetails) &&
+                    probeDetails.TryGetProperty("native_hip_probe", out var hipProbe) && hipProbe.ValueKind == JsonValueKind.Object)
+                {
+                    neuralPreparationStatus.Text += Environment.NewLine + "Native HIP probe: runtime " +
+                        hipProbe.GetProperty("runtime_version_raw").GetRawText() + ", driver " +
+                        hipProbe.GetProperty("driver_version_raw").GetRawText() + ", visible GPUs " +
+                        hipProbe.GetProperty("device_count").GetRawText() + ". Proton GPU execution not yet verified.";
+                }
                 if (neuralDeploymentTarget.Length > 0 && (neuralProvisionPhase is "manager_ready" or "manager_closed" or "prepared"))
                 {
                     neuralPreparationStatus.Text += Environment.NewLine + Environment.NewLine +

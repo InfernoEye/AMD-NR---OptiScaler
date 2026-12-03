@@ -221,13 +221,29 @@ def status(cache, ctx, host, runtime, *, model=None, compiler=None):
     if phase in ("manager_ready", "manager_closed", "prepared") and not _stage_matches(workspace, ctx):
         phase = "staging_stale"
         error = "The staged executable no longer matches the game. Repeat step 1; verified dependencies and imported models are retained."
+    stage_verified = False
+    if phase == "manager_closed":
+        try:
+            capture(workspace, ctx, runtime, model)
+            stage_verified = True
+        except (OSError, ValueError, RuntimeError, KeyError) as exc:
+            error = "Vendor deployment not verified: " + str(exc)
     return {"phase": phase, "error": error,
+            "stage_verified": stage_verified,
+            "native_hip_probe": record.get("native_hip_probe") if record else None,
             "workspace": str(workspace), "deployment_target": str(_target(workspace, ctx)),
             "deployment_windows": "C:\\AMDNR-Game\\" + ctx.executable.name,
             "model_source": str(model) if model else None,
             "import_ready": bool(record and record.get("import_ready")),
             "import_path": IMPORT_WINDOWS,
             "model_version": record.get("model_version") if record else None}
+
+
+def _probe_bundle(workspace):
+    report = prep.linux.probe_native_hip(workspace / prep.LINUX_BUNDLE / "hip/native-libs/libamdhip64.so.7")
+    _progress("Native HIP runtime and driver verified; visible GPU count: " + str(report["device_count"])
+              + "; raw runtime version: " + str(report["runtime_version_raw"]))
+    return report
 
 
 def _progress(message):
@@ -258,6 +274,7 @@ def provision(cache, ctx, host, runtime, *, model=None, compiler=None, approved=
                 _progress("Refreshing incomplete cached NeuralHub preparation: " + str(error))
                 _write(workspace, record, "preparing")
             else:
+                record["native_hip_probe"] = _probe_bundle(workspace)
                 record.update(prepare_import_drive(cache, workspace, model))
                 _write(workspace, record, record["phase"])
                 return status(cache, ctx, host, runtime, model=model, compiler=compiler)
@@ -276,6 +293,7 @@ def provision(cache, ctx, host, runtime, *, model=None, compiler=None, approved=
             _progress("Building HIP7, native ROCm, signal guard and Cabinet compatibility before starting NeuralHub…")
             prep.linux.prepare(ctx.proton, prep.linux.discover_native_hip(), bundle,
                                approved=True, source_archive=archive)
+        record["native_hip_probe"] = _probe_bundle(workspace)
         # Release acquisition expects (url, sha256, exact_size, byte_limit).
         # The lab identity intentionally has only three fields. Published
         # setup metadata uses the exact asset size as its download limit.
@@ -386,6 +404,8 @@ def complete(cache, ctx, host, runtime, *, model=None, compiler=None, approved=F
         if not record or record["phase"] not in ("manager_closed", "prepared"):
             raise ValueError("Launch the official manager, import the model, install to the staging game, and close it first.")
         _require_current_stage(workspace, ctx)
+        record["native_hip_probe"] = _probe_bundle(workspace)
+        _write(workspace, record, record["phase"])
         if record["phase"] == "prepared":
             try:
                 return prep.verify_prepared(workspace, host, runtime, proton=ctx.proton, model=model)

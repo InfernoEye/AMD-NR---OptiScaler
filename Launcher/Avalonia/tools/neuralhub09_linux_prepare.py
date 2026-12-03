@@ -93,6 +93,62 @@ def stage_libs(binary: Path, folder: Path, *, include: str | None = None) -> dic
     return records
 
 
+def probe_native_hip(library: Path) -> dict:
+    """Query the real staged ROCm runtime in an isolated child process."""
+    library = library.resolve(strict=True)
+    env = dict(os.environ)
+    for name in ("LD_PRELOAD", "LD_AUDIT"):
+        env.pop(name, None)
+    env["LD_LIBRARY_PATH"] = str(library.parent)
+    program = r"""
+import ctypes as c
+import json
+import sys
+hip = c.CDLL(sys.argv[1])
+def check(name, *args):
+    fn = getattr(hip, name)
+    fn.restype = c.c_int
+    code = fn(*args)
+    if code != 0:
+        raise RuntimeError(f"{name} returned HIP error {code}")
+runtime, driver, count = c.c_int(), c.c_int(), c.c_int()
+check("hipRuntimeGetVersion", c.byref(runtime))
+check("hipDriverGetVersion", c.byref(driver))
+check("hipInit", c.c_uint(0))
+check("hipGetDeviceCount", c.byref(count))
+if runtime.value <= 0 or driver.value <= 0 or count.value <= 0:
+    raise RuntimeError("No usable HIP runtime, driver or visible GPU")
+devices = []
+for index in range(count.value):
+    name, pci = c.create_string_buffer(256), c.create_string_buffer(32)
+    check("hipDeviceGetName", name, c.c_int(len(name)), c.c_int(index))
+    check("hipDeviceGetPCIBusId", pci, c.c_int(len(pci)), c.c_int(index))
+    devices.append({"name": name.value.decode(errors="replace"), "pci": pci.value.decode(errors="replace")})
+print(json.dumps({"runtime_version_raw": runtime.value, "driver_version_raw": driver.value,
+                  "device_count": count.value, "devices": devices}))
+"""
+    try:
+        result = subprocess.run([sys.executable, "-I", "-B", "-c", program, str(library)],
+                                env=env, capture_output=True, text=True, timeout=60, check=False)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise ValueError("Native HIP runtime probe failed: " + str(error)) from error
+    if result.returncode:
+        raise ValueError("Native HIP runtime probe failed (exit " + str(result.returncode)
+                         + "): " + (result.stderr or result.stdout)[-2000:])
+    try:
+        report = json.loads(result.stdout)
+        if (not isinstance(report, dict) or type(report.get("runtime_version_raw")) is not int
+                or type(report.get("driver_version_raw")) is not int
+                or type(report.get("device_count")) is not int
+                or min(report["runtime_version_raw"], report["driver_version_raw"], report["device_count"]) <= 0
+                or not isinstance(report.get("devices"), list)
+                or len(report["devices"]) != report["device_count"]):
+            raise ValueError("Incomplete HIP runtime probe")
+    except (ValueError, TypeError) as error:
+        raise ValueError("Invalid native HIP runtime probe result: " + str(error)) from error
+    return report
+
+
 def discover_native_hip(library_dirs=None) -> Path:
     if library_dirs is None:
         library_dirs = (Path("/opt/rocm/lib"), Path("/opt/rocm/lib64"), Path("/usr/lib"),

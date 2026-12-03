@@ -32,6 +32,11 @@ class OfficialProvisionTests(unittest.TestCase):
         discovery = patch.object(provision.prep.nr, "find_in_installed_steam_games", return_value=[])
         discovery.start()
         self.addCleanup(discovery.stop)
+        native = patch.object(provision.prep.linux, "probe_native_hip", return_value={
+            "runtime_version_raw": 71600000, "driver_version_raw": 71600000,
+            "device_count": 1, "devices": [{"name": "fixture GPU", "pci": "0000:01:00.0"}]})
+        native.start()
+        self.addCleanup(native.stop)
 
     def test_provision_download_contract_and_resume(self):
         # Exercise the actual acquisition API, not a permissive mock of its
@@ -117,6 +122,11 @@ class OfficialProvisionTests(unittest.TestCase):
         self.assertEqual((self.live/"version.dll").read_bytes(), b"existing AMDNR")
 
     def test_manager_close_alone_does_not_count_as_game_deployment(self):
+        record = provision._binding(self.ctx, self.host, self.runtime)
+        provision._write(self.workspace, record, "manager_closed")
+        status = provision.status(self.cache, self.ctx, self.host, self.runtime)
+        self.assertFalse(status["stage_verified"])
+        self.assertIn("Vendor deployment not verified", status["error"])
         with self.assertRaisesRegex(ValueError, "has not deployed"):
             provision.capture(self.workspace, self.ctx, self.runtime)
         self.assertEqual((self.live/"version.dll").read_bytes(), b"existing AMDNR")
