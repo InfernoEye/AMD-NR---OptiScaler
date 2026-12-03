@@ -42,7 +42,7 @@ class RuntimeFamilyUiTests(unittest.TestCase):
         self.assertIn('neuralSetup.IsEnabled = neuralWritable &&', controls)
         self.assertIn('neuralProvisionPhase == "manager_closed" && neuralStageVerified', controls)
         self.assertIn('neuralPrepare.IsEnabled = neuralWritable && neuralApproval.IsChecked == true;', controls)
-        self.assertIn('neuralManager.IsEnabled = neuralWritable && managerReady && neuralApproval.IsChecked == true;', controls)
+        self.assertIn('neuralManager.IsEnabled = neuralWritable && managerReady && !neuralHipDirty && neuralApproval.IsChecked == true;', controls)
         self.assertIn('actualInstalledHost == Host() && actualInstalledRuntime == neural?.Version', controls)
         self.assertIn('neuralSetup.Content = sameNeuralPair && neuralPrepared ? "3. REPAIR NEURALHUB"', controls)
         self.assertIn('bridgeStatusKnown && migrationPending', controls)

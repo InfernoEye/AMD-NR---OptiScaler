@@ -161,6 +161,41 @@ def discover_native_hip(library_dirs=None) -> Path:
     return next(iter(candidates))
 
 
+def select_native_hip(supplied: Path | None = None) -> Path:
+    if supplied is None:
+        return discover_native_hip()
+    path = supplied.expanduser().resolve(strict=True)
+    if not path.is_file() or not path.name.startswith("libamdhip64.so.7"):
+        raise ValueError("Select the installed native ROCm libamdhip64.so.7 library.")
+    with path.open("rb") as stream:
+        if stream.read(4) != b"\x7fELF":
+            raise ValueError("Selected native HIP7 library is not ELF.")
+    return path
+
+
+def verify_native_source(bundle: Path, expected: Path | None = None) -> Path:
+    """A retained private bundle must still match its installed native inputs."""
+    from tools.neuralhub09_r30_preflight import checked
+    receipt = json.loads(checked(bundle, "linux-compatibility.json", maximum=262144).read_text())
+    try:
+        native = Path(receipt["native_hip"])
+        sources = receipt["hip_dependencies"]
+        if not native.is_absolute() or (expected is not None and native != expected.resolve(strict=True)):
+            raise ValueError("Selected native HIP library differs from the prepared bundle.")
+        if sources["libamdhip64.so.7"]["source"] != str(native):
+            raise ValueError("Native HIP source receipt mismatch.")
+        for group in (sources, receipt["lzms_dependencies"]):
+            for entry in group.values():
+                source = Path(entry["source"])
+                if (not source.is_absolute() or source.resolve(strict=True) != source
+                        or not source.is_file() or digest(source) != entry["source_sha256"]):
+                    raise ValueError("Native dependency changed: " + str(source))
+    except (OSError, KeyError, TypeError, ValueError) as error:
+        raise ValueError("Native compatibility inputs changed or are unavailable. Repeat step 1 to rebuild: "
+                         + str(error)) from error
+    return native
+
+
 def prepare(proton: Path, native_hip: Path, output: Path, *, approved=False,
             wine_include: Path = Path("/usr/include/wine"), source_archive: Path | None = None) -> dict:
     proton = proton.expanduser().resolve(strict=True)
@@ -197,6 +232,12 @@ def prepare(proton: Path, native_hip: Path, output: Path, *, approved=False,
     if build_cache is None:
         verified = hip7.build(approved=True)
     else:
+        destination = hip7.destination(build_cache)
+        if destination.exists() and not hip7.status(build_cache)["ready"]:
+            if any(p.is_symlink() for p in (destination, *destination.parents)):
+                raise ValueError("Redirected private HIP build output.")
+            retired = Path(tempfile.mkdtemp(prefix="retired-hip7-", dir=build_cache))
+            destination.rename(retired / destination.name)
         verified = hip7.build(approved=True, cache=build_cache, archive=source_archive)
     if not verified["ready"]:
         raise ValueError("Dedicated HIP7 bridge failed verification.")

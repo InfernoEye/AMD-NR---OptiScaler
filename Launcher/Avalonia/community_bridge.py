@@ -290,9 +290,9 @@ def hosts_catalog() -> dict:
                 for version in versions],
             "newer_runtime_options": [
                 {"version": version, "name": "Daniel NeuralHub " + version,
-                 "installable": True, "reason": "Uses the NeuralHub install strategy. Host assets, "
-                 "model data and Proton compatibility are checked during preparation. "
-                 "Hardware rendering requires a game test."}
+                 "installable": True, "reason": "Eligible for NeuralHub preparation, not a compatibility guarantee. "
+                 "Exact host assets, model data and Proton compatibility must be verified; "
+                 "hardware rendering requires a game test."}
                 for version in modern]}
 
 
@@ -1501,7 +1501,7 @@ def _remove_legacy(exe: Path, approved: bool, *, restore_previous: bool = True,
 
 
 def prepare_neuralhub(exe: Path, approved: bool, runtime: str, host: str, *,
-                      proton=None, appid=None, model=None, compiler=None) -> dict:
+                      proton=None, appid=None, model=None, compiler=None, native_hip=None) -> dict:
     import neuralhub_game
     import neuralhub_steam
     host, runtime = validate_pair(host, runtime)
@@ -1514,7 +1514,8 @@ def prepare_neuralhub(exe: Path, approved: bool, runtime: str, host: str, *,
     from neuralhub_transition import operation, require_idle
     with operation(cache_dir(), exe):
         require_idle(exe)
-        result = provision(cache_dir(), ctx, host, runtime, model=model, compiler=compiler, approved=approved)
+        result = provision(cache_dir(), ctx, host, runtime, model=model, compiler=compiler,
+                           native_hip=native_hip, approved=approved)
     return {**result, "host_version": host, "selected_runtime": runtime,
             "steam_modified": False, "rendering_verified": False}
 

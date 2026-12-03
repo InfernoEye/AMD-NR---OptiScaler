@@ -149,6 +149,35 @@ class RoutingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "neuralhub_host.dll"):
             modern.verify_live_payload(self.root, record, allow_config_edits=True)
 
+    def test_missing_legacy_rollback_is_prepared_before_game_mutation(self):
+        import neuralhub_prepare
+        choice = {"host": self.host, "runtime": "lmxxf", "proxy": "winmm.dll"}
+        compiler = self.root / "d3dcompiler_47.dll"
+        package = self.cache / "package"
+        package.mkdir(parents=True)
+        (package / "old").write_bytes(b"retained")
+        with patch.object(bridge, "prepared_path", return_value=package), \
+                patch.object(bridge, "package_is_ready", return_value=False), \
+                patch.object(neuralhub_prepare, "_compiler", return_value=compiler), \
+                patch.object(bridge, "prepare") as prepare:
+            transition._ensure_legacy_rollback(self.exe, choice)
+        prepare.assert_called_once_with(compiler, "lmxxf", self.host, experimental_hip7=False)
+        self.assertFalse(package.exists())
+        self.assertTrue(any(p.joinpath("package", "old").is_file() for p in self.cache.glob("retired-rollback-*")))
+        self.assertEqual(self.exe.read_bytes(), b"not a real executable")
+
+    def test_guard_rejects_replaced_prefix_at_same_path(self):
+        prefix = self.cache / "pfx"
+        prefix.mkdir(parents=True)
+        ctx = steam.SteamGame(self.exe, "12345", prefix, self.root, self.ctx.proton,
+                              (), steam._identity(self.exe, prefix))
+        with patch.object(steam.game, "guard", return_value=(self.exe, prefix)):
+            ctx.guard()
+            prefix.rename(prefix.with_name("old-prefix"))
+            prefix.mkdir()
+            with self.assertRaisesRegex(ValueError, "was replaced"):
+                ctx.guard()
+
     def test_legacy_recovery_uses_backup_and_replace(self):
         choice = {"host": self.host, "runtime": "lmxxf", "proxy": "winmm.dll"}
         with patch.object(bridge, "_install_legacy", return_value={"installed": True}) as install:

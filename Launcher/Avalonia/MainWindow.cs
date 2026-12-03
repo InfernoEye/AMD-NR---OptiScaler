@@ -2297,7 +2297,7 @@ public sealed class MainWindow : Window
         var neuralApproval = new CheckBox
         {
             Content = Text("I approve all three steps for this selected release: installing and launching NeuralHub " +
-                "in a private Proton prefix, and integrating its deployment into AMDNR. " +
+                "in a private Proton prefix, preparing any required rollback package, and integrating its deployment into AMDNR. " +
                 "Proton is not a security sandbox: vendor software can access host files. The game is closed.", 12),
             Foreground = ForegroundBrush,
         };
@@ -2347,6 +2347,8 @@ public sealed class MainWindow : Window
             "game prefix is still required. Use only a Proton runner and model DLL you trust and own.", 12, MutedBrush));
         var neuralProton = new TextBox { Watermark = "Optional path to your Proton runner" };
         var neuralModel = new TextBox { Watermark = "Optional path to your owned nvngx_dlssnr.dll" };
+        var neuralHip = new TextBox { Watermark = "Optional local libamdhip64.so.7 (applied in step 1)" };
+        bool neuralHipDirty = false;
         neuralProton.TextChanged += (_, _) => neuralApproval.IsChecked = false;
         neuralModel.TextChanged += (_, _) => neuralApproval.IsChecked = false;
         neuralOverrides.Children.Add(neuralProton);
@@ -2367,9 +2369,18 @@ public sealed class MainWindow : Window
             if (path is not null) neuralModel.Text = path;
         };
         neuralOverrides.Children.Add(chooseNeuralModel);
+        neuralOverrides.Children.Add(neuralHip);
+        var chooseNeuralHip = Button("BROWSE NATIVE HIP7 LIBRARY");
+        chooseNeuralHip.Click += async (_, _) =>
+        {
+            var path = await PickFileAsync("Select your installed ROCm HIP7 library", new FilePickerFileType("Native HIP7 library")
+                { Patterns = new[] { "libamdhip64.so.7*", "*.so*" } });
+            if (path is not null) neuralHip.Text = path;
+        };
+        neuralOverrides.Children.Add(chooseNeuralHip);
         neuralPanel.Children.Add(new Expander
         {
-            Header = "Optional: choose a Proton runner or owned NR model source",
+            Header = "Optional: Proton, owned NR model and native HIP7 sources",
             Content = neuralOverrides,
         });
         var neuralLab = new StackPanel { Spacing = 8 };
@@ -2668,12 +2679,12 @@ public sealed class MainWindow : Window
             neuralVersionPicker.IsEnabled = !locked && catalogLoaded && hostCatalog?.NeuralHub.Length > 0;
             var managerReady = neuralProvisionPhase is "manager_ready" or "manager_closed" or "prepared";
             neuralPrepare.IsEnabled = neuralWritable && neuralApproval.IsChecked == true;
-            neuralManager.IsEnabled = neuralWritable && managerReady && neuralApproval.IsChecked == true;
+            neuralManager.IsEnabled = neuralWritable && managerReady && !neuralHipDirty && neuralApproval.IsChecked == true;
             neuralSetup.IsEnabled = neuralWritable &&
-                (neuralProvisionPhase == "prepared" || (neuralProvisionPhase == "manager_closed" && neuralStageVerified)) &&
+                !neuralHipDirty && (neuralProvisionPhase == "prepared" || (neuralProvisionPhase == "manager_closed" && neuralStageVerified)) &&
                 neuralApproval.IsChecked == true;
             neuralSetup.Content = sameNeuralPair && neuralPrepared ? "3. REPAIR NEURALHUB" : "3. COMPLETE AMDNR INTEGRATION";
-            neuralSmoke.IsEnabled = neuralWritable && managerReady && neuralApproval.IsChecked == true;
+            neuralSmoke.IsEnabled = neuralWritable && managerReady && !neuralHipDirty && neuralApproval.IsChecked == true;
             neuralDependencyStage.Text = "1. Dependencies: " + (neuralProvisionPhase == "staging_stale" ? "refresh required" :
                 managerReady ? (neuralNativeVerified ? "prepared; native HIP probe recorded" : "workspace recorded; run step 1 to verify native HIP") : "not verified");
             neuralVendorStage.Text = "2. Vendor model / staging: " + (neuralPrepared || neuralStageVerified ? "verified" :
@@ -2681,6 +2692,8 @@ public sealed class MainWindow : Window
             neuralLiveStage.Text = "3. Live game: " + (sameNeuralPair && !neuralNeedsAttention ? "selected payload verified; rendering untested" :
                 sameNeuralPair ? "repair required" : "current runtime: " + (actualInstalledRuntime ?? "none") + " — integration required");
             neuralGpuStage.Text = "Optional HIP GPU validation: " + neuralLastGpuTest;
+            if (neuralHipDirty)
+                neuralDependencyStage.Text += " · HIP source changed; repeat step 1";
             if (neuralApproval.IsChecked != true)
                 neuralDependencyStage.Text += " · approval required";
             neuralRemove.IsVisible = neuralManaged && !migrationPending;
@@ -2961,6 +2974,9 @@ public sealed class MainWindow : Window
                     neuralImportVersion = BridgeRuntimeCatalog.ReadString(provision, "model_version") ?? "";
                     neuralStageVerified = provision.TryGetProperty("stage_verified", out var staged) && staged.ValueKind == JsonValueKind.True;
                     neuralNativeVerified = provision.TryGetProperty("native_hip_probe", out var native) && native.ValueKind == JsonValueKind.Object;
+                    if (!string.IsNullOrWhiteSpace(neuralHip.Text) &&
+                        BridgeRuntimeCatalog.ReadString(provision, "native_hip_override") != neuralHip.Text.Trim())
+                        neuralHipDirty = true;
                     if (provision.TryGetProperty("gpu_smoke", out var smoke) && smoke.ValueKind == JsonValueKind.Object)
                         neuralLastGpuTest = (smoke.TryGetProperty("passed", out var passed) && passed.ValueKind == JsonValueKind.True)
                             ? "Last test passed (" + (BridgeRuntimeCatalog.ReadString(smoke, "gpu_arch") ?? "GPU") + "); rendering untested."
@@ -2975,6 +2991,9 @@ public sealed class MainWindow : Window
                     : neuralProvisionPhase == "manager_closed" ? "Vendor model and staging loader verified. Complete integration into the live game."
                     : neuralProvisionPhase == "manager_ready" ? "Dependencies ready. Launch the manager, import your NR model, and install to the staging executable below."
                     : "First install the selected NeuralHub manager and compatibility dependencies.";
+                if (root.TryGetProperty("vendor_provision", out var sourceDetails) &&
+                    BridgeRuntimeCatalog.ReadString(sourceDetails, "native_hip_source") is { } source)
+                    neuralPreparationStatus.Text += Environment.NewLine + "Prepared native HIP source: " + source;
                 if (root.TryGetProperty("vendor_provision", out var probeDetails) &&
                     probeDetails.TryGetProperty("native_hip_probe", out var hipProbe) && hipProbe.ValueKind == JsonValueKind.Object)
                 {
@@ -3041,6 +3060,16 @@ public sealed class MainWindow : Window
                     args.AddRange(new[] { flag, value });
                 }
             }
+            if (preparing && !string.IsNullOrWhiteSpace(neuralHip.Text))
+            {
+                var hip = neuralHip.Text.Trim();
+                if (!Path.IsPathFullyQualified(hip) || !File.Exists(hip))
+                {
+                    neuralFeedback.Text = "Choose an existing installed libamdhip64.so.7 library.";
+                    return;
+                }
+                args.AddRange(new[] { "--bridge-native-hip", hip });
+            }
             busy = true;
             _busy = true;
             _neuralHubOperationActive = true;
@@ -3073,6 +3102,7 @@ public sealed class MainWindow : Window
                     if (phase is not ("manager_ready" or "manager_closed" or "prepared"))
                         throw new InvalidOperationException("The backend did not confirm the requested provisioning step.");
                 }
+                if (preparing) neuralHipDirty = false;
                 await Check();
                 if (!bridgeStatusKnown || migrationPending || (provisioning && neuralProvisionPhase is not ("manager_ready" or "manager_closed" or "prepared")))
                     throw new InvalidOperationException("The resulting state could not be verified. Refresh NeuralHub status before retrying.");
@@ -3970,6 +4000,7 @@ public sealed class MainWindow : Window
             UpdateNeuralHubView();
             await CheckNeuralPreparation();
         };
+        neuralHip.TextChanged += (_, _) => { neuralHipDirty = true; neuralApproval.IsChecked = false; Buttons(); };
         neuralApproval.IsCheckedChanged += (_, _) => Buttons();
         neuralRemoveApproval.IsCheckedChanged += (_, _) => Buttons();
         neuralPrepare.Click += async (_, _) => await ManageNeuralHub("prepare");

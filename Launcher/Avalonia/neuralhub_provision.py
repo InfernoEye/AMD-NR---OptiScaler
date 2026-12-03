@@ -44,7 +44,9 @@ def _read(workspace, ctx, host, runtime):
     if not path.exists():
         return None
     record = json.loads(prep.check.checked(workspace, STATE, maximum=262144).read_text())
-    if any(record.get(k) != v for k,v in _binding(ctx, host, runtime).items()):
+    if (not isinstance(record, dict) or record.get("phase") not in
+            ("preparing", "manager_ready", "manager_closed", "prepared")
+            or any(record.get(k) != v for k,v in _binding(ctx, host, runtime).items())):
         raise ValueError("NeuralHub provisioning belongs to a different game or runtime.")
     return record
 
@@ -233,6 +235,8 @@ def status(cache, ctx, host, runtime, *, model=None, compiler=None):
     return {"phase": phase, "error": error,
             "stage_verified": stage_verified,
             "native_hip_probe": record.get("native_hip_probe") if record else None,
+            "native_hip_source": record.get("native_hip_source") if record else None,
+            "native_hip_override": record.get("native_hip_override") if record else None,
             "gpu_smoke": record.get("gpu_smoke") if record else None,
             "workspace": str(workspace), "deployment_target": str(_target(workspace, ctx)),
             "deployment_windows": "C:\\AMDNR-Game\\" + ctx.executable.name,
@@ -245,6 +249,7 @@ def status(cache, ctx, host, runtime, *, model=None, compiler=None):
 def _probe_bundle(workspace, ctx):
     bundle = workspace / prep.LINUX_BUNDLE
     prep.launch.verify(bundle, ctx.proton)
+    prep.linux.verify_native_source(bundle)
     report = prep.linux.probe_native_hip(bundle / "hip/native-libs/libamdhip64.so.7")
     _progress("Native HIP runtime and driver verified; visible GPU count: " + str(report["device_count"])
               + "; raw runtime version: " + str(report["runtime_version_raw"]))
@@ -255,10 +260,11 @@ def _progress(message):
     print(message, file=sys.stderr, flush=True)
 
 
-def provision(cache, ctx, host, runtime, *, model=None, compiler=None, approved=False):
+def provision(cache, ctx, host, runtime, *, model=None, compiler=None, native_hip=None, approved=False):
     if not approved:
         raise ValueError("Approve installation of the official NeuralHub manager and local compatibility dependencies.")
     ctx.guard()
+    selected_native = prep.linux.select_native_hip(native_hip)
     workspace = workspace_for(cache, ctx, host, runtime, model=model, compiler=compiler)
     prep._guard(workspace)
     workspace.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -269,9 +275,12 @@ def provision(cache, ctx, host, runtime, *, model=None, compiler=None, approved=
             record = {**_binding(ctx, host, runtime), "setup": [setup_name, spec[1], spec[2]],
                       "setup_url": spec[0]}
             _write(workspace, record, "preparing")
+        record["native_hip_source"] = str(selected_native)
+        record["native_hip_override"] = str(native_hip) if native_hip is not None else None
         if record["phase"] in ("manager_ready", "manager_closed", "prepared"):
             try:
                 prep.launch.verify(workspace / prep.LINUX_BUNDLE, ctx.proton)
+                prep.linux.verify_native_source(workspace / prep.LINUX_BUNDLE, selected_native)
                 prep.lab.installed_manager(workspace / prep.lab.LAB_NAME, workspace=workspace,
                                            setup_identity=tuple(record["setup"]))
                 _require_current_stage(workspace, ctx)
@@ -291,6 +300,7 @@ def provision(cache, ctx, host, runtime, *, model=None, compiler=None, approved=
         if bundle.exists():
             try:
                 prep.launch.verify(bundle, ctx.proton)
+                prep.linux.verify_native_source(bundle, selected_native)
             except (OSError, ValueError, RuntimeError):
                 retired = Path(tempfile.mkdtemp(prefix="retired-bundle-", dir=workspace))
                 bundle.rename(retired / bundle.name)
@@ -299,7 +309,7 @@ def provision(cache, ctx, host, runtime, *, model=None, compiler=None, approved=
         if not bundle.exists():
             record.pop("gpu_smoke", None)
             _progress("Building HIP7, native ROCm, signal guard and Cabinet compatibility before starting NeuralHub…")
-            prep.linux.prepare(ctx.proton, prep.linux.discover_native_hip(), bundle,
+            prep.linux.prepare(ctx.proton, selected_native, bundle,
                                approved=True, source_archive=archive)
         record["native_hip_probe"] = _probe_bundle(workspace, ctx)
         # Release acquisition expects (url, sha256, exact_size, byte_limit).
@@ -343,6 +353,7 @@ def gpu_smoke(cache, ctx, host, runtime, *, model=None, compiler=None, approved=
         _require_current_stage(workspace, ctx)
         bundle = workspace / prep.LINUX_BUNDLE
         prep.launch.verify(bundle, ctx.proton)
+        prep.linux.verify_native_source(bundle)
         _progress("Testing real HIP module execution and readback in a disposable Proton prefix…")
         try:
             report = smoke.probe(ctx.proton, None, linux_bundle=bundle, steam_client=ctx.client)

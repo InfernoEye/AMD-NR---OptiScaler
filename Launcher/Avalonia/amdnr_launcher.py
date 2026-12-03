@@ -3019,6 +3019,7 @@ def main() -> int:
     parser.add_argument("--bridge-proton", type=Path, help="Use this Proton launcher for NeuralHub preparation/installation")
     parser.add_argument("--bridge-appid", help="Override automatic Steam AppID discovery (must match the game)")
     parser.add_argument("--bridge-model", type=Path, help="Select a user-owned NVIDIA NR source DLL for NeuralHub")
+    parser.add_argument("--bridge-native-hip", type=Path, help="Explicit local libamdhip64.so.7 for step 1 of NeuralHub preparation")
     parser.add_argument("--bridge-prepare", type=Path, metavar="COMPILER",
                         help="Download pinned GPL community source and prepare bridge using your own shader compiler")
     parser.add_argument("--bridge-experimental-hip7", action="store_true",
@@ -3042,6 +3043,8 @@ def main() -> int:
     parser.add_argument("--exe", type=Path, help="Full path to Windows game executable")
     parser.add_argument("--alias", default="dxgi.dll", choices=ALIASES)
     args = parser.parse_args()
+    if args.bridge_native_hip is not None and not args.bridge_prepare_neuralhub:
+        parser.error("--bridge-native-hip is applied during --bridge-prepare-neuralhub")
     if args.backend_info_json:
         entry = Path(__file__).resolve()
         version_path = entry.parent / "VERSION"
@@ -3211,7 +3214,7 @@ def main() -> int:
                         if args.bridge_experimental_hip7:
                             parser.error("NeuralHub uses a dedicated HIP7 bundle, not --bridge-experimental-hip7")
                         result = community_bridge.prepare_neuralhub(args.exe, args.approve_bridge_install,
-                            runtime, host, compiler=args.bridge_prepare, **neural_inputs)
+                            runtime, host, compiler=args.bridge_prepare, native_hip=args.bridge_native_hip, **neural_inputs)
                     else:
                         result = community_bridge.prepare(args.bridge_prepare, runtime, host,
                             experimental_hip7=args.bridge_experimental_hip7)

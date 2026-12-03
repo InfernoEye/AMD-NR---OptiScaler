@@ -143,10 +143,17 @@ class SteamGame:
     client: Path
     proton: Path
     roots: tuple[Path, ...]
+    binding: tuple | None = None
 
     def guard(self):
         if game.guard(self.executable, self.appid, list(self.roots)) != (self.executable, self.prefix):
             raise ValueError("Game executable or Steam prefix changed during the operation.")
+        if self.binding is not None and self.binding != _identity(self.executable, self.prefix):
+            raise ValueError("Game executable, directory or prefix was replaced during the operation.")
+
+
+def _identity(exe: Path, prefix: Path) -> tuple:
+    return tuple(tuple(game.identity(path)) for path in (exe, exe.parent, prefix))
 
 
 def resolve(exe: Path, *, appid: str | None = None, proton: Path | None = None,
@@ -169,4 +176,4 @@ def resolve(exe: Path, *, appid: str | None = None, proton: Path | None = None,
     else:
         raise ValueError("Cannot select one Steam client for this game library.")
     tool = _proton_script(proton) if proton is not None else _mapped_proton(client, appid, steam_libraries())
-    return SteamGame(exe, appid, pfx, client, tool, tuple(roots))
+    return SteamGame(exe, appid, pfx, client, tool, tuple(roots), _identity(exe, pfx))

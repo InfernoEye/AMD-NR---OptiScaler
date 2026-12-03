@@ -37,6 +37,12 @@ class OfficialProvisionTests(unittest.TestCase):
             "device_count": 1, "devices": [{"name": "fixture GPU", "pci": "0000:01:00.0"}]})
         native.start()
         self.addCleanup(native.stop)
+        source = patch.object(provision.prep.linux, "verify_native_source", return_value=self.root/"libamdhip64.so.7")
+        source.start()
+        self.addCleanup(source.stop)
+        discovery_hip = patch.object(provision.prep.linux, "discover_native_hip", return_value=self.root/"libamdhip64.so.7")
+        discovery_hip.start()
+        self.addCleanup(discovery_hip.stop)
 
     def test_provision_download_contract_and_resume(self):
         # Exercise the actual acquisition API, not a permissive mock of its
@@ -69,6 +75,17 @@ class OfficialProvisionTests(unittest.TestCase):
             metadata.assert_called_once_with(self.runtime)
             compile_bundle.assert_called_once()
         self.assertEqual((self.live/"version.dll").read_bytes(), b"existing AMDNR")
+
+    def test_explicit_native_hip_is_persisted_and_used(self):
+        record = {**provision._binding(self.ctx, self.host, self.runtime),
+                  "setup": ["setup", "digest", 1]}
+        provision._write(self.workspace, record, "manager_ready")
+        source = self.root / "libamdhip64.so.7"
+        source.write_bytes(b"\x7fELF fixture")
+        with patch.object(provision.prep.launch, "verify"), patch.object(provision.prep.lab, "installed_manager"):
+            result = provision.provision(self.cache, self.ctx, self.host, self.runtime, native_hip=source, approved=True)
+        self.assertEqual(result["native_hip_source"], str(source))
+        self.assertEqual(result["native_hip_override"], str(source))
 
     def test_import_drive_reuses_verified_local_cache_without_scanning(self):
         nr = provision.prep.nr

@@ -9,6 +9,7 @@ from contextlib import contextmanager
 import hashlib
 import json
 from pathlib import Path
+import tempfile
 
 from tools import neuralhub09_cabinet_transaction as files
 from tools import neuralhub09_managed_lifecycle as lifecycle
@@ -108,6 +109,28 @@ def _source(exe, choice):
     return None
 
 
+def _ensure_legacy_rollback(exe, choice, compiler=None):
+    """Prepare a missing old-runtime package before any live game mutation."""
+    import community_bridge as bridge
+    if bridge.is_neuralhub(choice["runtime"]):
+        return
+    host, runtime = choice["host"], choice["runtime"]
+    experimental = bool(choice.get("experimental_hip7"))
+    package = bridge.prepared_path(runtime, host, experimental_hip7=experimental)
+    if bridge.package_is_ready(package, runtime, host) and (bridge.source_path() / "linux/manage.py").is_file():
+        return
+    from neuralhub_prepare import _compiler
+    selected = _compiler(exe, compiler)
+    if package.exists() or package.is_symlink():
+        if not package.is_dir() or any(p.is_symlink() for p in (package, *package.parents)):
+            raise ValueError("Unsafe rollback package path: " + str(package))
+        retired = Path(tempfile.mkdtemp(prefix="retired-rollback-", dir=package.parent))
+        package.rename(retired / package.name)
+    from neuralhub_game import progress
+    progress(f"Preparing verified rollback package for AMDNR {host} / {runtime} before changing the game…")
+    bridge.prepare(selected, runtime, host, experimental_hip7=experimental)
+
+
 def _install(exe, choice, source):
     import community_bridge as bridge
     import neuralhub_game as modern
@@ -190,6 +213,7 @@ def switch(exe: Path, host: str, runtime: str, *, proton=None, appid=None, model
         if bridge.is_neuralhub(old["runtime"]):
             target["proxy"] = "auto"
         target_source = _source(exe, target)
+    _ensure_legacy_rollback(exe, old, compiler)
     _source(exe, old)
     st = exe.parent.stat()
     journal = {"schema": 1, "executable": str(exe), "root_identity": [st.st_dev, st.st_ino],
