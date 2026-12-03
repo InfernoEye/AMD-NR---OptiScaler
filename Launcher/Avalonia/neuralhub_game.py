@@ -45,6 +45,23 @@ def active(exe: Path) -> bool:
     return record is not None and record.get("phase") != "restored"
 
 
+def verify_live_payload(root: Path, record: dict, *, allow_config_edits=False) -> list:
+    """Check all deployed bytes, not just the compatibility wrapper."""
+    from tools import neuralhub09_managed_game as game
+    if record.get("game_identity") != game.identity(root):
+        raise ValueError("Managed game directory identity changed.")
+    manifest = game.manifest(record.get("hashes"))
+    modified = []
+    for name, digest in manifest.items():
+        path = check.checked(root, name, maximum=1024**3)
+        if check.digest(path) != digest:
+            if allow_config_edits and name in game.PRESERVABLE_CONFIGS:
+                modified.append(name)
+            else:
+                raise ValueError("Missing or modified managed payload: " + name)
+    return modified
+
+
 def inventory(exe: Path) -> dict | None:
     record = state(exe)
     if not record or record.get("phase") == "restored":
@@ -52,12 +69,14 @@ def inventory(exe: Path) -> dict | None:
     meta = record["metadata"]
     phase = record.get("phase")
     problems = []
+    modified_configs = []
     if phase == "staged":
         from tools.neuralhub09_installed_wrapper import verify_installed
         try:
             activation = verify_installed(exe.resolve().parent)
             if activation.get("executable") != str(exe.resolve()):
                 raise ValueError("NeuralHub wrapper is bound to another executable.")
+            modified_configs = verify_live_payload(exe.resolve().parent, record, allow_config_edits=True)
         except (OSError, ValueError, RuntimeError) as error:
             problems.append(str(error))
     else:
@@ -67,6 +86,7 @@ def inventory(exe: Path) -> dict | None:
         "record_kind": "neuralhub", "installed_runtime": meta["runtime"],
         "installed_host_version": meta["host"], "installed_proxy": PROXY,
         "recovery_pending": phase != "staged", "problems": problems,
+        "modified_configs": modified_configs,
         "files": len(record.get("hashes", {})), "rendering_verified": False,
         "removal": "Use --bridge-remove (or the launcher) to restore the game and scoped prefix files.",
     }
@@ -159,6 +179,22 @@ def remove_overlapping_addons(exe: Path, names) -> list:
     return removed
 
 
+def require_no_overlapping_addons(exe: Path, names) -> None:
+    """Do not silently remove components outside the runtime rollback journal."""
+    from amdnr_launcher import _component_records
+    targets = {name.casefold() for name in names}
+    conflicts = []
+    for asset, item in _component_records(exe).items():
+        if not isinstance(item, dict):
+            raise ValueError("Invalid managed add-on record: " + asset)
+        owned = {str(name).casefold() for name in (*item.get("files", {}), *item.get("replaced", {}))}
+        if owned & targets:
+            conflicts.append(asset)
+    if conflicts:
+        raise ValueError("Remove conflicting optional add-ons using Apply Changes before switching runtime: "
+                         + ", ".join(sorted(conflicts)))
+
+
 def backup_install_conflicts(exe: Path, hashes: dict) -> dict:
     """Preserve existing hooks/private host and differing deployment targets."""
     from bridge_migration import game_root, snapshot_existing
@@ -225,7 +261,8 @@ def install(ctx, host: str, runtime: str, assets: dict) -> dict:
             raise ValueError("NeuralHub host payload overlaps the compatibility wrapper.")
         hashes.update(wrapper_files)
         ctx.guard()
-        replaced_addons = remove_overlapping_addons(ctx.executable, hashes)
+        require_no_overlapping_addons(ctx.executable, hashes)
+        replaced_addons = []
         from bridge_migration import mark_installed, restore_snapshot
         backup = backup_install_conflicts(ctx.executable, hashes)
         snapshot = backup.get("snapshot")
@@ -235,8 +272,9 @@ def install(ctx, host: str, runtime: str, assets: dict) -> dict:
         try:
             with _transaction(ctx, payload=payload, hashes=hashes, sources=sources, metadata=meta) as tx:
                 try:
-                    tx.install(replace_orphan=True)
+                    installed = tx.install(replace_orphan=True)
                     verify_installed(ctx.executable.parent)
+                    verify_live_payload(ctx.executable.parent, installed)
                     if snapshot:
                         mark_installed(Path(snapshot))
                 except Exception as error:

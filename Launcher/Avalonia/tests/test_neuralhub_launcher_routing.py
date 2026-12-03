@@ -122,6 +122,33 @@ class RoutingTests(unittest.TestCase):
             self.assertEqual(modern.remove_overlapping_addons(self.exe, ["license"]), [{"removed": True}])
         remove.assert_called_once_with(self.exe, "overlap.zip", backup_modified=True, force=True)
 
+    def test_conflicting_addon_preflight_never_removes_files(self):
+        records = {"overlap.zip": {"files": {"LICENSE": "old"}, "replaced": {}}}
+        with patch.object(cli, "_component_records", return_value=records), \
+                patch.object(cli, "remove_component") as remove:
+            with self.assertRaisesRegex(ValueError, "overlap.zip"):
+                modern.require_no_overlapping_addons(self.exe, ["license"])
+            modern.require_no_overlapping_addons(self.exe, ["unrelated"])
+            remove.assert_not_called()
+
+    def test_live_payload_integrity_checks_private_host_and_allows_config_edits(self):
+        import hashlib
+        from tools import neuralhub09_managed_game as game
+        host = self.root / modern.check.PRIVATE / "neuralhub_host.dll"
+        host.parent.mkdir()
+        host.write_bytes(b"host")
+        cfg = self.root / "OptiScaler.ini"
+        cfg.write_bytes(b"config")
+        record = {"game_identity": game.identity(self.root),
+                  "hashes": {p.relative_to(self.root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+                             for p in (host, cfg)}}
+        self.assertEqual(modern.verify_live_payload(self.root, record), [])
+        cfg.write_bytes(b"edited")
+        self.assertEqual(modern.verify_live_payload(self.root, record, allow_config_edits=True), ["OptiScaler.ini"])
+        host.unlink()
+        with self.assertRaisesRegex(ValueError, "neuralhub_host.dll"):
+            modern.verify_live_payload(self.root, record, allow_config_edits=True)
+
     def test_legacy_recovery_uses_backup_and_replace(self):
         choice = {"host": self.host, "runtime": "lmxxf", "proxy": "winmm.dll"}
         with patch.object(bridge, "_install_legacy", return_value={"installed": True}) as install:

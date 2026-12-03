@@ -182,6 +182,22 @@ class OfficialProvisionTests(unittest.TestCase):
         self.assertEqual(result["phase"], "manager_closed")
         self.assertEqual((self.live/"version.dll").read_bytes(), b"existing AMDNR")
 
+    def test_changed_game_invalidates_staging_without_deleting_model(self):
+        record = provision._binding(self.ctx, self.host, self.runtime)
+        provision._write(self.workspace, record, "prepared")
+        loader = self.target.parent / "version.dll"
+        loader.write_bytes(b"old staging loader")
+        self.exe.write_bytes(b"new game executable")
+        self.assertEqual(provision.status(self.cache, self.ctx, self.host, self.runtime)["phase"], "staging_stale")
+        with self.assertRaisesRegex(ValueError, "Staging executable"):
+            provision.complete(self.cache, self.ctx, self.host, self.runtime, approved=True)
+        self.assertTrue(provision._refresh_stage(self.workspace, self.ctx))
+        self.assertEqual(self.target.read_bytes(), self.exe.read_bytes())
+        self.assertFalse(loader.exists())
+        self.assertTrue(any(p.joinpath(provision.STAGE, "version.dll").is_file()
+                            for p in self.workspace.glob("retired-game-stage-*")))
+        self.assertTrue(self.vendor.is_dir())
+
     def test_manager_launch_keeps_workflow_pending_until_completion(self):
         record = {**provision._binding(self.ctx, self.host, self.runtime),
                   "setup": ["setup", "digest", 1]}

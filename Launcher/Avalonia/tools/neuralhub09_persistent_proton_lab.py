@@ -714,7 +714,12 @@ def run_installed_manager(*, approved: bool = False,
             # Refresh mappings after S: probing; verify in the selected Wine mode.
             configure_game_drive(root, deployment_target)
             game_drive_probe = verify_game_drive(proton, env, root, deployment_target, verb=manager_verb)
-            configure_game_drive(root, deployment_target)
+            if not game_drive_probe.get("c"):
+                configure_game_drive(root, deployment_target)
+                game_drive_probe = verify_game_drive(proton, env, root, deployment_target, verb=manager_verb)
+                if not game_drive_probe.get("c"):
+                    raise ValueError("NeuralHub C: staging path failed verification; see "
+                                     + str(root / "neuralhub-game-drive-c.log"))
             print("In Add Game, paste C:\\AMDNR-Game\\" + deployment_target.name +
                   ". Do not browse the Linux root.",
                   file=sys.stderr, flush=True)

@@ -2561,9 +2561,10 @@ public sealed class MainWindow : Window
                 foreach (var release in supported)
                 {
                     var existing = installedAddons.ContainsKey(release.Asset);
+                    var damaged = existing && installedAddons[release.Asset].Modified.Count > 0;
                     var toggle = new CheckBox
                     {
-                        Content = release.Name + (existing ? " (installed)" : ""),
+                        Content = release.Name + (damaged ? " (missing/modified — needs attention)" : existing ? " (installed)" : ""),
                         Foreground = ForegroundBrush,
                         IsChecked = pendingAddons.TryGetValue(release.Asset, out var pendingChoice)
                             ? pendingChoice : existing,
@@ -2839,7 +2840,14 @@ public sealed class MainWindow : Window
                         (migrationPending ? "recovery required" : neuralNeedsAttention ? "needs attention" :
                          "installation recorded; rendering not verified")
                     : migrationPending ? "Recovery required. A complete NeuralHub installation cannot be confirmed."
-                    : "No managed NeuralHub installation detected.";
+                    : "No managed NeuralHub installation detected. Current runtime: " + (actualInstalledRuntime ?? "none") + ".";
+                if (neuralManaged && root.TryGetProperty("problems", out var neuralProblems) &&
+                    neuralProblems.ValueKind == JsonValueKind.Array)
+                    foreach (var problem in neuralProblems.EnumerateArray())
+                        neuralInstalledStatus.Text += Environment.NewLine + problem.GetString();
+                if (neuralManaged && root.TryGetProperty("modified_configs", out var configs) &&
+                    configs.ValueKind == JsonValueKind.Array && configs.GetArrayLength() > 0)
+                    neuralInstalledStatus.Text += Environment.NewLine + "Managed configuration has user edits; repair preserves a recovery copy.";
                 if (needsHostPreparation && compiler is null)
                 {
                     var (discoveryExit, discovered) = await _backend.RunAsync(
@@ -2916,7 +2924,10 @@ public sealed class MainWindow : Window
                     neuralImportReady = provision.TryGetProperty("import_ready", out var importReady) && importReady.ValueKind == JsonValueKind.True;
                     neuralImportVersion = BridgeRuntimeCatalog.ReadString(provision, "model_version") ?? "";
                 }
+                var provisionError = root.TryGetProperty("vendor_provision", out var details)
+                    ? BridgeRuntimeCatalog.ReadString(details, "error") : null;
                 neuralPreparationStatus.Text = recovery ? "Interrupted operation requires recovery; changes are blocked."
+                    : !string.IsNullOrWhiteSpace(provisionError) ? provisionError
                     : neuralPrepared ? "Cached vendor deployment ready. You can repeat steps 1 and 2, or complete integration directly. Rendering is not verified."
                     : neuralProvisionPhase == "manager_closed" ? "Manager closed. Complete integration if model import and game deployment finished, or reopen the manager."
                     : neuralProvisionPhase == "manager_ready" ? "Dependencies ready. Launch the manager, import your NR model, and install to the staging executable below."
@@ -3018,8 +3029,8 @@ public sealed class MainWindow : Window
                 neuralFeedback.Text = recovering ? "Interrupted operation recovered. Review the current managed status above."
                     : removing ? "Managed NeuralHub removed. Shared add-ons were not removed. Review any copied launcher command in Steam manually."
                     : preparing ? "Official manager and compatibility dependencies ready. Launch NeuralHub next."
-                    : launchingManager ? "Manager closed. Complete AMDNR integration after importing the model and deploying to the staging executable."
-                    : "Managed NeuralHub installed and recorded. Review Steam launch options below; rendering is not verified.";
+                    : launchingManager ? "Manager closed. Staging is not the live game. Step 3 must verify the model and deploy the runtime before playing."
+                    : "Managed NeuralHub payload and prefix verified. Review Steam launch options below; rendering is not verified.";
                 _status.Text = neuralFeedback.Text;
                 await LoadOptionalAddons();
             }

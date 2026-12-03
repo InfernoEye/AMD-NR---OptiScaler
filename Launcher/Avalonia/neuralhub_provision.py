@@ -56,6 +56,36 @@ def _target(workspace, ctx):
     return workspace / STAGE / ctx.executable.name
 
 
+def _stage_matches(workspace, ctx):
+    """A retained staging executable must match the current live game."""
+    target = _target(workspace, ctx)
+    try:
+        prep.check.checked(target.parent, target.name, maximum=2 * 1024**3)
+        prep.check.checked(ctx.executable.parent, ctx.executable.name, maximum=2 * 1024**3)
+        return prep.check.digest(target) == prep.check.digest(ctx.executable)
+    except (OSError, ValueError):
+        return False
+
+
+def _require_current_stage(workspace, ctx):
+    if not _stage_matches(workspace, ctx):
+        raise ValueError("Staging executable is missing or differs from the current game. Repeat step 1 to refresh it.")
+
+
+def _refresh_stage(workspace, ctx):
+    target = _target(workspace, ctx)
+    if _stage_matches(workspace, ctx):
+        return False
+    prep._guard(target.parent)
+    if target.parent.exists():
+        retired = Path(tempfile.mkdtemp(prefix="retired-game-stage-", dir=workspace))
+        target.parent.rename(retired / target.parent.name)
+    target.parent.mkdir(mode=0o700)
+    files.copy_new(ctx.executable, target)
+    _require_current_stage(workspace, ctx)
+    return True
+
+
 def _import_source(cache, model=None):
     """Reuse verified owned source cache; otherwise discover installed games."""
     nr = prep.nr
@@ -186,7 +216,12 @@ def prepare_import_drive(cache, workspace, model=None):
 def status(cache, ctx, host, runtime, *, model=None, compiler=None):
     workspace = workspace_for(cache, ctx, host, runtime, model=model, compiler=compiler)
     record = _read(workspace, ctx, host, runtime)
-    return {"phase": record["phase"] if record else "not_started",
+    phase = record["phase"] if record else "not_started"
+    error = None
+    if phase in ("manager_ready", "manager_closed", "prepared") and not _stage_matches(workspace, ctx):
+        phase = "staging_stale"
+        error = "The staged executable no longer matches the game. Repeat step 1; verified dependencies and imported models are retained."
+    return {"phase": phase, "error": error,
             "workspace": str(workspace), "deployment_target": str(_target(workspace, ctx)),
             "deployment_windows": "C:\\AMDNR-Game\\" + ctx.executable.name,
             "model_source": str(model) if model else None,
@@ -218,8 +253,7 @@ def provision(cache, ctx, host, runtime, *, model=None, compiler=None, approved=
                 prep.launch.verify(workspace / prep.LINUX_BUNDLE, ctx.proton)
                 prep.lab.installed_manager(workspace / prep.lab.LAB_NAME, workspace=workspace,
                                            setup_identity=tuple(record["setup"]))
-                target = _target(workspace, ctx)
-                prep.check.checked(target.parent, target.name)
+                _require_current_stage(workspace, ctx)
             except (OSError, ValueError, RuntimeError) as error:
                 _progress("Refreshing incomplete cached NeuralHub preparation: " + str(error))
                 _write(workspace, record, "preparing")
@@ -261,10 +295,7 @@ def provision(cache, ctx, host, runtime, *, model=None, compiler=None, approved=
                 raise ValueError("Official setup did not complete: " + result["status"])
         prep.lab.installed_manager(root, workspace=workspace, setup_identity=tuple(record["setup"]))
         target = _target(workspace, ctx)
-        target.parent.mkdir(mode=0o700, exist_ok=True)
-        if not target.exists():
-            files.copy_new(ctx.executable, target)
-        prep.check.checked(target.parent, target.name)
+        _refresh_stage(workspace, ctx)
         record.update(prepare_import_drive(cache, workspace, model))
         _write(workspace, record, "manager_ready")
         _progress("NeuralHub ready. In its manager select this staging game, not the live game: " + str(target))
@@ -282,7 +313,7 @@ def launch_manager(cache, ctx, host, runtime, *, model=None, compiler=None, appr
         if not record or record["phase"] not in ("manager_ready", "manager_closed", "prepared"):
             raise ValueError("Install NeuralHub and dependencies first.")
         target = _target(workspace, ctx)
-        prep.check.checked(target.parent, target.name)
+        _require_current_stage(workspace, ctx)
         record.update(prepare_import_drive(cache, workspace, model))
         _write(workspace, record, "manager_ready")
         if record["import_ready"]:
@@ -311,7 +342,7 @@ def capture(workspace, ctx, runtime, model=None):
     """
     target = _target(workspace, ctx)
     root = target.parent
-    prep.check.checked(root, target.name)
+    _require_current_stage(workspace, ctx)
     proxies = [p for p in root.iterdir() if p.name.casefold() in loader.PROXIES]
     if len(proxies) != 1:
         raise ValueError("NeuralHub has not deployed exactly one supported game hook. In its manager install to " + str(target))
@@ -354,8 +385,13 @@ def complete(cache, ctx, host, runtime, *, model=None, compiler=None, approved=F
         record = _read(workspace, ctx, host, runtime)
         if not record or record["phase"] not in ("manager_closed", "prepared"):
             raise ValueError("Launch the official manager, import the model, install to the staging game, and close it first.")
+        _require_current_stage(workspace, ctx)
         if record["phase"] == "prepared":
-            return prep.verify_prepared(workspace, host, runtime, proton=ctx.proton, model=model)
+            try:
+                return prep.verify_prepared(workspace, host, runtime, proton=ctx.proton, model=model)
+            except (OSError, ValueError, RuntimeError) as error:
+                _progress("Cached payload needs repair; rebuilding from verified vendor output: " + str(error))
+                _write(workspace, record, "manager_closed")
         vendor, selected, index, evidence = capture(workspace, ctx, runtime, model)
         assets = workspace.parent.parent / "neuralhub-assets"
         bundle = workspace / prep.LINUX_BUNDLE
