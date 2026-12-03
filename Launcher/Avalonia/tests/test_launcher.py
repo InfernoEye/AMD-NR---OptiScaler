@@ -260,10 +260,9 @@ class LauncherTests(unittest.TestCase):
         ]
         with patch.object(launcher, "_github_json", return_value=releases) as getter:
             found = launcher.component_catalog()
-        self.assertEqual([x["asset"] for x in found], [
-            "v0.8.0-Runtime.zip", "v0.6.0-Runtime.zip", "v0.3.1-Runtime.zip"])
-        self.assertEqual(found[0]["tag"], "Alpha0.3.5.8")
-        self.assertEqual(found[2]["tag"], "Alpha0.3.1")
+        self.assertEqual([x["asset"] for x in found], ["v0.6.0-Runtime.zip", "v0.3.1-Runtime.zip"])
+        self.assertEqual(found[0]["tag"], "Alpha0.3.5.5R4")
+        self.assertEqual(found[1]["tag"], "Alpha0.3.1")
         self.assertIn("3zwr1", launcher.RELEASE_REPO)
         self.assertIn("per_page=100", getter.call_args.args[0])
 
@@ -411,6 +410,50 @@ class LauncherTests(unittest.TestCase):
             self.assertFalse(target.exists())
             self.assertFalse((self.game / "components" / "LICENSE.txt").exists())
             self.assertEqual(launcher.installed_components(self.exe), [])
+
+    def test_reinstalled_game_ignores_old_addon_receipt_and_preserves_backup(self):
+        tag, asset = "Alpha1", "AMDNR-Mochi-test.zip"
+        archive = self.root / tag / asset
+        archive.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(archive, "w") as stream:
+            stream.writestr("MochizukiNrRuntime.dll", b"component")
+        target = self.game / "MochizukiNrRuntime.dll"
+        target.write_bytes(b"old original")
+        with (patch.dict("os.environ", {"XDG_STATE_HOME": str(self.root / "state")}),
+              patch.object(launcher, "download_release", return_value=archive),
+              patch.object(launcher, "_release_cache_dir", return_value=self.root)):
+            launcher.install_component(self.exe, tag, asset, replace_conflicts=True)
+            receipt = launcher._component_manifest(self.exe)
+            old_backup = launcher._component_backup_dir(self.exe, asset)
+            old_game = self.game.with_name("previous-game")
+            self.game.rename(old_game)
+            self.game.mkdir()
+            self.exe.write_bytes(b"fresh game")
+            self.assertEqual(launcher.installed_components(self.exe), [])
+            self.assertTrue(old_backup.exists())
+            launcher.install_component(self.exe, tag, asset)
+            self.assertEqual(target.read_bytes(), b"component")
+            history = receipt.parent / "retired-components"
+            retired = next(history.iterdir())
+            self.assertEqual((retired / old_backup.name / target.name).read_bytes(), b"old original")
+            self.assertEqual(len(launcher.installed_components(self.exe)), 1)
+            launcher.remove_component(self.exe, asset)
+            self.assertFalse(target.exists())
+
+    def test_legacy_addon_receipt_without_any_live_files_is_not_installed(self):
+        asset = "AMDNR-Mochi-test.zip"
+        with patch.dict("os.environ", {"XDG_STATE_HOME": str(self.root / "state")}):
+            receipt = launcher._component_manifest(self.exe)
+            receipt.parent.mkdir(parents=True)
+            receipt.write_text(json.dumps({"format": 1, "components": {
+                asset: {"tag": "Alpha1", "files": {"MochizukiNrRuntime.dll": "a" * 64}}
+            }}))
+            self.assertEqual(launcher.installed_components(self.exe), [])
+            self.assertTrue(receipt.exists())
+            # A modified but still present file remains managed and recoverable.
+            (self.game / "MochizukiNrRuntime.dll").write_bytes(b"modified")
+            self.assertEqual(launcher.installed_components(self.exe)[0]["modified"],
+                             ["MochizukiNrRuntime.dll"])
 
     def test_approved_modified_component_removal_preserves_changed_bytes(self):
         tag, asset = "Alpha1", "AMDNR-lmxxf-test.zip"

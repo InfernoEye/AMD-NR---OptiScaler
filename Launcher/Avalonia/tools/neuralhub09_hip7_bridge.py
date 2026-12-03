@@ -95,25 +95,32 @@ def status(cache: Path | None = None) -> dict:
                 "read_only": True}
 
 
-def build(*, approved: bool = False) -> dict:
+def build(*, approved: bool = False, cache: Path | None = None,
+          archive: Path | None = None) -> dict:
     if not approved:
         raise ValueError("The third-party HIP7 build requires explicit approval.")
     if os.geteuid() == 0:
         raise ValueError("Refusing to compile third-party code as root.")
     if bridge.VERSION != "0.3.7":
         raise ValueError("Only pinned AMDNR-Linux 0.3.7 source is reviewed for this build.")
-    dest = destination()
-    _safe_destination(dest)
+    dest = destination(cache)
+    _safe_destination(dest, cache)
     if dest.exists():
-        existing = status()
+        existing = status(cache)
         if existing["ready"]:
             return {**existing, "status": "already_verified"}
         raise ValueError("Unverified HIP7 output exists; refusing overwrite. Inspect it manually.")
-    base = bridge.cache_dir()
+    base = dest.parent
+    if any(path.is_symlink() for path in (base, *base.parents)):
+        raise ValueError("Redirected HIP7 build workspace.")
     base.mkdir(parents=True, exist_ok=True)
-    # Fetch only the SHA-256 pinned release and use a fully disposable source
-    # extraction. Any generated artifacts or patched generator remain here.
-    archive = bridge.fetch_verified()
+    # Production can reuse the same pinned archive already acquired for D3D12.
+    if archive is None:
+        archive = bridge.fetch_verified()
+    elif (any(path.is_symlink() for path in (archive, *archive.parents))
+          or not archive.is_file() or not 0 < archive.stat().st_size <= bridge.MAX_ARCHIVE_BYTES
+          or bridge.file_hash(archive) != bridge.SHA256):
+        raise ValueError("Unverified local HIP7 source archive.")
     with tempfile.TemporaryDirectory(prefix=".neuralhub09-hip7-", dir=base) as temp:
         scratch = Path(temp)
         # The upstream extractor refuses an existing output directory;
@@ -149,12 +156,12 @@ def build(*, approved: bool = False) -> dict:
         }
         (output / RECEIPT).write_text(
             json.dumps(record, sort_keys=True, indent=2) + "\n", encoding="utf-8")
-        _safe_destination(dest)
+        _safe_destination(dest, cache)
         if dest.exists() or dest.is_symlink():
             raise ValueError("Bridge destination appeared during build; refusing overwrite.")
         # Atomic directory promotion. No game hooks and no legacy packages.
         os.rename(output, dest)
-    validated = status()
+    validated = status(cache)
     if not validated["ready"]:
         raise ValueError("Locally compiled HIP7 binary failed post-build verification: " +
                          str(validated.get("error", validated["status"])))

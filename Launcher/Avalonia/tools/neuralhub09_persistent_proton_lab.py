@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import socket
 import subprocess
@@ -46,11 +47,16 @@ def lab_location() -> Path:
     return Path.home() / ".cache" / "amdnr-linux" / LAB_NAME
 
 
-def _safe_lab(root: Path) -> None:
-    base = Path.home() / ".cache" / "amdnr-linux"
+def _safe_lab(root: Path, *, workspace: Path | None = None) -> None:
+    base = workspace if workspace is not None else Path.home() / ".cache" / "amdnr-linux"
     if root != base / LAB_NAME:
         raise ValueError("Unexpected lab directory.")
-    for candidate in (base, root, root / "compatdata", root / "home"):
+    if workspace is not None and (not workspace.is_absolute() or not workspace.is_dir()
+                                  or workspace.stat().st_uid != os.getuid()
+                                  or workspace.stat().st_mode & 0o077):
+        raise ValueError("Isolated vendor workspace must be owned and private.")
+    for candidate in (base, *base.parents, root, root / "compatdata", root / "home",
+                      root / "compatdata/pfx", root / "logs", root / "input"):
         if candidate.is_symlink():
             raise ValueError("Refusing symlinked lab path.")
 
@@ -75,6 +81,14 @@ def _environment(root: Path) -> dict:
     return env
 
 
+def _isolated_environment(root: Path) -> dict:
+    env = _environment(root)
+    immutable = ("STEAM_COMPAT_DATA_PATH", "STEAM_COMPAT_CLIENT_INSTALL_PATH",
+                 "WINEPREFIX", "WINEARCH", "WINEDEBUG")
+    return {k: v for k, v in env.items() if k in immutable or not k.startswith(
+        ("WINE", "PROTON_", "STEAM_COMPAT_", "AMDNR_", "LD_"))}
+
+
 def _read_marker(root: Path) -> dict:
     marker = root / MARKER_NAME
     if not marker.is_file() or marker.is_symlink():
@@ -85,25 +99,40 @@ def _read_marker(root: Path) -> dict:
     return data
 
 
-def prepare(installer: Path, proton: Path) -> tuple[Path, dict]:
-    if os.geteuid() == 0:
-        raise ValueError("Refusing to run as root.")
-    installer = installer.expanduser()
-    proton = proton.expanduser()
-    if (installer.is_symlink() or not installer.is_file() or
-            installer.name != "NeuralHub_v0.9.0_setup.exe" or
-            installer.stat().st_size != KNOWN_LOCAL_SIZE):
+def _verify_installer(installer: Path, identity: tuple[str, str, int]) -> None:
+    name, expected, size = identity
+    if (not re.fullmatch(r"NeuralHub_v[0-9]{1,6}(?:\.[0-9]{1,6}){2}_setup\.exe", name)
+            or not re.fullmatch(r"[a-f0-9]{64}", expected) or not 0 < size <= 256 * 1024**2
+            or any(path.is_symlink() for path in (installer, *installer.parents))
+            or not installer.is_file() or installer.name != name or installer.stat().st_size != size):
         raise ValueError("Installer is not the expected existing regular setup file.")
     with installer.open("rb") as source:
         if source.read(2) != b"MZ":
             raise ValueError("Installer is not Windows PE-format.")
-    if checksum(installer) != KNOWN_LOCAL_SHA256:
+    if checksum(installer) != expected:
         raise ValueError("Installer differs from the specific previously inventoried file.")
+
+
+def prepare(installer: Path, proton: Path, *, workspace: Path | None = None,
+            setup_identity: tuple[str, str, int] | None = None) -> tuple[Path, dict]:
+    if os.geteuid() == 0:
+        raise ValueError("Refusing to run as root.")
+    installer = installer.expanduser()
+    proton = proton.expanduser()
+    if setup_identity is not None and workspace is None:
+        raise ValueError("A selected installer asset requires a new private workspace.")
+    identity = setup_identity or ("NeuralHub_v0.9.0_setup.exe", KNOWN_LOCAL_SHA256, KNOWN_LOCAL_SIZE)
+    _verify_installer(installer, identity)
     if (proton.is_symlink() or not proton.is_file() or
             proton.name != "proton" or not os.access(proton, os.X_OK)):
         raise ValueError("Select an existing, executable Proton runner named proton.")
-    root = lab_location()
-    _safe_lab(root)
+    root = lab_location() if workspace is None else workspace / LAB_NAME
+    if workspace is None:
+        _safe_lab(root)
+    else:
+        _safe_lab(root, workspace=workspace)
+        if root.exists():
+            raise ValueError("Production vendor lab must be new.")
     if root.exists():
         metadata = _read_marker(root)
         if metadata.get("installer_sha256") != KNOWN_LOCAL_SHA256 or metadata.get("proton") != str(proton.resolve()):
@@ -125,11 +154,10 @@ def prepare(installer: Path, proton: Path) -> tuple[Path, dict]:
     (root / "input").mkdir(mode=0o700)
     staged = root / "input" / installer.name
     shutil.copy2(installer, staged)
-    if checksum(staged) != KNOWN_LOCAL_SHA256:
-        raise ValueError("Staged installer SHA-256 mismatch.")
+    _verify_installer(staged, identity)
     metadata = {
         "lab": LAB_NAME,
-        "proton": str(proton.resolve()), "installer_sha256": KNOWN_LOCAL_SHA256,
+        "proton": str(proton.resolve()), "installer_sha256": identity[1],
         "staged_installer": str(staged),
         "created_unix": int(time.time()),
         "game_directory": None,
@@ -198,8 +226,11 @@ def _run_logged(command: list[str], env: dict, root: Path,
             "alerts_tail": alerts[-15:], "output_tail": tail[-2500:]}
 
 
-def inventory(root: Path) -> dict:
-    _safe_lab(root)
+def inventory(root: Path, *, workspace: Path | None = None) -> dict:
+    if workspace is None:
+        _safe_lab(root)
+    else:
+        _safe_lab(root, workspace=workspace)
     metadata = _read_marker(root)
     drive = root / "compatdata" / "pfx" / "drive_c"
     matches: list[str] = []
@@ -246,12 +277,25 @@ def inventory(root: Path) -> dict:
     }
 
 
-def installed_manager(root: Path) -> Path:
+def installed_manager(root: Path, *, workspace: Path | None = None,
+                      setup_identity: tuple[str, str, int] | None = None) -> Path:
     """Find exactly one real manager executable in the marked vendor lab."""
-    _safe_lab(root)
+    if workspace is None:
+        _safe_lab(root)
+    else:
+        _safe_lab(root, workspace=workspace)
     metadata = _read_marker(root)
-    if metadata.get("installer_sha256") != KNOWN_LOCAL_SHA256:
-        raise ValueError("Lab does not belong to the pinned NeuralHub 0.9 setup.")
+    if workspace is None:
+        if metadata.get("installer_sha256") != KNOWN_LOCAL_SHA256:
+            raise ValueError("Lab does not belong to the pinned NeuralHub 0.9 setup.")
+    else:
+        if setup_identity is None:
+            raise ValueError("Fresh vendor lab requires a validated installer identity.")
+        expected = root / "input" / setup_identity[0]
+        if (metadata.get("installer_sha256"), metadata.get("staged_installer")) != (
+                setup_identity[1], str(expected)):
+            raise ValueError("Fresh vendor lab does not match the selected installer identity.")
+        _verify_installer(expected, setup_identity)
     drive = root / "compatdata/pfx/drive_c"
     if not drive.is_dir() or drive.is_symlink():
         raise ValueError("The isolated NeuralHub Proton prefix has not been installed.")
@@ -281,22 +325,6 @@ def installed_manager(root: Path) -> Path:
     if not matches:
         raise ValueError("No NeuralHub.exe installed in isolated lab; run original setup first.")
     return matches[0]
-
-
-def _native_cabinet(candidate: Path) -> dict:
-    """Validate a user-owned Windows cabinet DLL without executing it."""
-    from tools.neuralhub_pe_imports import inspect_pe
-    candidate = Path(candidate).expanduser().absolute()
-    if (candidate.is_symlink() or not candidate.is_file()
-            or candidate.name.casefold() != "cabinet.dll"):
-        raise ValueError("Select an existing, regular Windows cabinet.dll.")
-    info = inspect_pe(candidate)
-    if info["architecture"] != "x86_64":
-        raise ValueError("NeuralHub requires a 64-bit Windows cabinet.dll.")
-    required = {"CreateDecompressor", "Decompress", "CloseDecompressor"}
-    if not required.issubset(set(info["exports"])):
-        raise ValueError("Selected cabinet.dll lacks the real Windows compression API exports.")
-    return info
 
 
 def refresh_webview_profile(root: Path) -> bool:
@@ -345,22 +373,178 @@ def refresh_webview_profile(root: Path) -> bool:
     return True
 
 
+def prepare_manager_bundle(root: Path, proton: Path, *, library_dirs=None) -> Path:
+    """Prepare or verify the local compatibility cache before manager execution."""
+    from tools import neuralhub09_linux_prepare as linux
+    from tools import neuralhub09_launch_options as launch
+    if library_dirs is None:
+        library_dirs = (Path("/opt/rocm/lib"), Path("/opt/rocm/lib64"),
+                        Path("/usr/lib"), Path("/usr/lib64"),
+                        Path("/usr/lib/x86_64-linux-gnu"))
+    candidates = set()
+    for directory in library_dirs:
+        for candidate in directory.glob("libamdhip64.so.7*"):
+            if candidate.is_file():
+                candidates.add(candidate.resolve())
+    if len(candidates) != 1:
+        raise ValueError("Expected one installed native ROCm HIP7 library; found "
+                         + str(len(candidates)) + ".")
+    native_hip = next(iter(candidates))
+    key = hashlib.sha256((str(proton.resolve()) + "\n" +
+                          checksum(native_hip)).encode()).hexdigest()[:24]
+    bundle = root.parent / "neuralhub09-linux-bundles" / key
+    if any(p.is_symlink() for p in (bundle, *bundle.parents)):
+        raise ValueError("Redirected manager compatibility cache.")
+    if not bundle.exists():
+        linux.prepare(proton, native_hip, bundle, approved=True)
+    launch.verify(bundle, proton)
+    return bundle
+
+
+def configure_game_drive(root: Path, executable: Path) -> str:
+    """Map G: to the selected game's private deployment directory."""
+    from uuid import uuid4
+    executable = executable.absolute()
+    folder = executable.parent
+    if (folder != root.parent / "vendor-game"
+            or any(p.is_symlink() for p in (executable, *executable.parents))
+            or not executable.is_file() or executable.suffix.casefold() != ".exe"):
+        raise ValueError("Invalid private NeuralHub game deployment target.")
+    dos = root / "compatdata/pfx/dosdevices"
+    if any(p.is_symlink() for p in (dos, *dos.parents)) or not dos.is_dir():
+        raise ValueError("Invalid manager dosdevices directory.")
+    drive = dos / "g:"
+    if drive.is_symlink() and drive.resolve() != folder:
+        drive.rename(dos / (".amdnr-previous-g-" + uuid4().hex))
+    if not drive.is_symlink():
+        if drive.exists():
+            raise ValueError("G: in the manager prefix is not a drive mapping.")
+        drive.symlink_to(folder, target_is_directory=True)
+    # C: is the fixed Wine system drive. Use the same private deployment
+    # directory, not a second executable whose installed loader we cannot capture.
+    c_root = dos.parent / "drive_c"
+    if any(p.is_symlink() for p in (c_root, *c_root.parents)):
+        raise ValueError("Invalid manager C: directory.")
+    c_root.mkdir(exist_ok=True)
+    fallback = c_root / "AMDNR-Game"
+    if fallback.is_symlink() and fallback.resolve() != folder:
+        fallback.rename(c_root / (".amdnr-previous-game-" + uuid4().hex))
+    if not fallback.is_symlink():
+        if fallback.exists():
+            fallback.rename(c_root / (".amdnr-previous-game-" + uuid4().hex))
+        fallback.symlink_to(folder, target_is_directory=True)
+    return "G:\\" + executable.name
+
+
+def verify_game_drive(proton: Path, env: dict, root: Path, executable: Path,
+                      *, verb: str) -> dict:
+    """Check both aliases with the actual manager launch mode."""
+    paths = {
+        "g": "G:\\" + executable.name,
+        "c": "C:\\AMDNR-Game\\" + executable.name,
+    }
+    verified = {}
+    for key, target in paths.items():
+        try:
+            result = _run_logged(
+                [str(proton), verb, "cmd.exe", "/d", "/c", "dir", target],
+                env, root, "neuralhub-game-drive-" + key + ".log", 30)
+            alias = (root / "compatdata/pfx" /
+                     ("dosdevices/g:" if key == "g" else "drive_c/AMDNR-Game"))
+            verified[key] = (result["status"] == "exited" and result["returncode"] == 0
+                             and executable.name.casefold() in result.get("output_tail", "").casefold()
+                             and alias.is_symlink() and alias.resolve() == executable.parent.resolve())
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            verified[key] = False
+            print("NeuralHub game drive probe: " + str(error), file=sys.stderr, flush=True)
+        print("NeuralHub " + target + (" verified inside Wine." if verified[key]
+              else " not verified; see neuralhub-game-drive-" + key + ".log."),
+              file=sys.stderr, flush=True)
+    return verified
+
+
+def configure_import_drive(env: dict, root: Path, folder: Path) -> None:
+    """Proton owns S: and removes manual aliases without gamedrive enabled.
+
+    Bind its library/install-path discovery to the private model directory
+    for this manager session only, after the isolated env has been built.
+    """
+    folder = folder.absolute()
+    if (folder != root.parent / "model-import"
+            or any(p.is_symlink() for p in (folder, *folder.parents))
+            or not folder.is_dir() or ":" in str(folder)):
+        raise ValueError("Invalid private NeuralHub model import directory.")
+    env.update({
+        "PROTON_SET_GAME_DRIVE": "1",
+        "STEAM_COMPAT_CONFIG": "gamedrive",
+        "STEAM_COMPAT_LIBRARY_PATHS": str(folder),
+        "STEAM_COMPAT_INSTALL_PATH": str(folder),
+    })
+
+
+def verify_import_drive(proton: Path, env: dict, root: Path, folder: Path,
+                        *, verb: str = "run") -> dict:
+    """Check a Windows directory listing, without shell conditionals."""
+    model = folder / "nvngx_dlssnr.dll"
+    target = r"S:\nvngx_dlssnr.dll" if model.is_file() else "S:\\"
+    result = _run_logged([str(proton), verb, "cmd.exe", "/d", "/c", "dir", target],
+                         env, root, "neuralhub-import-drive-" + verb + ".log", 30)
+    drive = root / "compatdata/pfx/dosdevices/s:"
+    mapping = drive.is_symlink() and drive.resolve() == folder.resolve()
+    visible = "nvngx_dlssnr.dll" in result.get("output_tail", "").lower() if model.is_file() else True
+    result.update(mapping_verified=mapping, windows_listing_verified=visible)
+    if result["status"] != "exited" or result["returncode"] != 0 or not visible or not mapping:
+        raise ValueError(f"S: probe ({verb}) failed: exit={result['returncode']}, "
+                         f"mapping={mapping}, listing={visible}. See {result['log']}")
+    print("NeuralHub S: drive verified inside Wine: " + target, file=sys.stderr, flush=True)
+    return result
+
+
+def import_drive_launch_mode(proton: Path, env: dict, root: Path, folder: Path) -> tuple[str, dict | None]:
+    """Prefer the usual manager launch; try direct prefix mode if S: is reset."""
+    from uuid import uuid4
+    try:
+        return "run", verify_import_drive(proton, env, root, folder)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print("NeuralHub import drive: " + str(error), file=sys.stderr, flush=True)
+    # Proton's runinprefix does not run its normal Steam game-drive setup.
+    # Reinstate our private mapping before probing that same launch mode.
+    try:
+        dos = root / "compatdata/pfx/dosdevices"
+        if any(p.is_symlink() for p in (dos, *dos.parents)) or not dos.is_dir():
+            raise ValueError("Invalid manager dosdevices directory.")
+        drive = dos / "s:"
+        if drive.is_symlink() and drive.resolve() != folder:
+            drive.rename(dos / (".amdnr-previous-s-" + uuid4().hex))
+        if not drive.is_symlink():
+            drive.symlink_to(folder, target_is_directory=True)
+        return "runinprefix", verify_import_drive(proton, env, root, folder, verb="runinprefix")
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print("NeuralHub import drive fallback: " + str(error), file=sys.stderr, flush=True)
+    print("S: could not be verified; opening the manager normally. "
+          "Use C:\\AMDNR-Import\\nvngx_dlssnr.dll or your own model source.",
+          file=sys.stderr, flush=True)
+    return "run", None
+
+
 def run_installed_manager(*, approved: bool = False,
                           acknowledge_host_access: bool = False,
                           timeout: int = 1800,
-                          native_cabinet: Path | None = None,
+                          wine_bundle: Path | None = None,
+                          auto_wine_bundle: bool = False,
                           force_x11: bool = False,
                           fresh_webview_profile: bool = False,
                           software_webview: bool = False,
                           host_webview_software_switch: bool = False,
                           webview_debug_port: int | None = None,
-                          webview_win7: bool = False) -> dict:
+                          webview_win7: bool = False,
+                          workspace: Path | None = None,
+                          setup_identity: tuple[str, str, int] | None = None,
+                          deployment_target: Path | None = None,
+                          import_folder: Path | None = None) -> dict:
     """Run the real >0.6 NeuralHub vendor manager in its isolated Proton lab.
 
-    Optional *user-owned genuine* Windows cabinet.dll works around Wine's
-    missing CreateDecompressor. It is staged ONLY next to the isolated
-    NeuralHub manager, used with a process-scoped DLL override, then removed.
-    No fake decompression implementation or in-game override is installed.
+    Use the locally generated Wine Cabinet/LZMS proxy for compatibility.
     """
     if not approved or not acknowledge_host_access:
         raise ValueError("Running the vendor NeuralHub manager requires explicit "
@@ -369,14 +553,34 @@ def run_installed_manager(*, approved: bool = False,
         raise ValueError("NeuralHub manager timeout must be 30-3600 seconds.")
     if os.geteuid() == 0:
         raise ValueError("Refusing to run vendor manager as root.")
-    root = lab_location()
-    manager = installed_manager(root)
+    root = lab_location() if workspace is None else workspace / LAB_NAME
+    if workspace is None:
+        manager = installed_manager(root)
+    else:
+        if auto_wine_bundle or fresh_webview_profile:
+            raise ValueError("Fresh production lab requires a prepared compatibility bundle and fresh browser state.")
+        manager = installed_manager(root, workspace=workspace, setup_identity=setup_identity)
     metadata = _read_marker(root)
     proton = Path(metadata.get("proton", ""))
     if (proton.name != "proton" or proton.is_symlink() or
             not proton.is_file() or not os.access(proton, os.X_OK)):
         raise ValueError("Original lab Proton runner is no longer available.")
-    env = _environment(root)
+    if workspace is None:
+        _safe_lab(root)
+    else:
+        _safe_lab(root, workspace=workspace)
+        if wine_bundle is None:
+            raise ValueError("Fresh production lab requires a verified Cabinet compatibility bundle.")
+    # The GUI opts into automatic preparation; explicit CLI bundles remain supported.
+    if auto_wine_bundle:
+        if wine_bundle is not None:
+            raise ValueError("Automatic bundle preparation cannot be combined with explicit Cabinet inputs.")
+        wine_bundle = prepare_manager_bundle(root, proton)
+    env = _environment(root) if workspace is None else _isolated_environment(root)
+    if import_folder is not None:
+        if workspace is None:
+            raise ValueError("Model import drive requires a private provisioning workspace.")
+        configure_import_drive(env, root, import_folder)
     # The observed exit 53 / NTSTATUS 0xc0000135 indicates a missing DLL.
     # Trace the actual Wine loader for this original manager run only; the
     # installer and all real Steam prefixes keep their existing diagnostics.
@@ -419,44 +623,42 @@ def run_installed_manager(*, approved: bool = False,
         print("WebView2 browser profile: " +
               ("cleared without backup" if webview_cleared else
                "was already absent"), file=sys.stderr, flush=True)
-    destination = manager.parent / "cabinet.dll"
-    staged = False
-    source_report = None
-    if native_cabinet is not None:
-        source_report = _native_cabinet(native_cabinet)
-        if destination.exists() or destination.is_symlink():
-            raise ValueError("Isolated manager already has cabinet.dll; refusing overwrite.")
-        if source_report["path"] == str(destination):
-            raise ValueError("Native cabinet source must be outside the isolated manager.")
-        # Copy atomically into the isolated vendor directory, never Proton
-        # system32 or the user's live Steam/game prefix. Reject tampered copies.
-        fd, scratch = tempfile.mkstemp(prefix=".cabinet-", suffix=".dll",
-                                      dir=manager.parent)
-        try:
-            with os.fdopen(fd, "wb") as target, open(source_report["path"], "rb") as source:
-                shutil.copyfileobj(source, target, 1024 * 1024)
-            if checksum(Path(scratch)) != source_report["sha256"]:
-                raise ValueError("Native cabinet changed during isolated staging.")
-            if destination.exists() or destination.is_symlink():
-                raise ValueError("Isolated cabinet path became occupied.")
-            # link(2) fails if another file appears; rename(2) would
-            # silently replace it despite the existence check above.
-            os.link(scratch, destination)
-            staged = True
-        finally:
-            if os.path.exists(scratch):
-                os.unlink(scratch)
-        # Proton starts Wine's steam.exe bootstrap before NeuralHub.
-        # Native-only cabinet=n breaks that bootstrap: steam.exe loads
-        # msi.dll which requires cabinet.dll, but cannot see the DLL staged
-        # next to NeuralHub.exe. Native-first, builtin-fallback lets the
-        # bootstrap load Wine's builtin cabinet and NeuralHub attempt its
-        # own adjacent Windows cabinet once the manager starts.
-        # The override is process-environment-only; no registry changes.
-        existing = env.get("WINEDLLOVERRIDES", "")
-        env["WINEDLLOVERRIDES"] = existing + (";" if existing else "") + "cabinet=n,b"
+    import_drive_probe = None
     version_changed = False
+    proxy_links = []
+    proxy_work = None
     try:
+        if wine_bundle is not None:
+            from tools import neuralhub09_launch_options as launch
+            from tools import neuralhub09_cabinet_transaction as cabinet
+            from tools import neuralhub09_managed_game as managed
+            bundle, _ = launch.verify(wine_bundle, proton)
+            sources = cabinet.sources_for(bundle)
+            # The manager needs the same extended HIP PE/Unix pair as the game
+            # when it imports models or initializes the selected runtime.
+            sources["amdhip64_7.dll"] = bundle / "hip/x86_64-windows/amdhip64_7.dll"
+            # Adjacent DLLs only; never replace the lab's system32 or Proton.
+            # Native-first with builtin fallback keeps Proton bootstrap viable.
+            for name in sources:
+                if any(p.name.casefold() == name.casefold() for p in manager.parent.iterdir()):
+                    raise ValueError("Existing manager Cabinet component: " + name)
+            proxy_work = tempfile.TemporaryDirectory(prefix=".manager-cabinet-", dir=manager.parent)
+            for name in (*cabinet.NAMES[1:], "amdhip64_7.dll", cabinet.NAMES[0]):
+                source = sources[name]
+                saved = Path(proxy_work.name)/name
+                cabinet.copy_new(source,saved)
+                if cabinet.digest(saved)!=cabinet.digest(source):
+                    raise ValueError("Cabinet source changed during staging.")
+                target = manager.parent/name
+                os.link(saved,target)
+                proxy_links.append((target,saved,managed.identity(saved),cabinet.digest(saved)))
+            env["WINEDLLPATH"] = str(bundle/"hip") + ":" + str(bundle/"cabinet")
+            env["WINEDLLOVERRIDES"] = "cabinet=n,b;cabinet_original=n,b;amdnr_lzms=b,n;amdhip64_7=b,n"
+            env["AMDNR_HIP_LIBRARY"] = str(bundle/"hip/native-libs/libamdhip64.so.7")
+            env["LD_LIBRARY_PATH"] = ":".join(str(bundle/name) for name in ("hip/native-libs", "hip/x86_64-unix", "cabinet/native-libs") if (bundle/name).is_dir())
+            env["LD_PRELOAD"] = "libamdnr_signal_guard.so"
+            print("Using locally generated Wine Cabinet proxy for manager session.",file=sys.stderr,flush=True)
+
         if webview_win7:
             # The setup established Win8 for msedgewebview2.exe only.
             # Require that exact baseline before an opt-in Win7 experiment.
@@ -497,7 +699,31 @@ def run_installed_manager(*, approved: bool = False,
         # original NeuralHub executable, NOT to the Proton runner. Tauri may
         # ignore the switch; verify its presence on msedgewebview2.exe before
         # concluding anything about GPU composition.
-        manager_command = [str(proton), "run", str(manager)]
+        if deployment_target is not None:
+            if workspace is None:
+                raise ValueError("Game deployment drive requires a private provisioning workspace.")
+            configure_game_drive(root, deployment_target)
+            print("In NeuralHub, Add Game > This PC > C: > AMDNR-Game > " + deployment_target.name +
+                  ". Install the NeuralHub loader there, then close the manager.",
+                  file=sys.stderr, flush=True)
+        manager_verb = "run"
+        if import_folder is not None:
+            manager_verb, import_drive_probe = import_drive_launch_mode(proton, env, root, import_folder)
+        game_drive_probe = None
+        if deployment_target is not None:
+            # Refresh mappings after S: probing; verify in the selected Wine mode.
+            configure_game_drive(root, deployment_target)
+            game_drive_probe = verify_game_drive(proton, env, root, deployment_target, verb=manager_verb)
+            if not game_drive_probe.get("c"):
+                configure_game_drive(root, deployment_target)
+                game_drive_probe = verify_game_drive(proton, env, root, deployment_target, verb=manager_verb)
+                if not game_drive_probe.get("c"):
+                    raise ValueError("NeuralHub C: staging path failed verification; see "
+                                     + str(root / "neuralhub-game-drive-c.log"))
+            print("In Add Game, paste C:\\AMDNR-Game\\" + deployment_target.name +
+                  ". Do not browse the Linux root.",
+                  file=sys.stderr, flush=True)
+        manager_command = [str(proton), manager_verb, str(manager)]
         if host_webview_software_switch:
             manager_command.append("--edge-webview-switches=--disable-gpu")
         print("NeuralHub WebView2 host switch: " +
@@ -520,10 +746,15 @@ def run_installed_manager(*, approved: bool = False,
                     print("WARNING: isolated WebView2 Win8 registry restore failed; "
                           "inspect logs before further use.", file=sys.stderr, flush=True)
         finally:
-            # Even a failed registry restoration must not leave the downloaded
-            # Windows DLL staged in the isolated manager directory.
-            if staged:
-                destination.unlink()
+            if proxy_work is not None:
+                try:
+                    for target,saved,identity,digest in proxy_links:
+                        if target.is_symlink() or not target.is_file() or managed.identity(target)!=identity or cabinet.digest(target)!=digest:
+                            raise ValueError("Manager proxy externally changed; refusing removal: "+str(target))
+                    for target,saved,identity,digest in reversed(proxy_links):
+                        target.unlink()
+                finally:
+                    proxy_work.cleanup()
     passed = run["status"] == "exited" and run["returncode"] == 0
     return {
         "status": ("vendor_manager_exited" if passed else
@@ -531,6 +762,9 @@ def run_installed_manager(*, approved: bool = False,
                    "vendor_manager_timeout"),
         "vendor_manager_exit_code": run["returncode"],
         "manager": str(manager),
+        "import_drive_verified": import_drive_probe is not None,
+        "import_drive_probe": import_drive_probe,
+        "game_drive_probe": game_drive_probe,
         "forced_x11": force_x11,
         "fresh_webview_profile": fresh_webview_profile,
         "webview_profile_cleared": webview_cleared,
@@ -543,26 +777,30 @@ def run_installed_manager(*, approved: bool = False,
         "run": run,
         "likely_missing_dll": (run.get("returncode") in (53, -1073741515)
                                and not run.get("wine_unimplemented_function_errors", [])),
-        "inventory": inventory(root),
-        "native_cabinet_used": bool(source_report),
-        "native_cabinet_sha256": (source_report["sha256"] if source_report else None),
-        "native_cabinet_removed_after_run": not destination.exists() if staged else None,
+        "inventory": (inventory(root) if workspace is None else inventory(root, workspace=workspace)),
+        "wine_cabinet_proxy_used": wine_bundle is not None,
         "vendor_model_import_verified": False,
         "neuralhub_rendering_verified": False,
         "game_files_modified_by_launcher": False,
         "steam_prefix_modified_by_launcher": False,
         "notice": ("The publisher GUI can import an owned nvngx_dlssnr.dll "
                    "into this isolated prefix. A completed GUI session is not "
-                   "proof of a usable model or actual rendering. Do not select "
-                   "a Steam game as install destination."),
+                   "proof of a usable model or actual rendering. Select only the provided "
+                   "staging executable, not the live Steam game."),
     }
 
 
-def execute(installer: Path, proton: Path, timeout: int) -> dict:
+def execute(installer: Path, proton: Path, timeout: int, *, workspace: Path | None = None,
+            setup_identity: tuple[str, str, int] | None = None) -> dict:
     if not 30 <= timeout <= 600:
         raise ValueError("Timeout must be between 30 and 600 seconds.")
-    root, metadata = prepare(installer, proton)
-    env = _environment(root)
+    if workspace is None:
+        root, metadata = prepare(installer, proton)
+        inspect = lambda: inventory(root)
+    else:
+        root, metadata = prepare(installer, proton, workspace=workspace, setup_identity=setup_identity)
+        inspect = lambda: inventory(root, workspace=workspace)
+    env = _environment(root) if workspace is None else _isolated_environment(root)
     proton_exe = metadata["proton"]
     # Windows 8 override scoped to msedgewebview2.exe, not NeuralHub.
     registry = _run_logged(
@@ -571,7 +809,7 @@ def execute(installer: Path, proton: Path, timeout: int) -> dict:
         env, root, "webview-reg-add.log", 120)
     if registry["returncode"] != 0:
         return {"status": "webview_override_failed", "registry": registry,
-                "inventory": inventory(root)}
+                "inventory": inspect()}
     query = _run_logged(
         [proton_exe, "run", "reg.exe", "query", WEBVIEW_REG_KEY, "/v", "Version"],
         env, root, "webview-reg-query.log", 120)
@@ -589,10 +827,11 @@ def execute(installer: Path, proton: Path, timeout: int) -> dict:
     )
     if query["returncode"] != 0 or not override_in_registry:
         return {"status": "webview_override_unverified", "registry": registry,
-                "query": query, "inventory": inventory(root)}
-    run = _run_logged(
-        [proton_exe, "run", metadata["staged_installer"]],
-        env, root, "neuralhub09-setup.log", timeout)
+                "query": query, "inventory": inspect()}
+    command = [proton_exe, "run", metadata["staged_installer"]]
+    if workspace is not None:
+        command.append("/S")  # NSIS silent mode; install only inside the private prefix.
+    run = _run_logged(command, env, root, "neuralhub09-setup.log", timeout)
     return {
         "status": ("setup_test_timeout" if run["status"] != "exited" else
                    "setup_exited_nonzero" if run["returncode"] != 0 else
@@ -601,7 +840,7 @@ def execute(installer: Path, proton: Path, timeout: int) -> dict:
                    "setup_test_completed"),
         "webview_override": "msedgewebview2.exe only: win8",
         "registry": registry, "registry_query": query,
-        "installer_result": run, "inventory": inventory(root),
+        "installer_result": run, "inventory": inspect(),
         "important": ("Installer exit 0 does not establish install completion. "
                       "Do not select game folders in the GUI."),
     }

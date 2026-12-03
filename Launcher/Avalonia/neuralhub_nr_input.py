@@ -139,6 +139,37 @@ def prepare(path: Path, cache: Path) -> dict:
             shutil.rmtree(temp)
 
 
+def verify_host_link_model(path: Path, *, expected: dict | None = None) -> dict:
+    """Verify CC eligibility for the reviewed Host Link selector and model index."""
+    path = Path(path).expanduser().absolute()
+    if any(item.is_symlink() for item in (path, *path.parents)) or not _regular(path):
+        raise ValueError("Missing or redirected DLSS NR model source.")
+    if path.name.casefold() == MODEL_NAME:
+        data = inventory(path)
+    else:
+        # The publisher and Host Link both rename the original DLL by its
+        # SHA-256. Verify the PE itself independent of index claims.
+        info = inspect_pe(path)
+        version = info.get("file_version")
+        if info.get("architecture") != "x86_64" or not isinstance(version, str):
+            raise ValueError("Imported DLSS NR model is not a versioned x64 PE DLL.")
+        digest = _checksum(path)
+        if path.name != f"nr-{digest}.dll":
+            raise ValueError("Imported DLSS NR model filename does not match its SHA-256.")
+        data = {"input": str(path), "sha256": digest, "file_version": version}
+    version = data["file_version"]
+    try:
+        parts = tuple(int(part) for part in version.split("."))
+    except ValueError as error:
+        raise ValueError("Invalid DLSS NR PE version.") from error
+    if len(parts) != 4 or parts < CC_VERSION or any(not 0 <= part <= 65535 for part in parts):
+        raise ValueError("This Host Link configuration requires a CC model (DLSS NR 310.9.16.0 or newer).")
+    verified = {"sha256": data["sha256"], "file_version": version}
+    if expected is not None and verified != expected:
+        raise ValueError("DLSS NR model SHA-256 or PE version differs from the model receipt.")
+    return {**verified, "input": str(path)}
+
+
 def find_in_installed_steam_games() -> list[dict]:
     """Find a user-owned NR DLL without reading every large game asset tree.
 

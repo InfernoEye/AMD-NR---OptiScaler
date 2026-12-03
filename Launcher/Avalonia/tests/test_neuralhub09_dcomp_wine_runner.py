@@ -40,8 +40,6 @@ class DCompWineRunnerTests(unittest.TestCase):
         self.wine = self.home / "wine"
         self.wine.write_bytes(b"\x7fELF" + b"fake wine")
         self.wine.chmod(0o755)
-        self.cabinet = self.home / "cabinet.dll"
-        self.cabinet.write_bytes(b"MZ" + b"native-cabinet-data")
         self.original = self.src_manager.read_bytes()
 
     def test_clone_is_independent_and_marker_validated(self):
@@ -63,72 +61,6 @@ class DCompWineRunnerTests(unittest.TestCase):
         self.assertEqual(reused["status"], "dcomp_clone_reused")
         copied.assert_not_called()
 
-    def test_only_cloned_prefix_runs_patched_wine_and_cabinet_is_cleaned(self):
-        calls = []
-        def execute(cmd, env, cwd, log, timeout):
-            calls.append((list(cmd), dict(env), cwd))
-            self.assertEqual(env["WINEPREFIX"], str(runner.location() / "pfx"))
-            self.assertNotEqual(env["WINEPREFIX"], str(self.src_prefix))
-            self.assertIn("d3d11,dxgi,d3d10core=b", env["WINEDLLOVERRIDES"])
-            self.assertIn("cabinet=n,b", env["WINEDLLOVERRIDES"])
-            self.assertNotIn("STEAM_COMPAT_DATA_PATH", env)
-            self.assertNotIn("WAYLAND_DISPLAY", env)
-            self.assertTrue(Path(cwd / "cabinet.dll").is_file() or
-                            cmd[1] == "winecfg")
-            return {"status": "exited", "exit_code": 0, "output_tail": ""}
-        report={"path":str(self.cabinet), "sha256":runner._digest(self.cabinet)}
-        source_env=runner.lab._environment
-        def env(root):
-            value=source_env(root)
-            value["DISPLAY"]=":4"
-            value["WAYLAND_DISPLAY"]="wayland-0"
-            return value
-        with (patch.object(runner.lab, "_native_cabinet", return_value=report),
-              patch.object(runner.lab, "_environment", side_effect=env),
-              patch.object(runner, "_cmd", side_effect=execute)):
-            result = runner.run(
-                self.wine,self.cabinet,approved=True,
-                acknowledge_host_access=True)
-        self.assertEqual(result["status"],"dcomp_manager_exit_unverified")
-        self.assertFalse(result["gui_window_verified"])
-        self.assertFalse(result["vendor_model_import_verified"])
-        self.assertEqual(calls[0][0][1:3],["winecfg","-v"])
-        self.assertEqual(calls[0][0][-1],"win11")
-        self.assertEqual(calls[1][0][1], str(Path(result["clone"]["manager"])))
-        self.assertFalse((Path(result["clone"]["manager"]).parent / "cabinet.dll").exists())
-        self.assertFalse((self.src_manager.parent / "cabinet.dll").exists())
-        self.assertEqual(self.src_manager.read_bytes(), self.original)
-        self.assertEqual(self.registry.read_text(encoding="utf-8").splitlines()[-1], '"Version"="win8"')
-
-    def test_missing_webview_win8_override_refuses_vendor_launch(self):
-        # If Wine refreshes the cloned Proton prefix and drops its WebView2
-        # Win8 exception, do not misrepresent the intended Win11/Win8 split.
-        self.registry.write_text(
-            '[Software\\Wine\\AppDefaults\\msedgewebview2.exe]\\n'
-            '"Version"="win11"\\n')
-        report = {"path": str(self.cabinet), "sha256": runner._digest(self.cabinet)}
-        source_env = runner.lab._environment
-        def env(root):
-            value = source_env(root)
-            value["DISPLAY"] = ":4"
-            return value
-        calls = []
-        def execute(cmd, environ, cwd, log, timeout):
-            calls.append(cmd)
-            return {"status": "exited", "exit_code": 0, "output_tail": ""}
-        with (patch.object(runner.lab, "_native_cabinet", return_value=report),
-              patch.object(runner.lab, "_environment", side_effect=env),
-              patch.object(runner, "_cmd", side_effect=execute)):
-            result = runner.run(
-                self.wine, self.cabinet, approved=True,
-                acknowledge_host_access=True)
-        self.assertEqual(result["status"], "dcomp_webview_override_missing")
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(calls[0][1], "winecfg")
-        self.assertFalse((Path(runner.location() / "pfx") /
-                          self.src_manager.relative_to(self.src_prefix).parent /
-                          "cabinet.dll").exists())
-
     def test_winecfg_syswow64_failure_detected_even_when_process_exits_zero(self):
         import subprocess
         log = self.home / "windows-version.log"
@@ -144,31 +76,6 @@ class DCompWineRunnerTests(unittest.TestCase):
         self.assertEqual(report["status"], "missing_wow64_ntdll")
         self.assertTrue(report["missing_wow64_ntdll"])
         self.assertEqual(report["exit_code"], 0)
-
-    def test_missing_wow64_fails_before_launching_vendor_manager(self):
-        report = {"path": str(self.cabinet), "sha256": runner._digest(self.cabinet)}
-        source_env = runner.lab._environment
-        def env(root):
-            value = source_env(root)
-            value["DISPLAY"] = ":4"
-            return value
-        calls = []
-        def execute(cmd, environ, cwd, log, timeout):
-            calls.append(cmd)
-            return {"status": "missing_wow64_ntdll", "exit_code": 0,
-                    "log": str(log), "output_tail": "syswow64 ntdll.dll c0000135"}
-        with (patch.object(runner.lab, "_native_cabinet", return_value=report),
-              patch.object(runner.lab, "_environment", side_effect=env),
-              patch.object(runner, "_cmd", side_effect=execute)):
-            result = runner.run(
-                self.wine, self.cabinet, approved=True,
-                acknowledge_host_access=True)
-        self.assertEqual(result["status"], "dcomp_wine_missing_wow64")
-        self.assertFalse(result["vendor_manager_started"])
-        self.assertEqual(len(calls), 1)
-        self.assertFalse((Path(runner.location() / "pfx") /
-                          self.src_manager.relative_to(self.src_prefix).parent /
-                          "cabinet.dll").exists())
 
     def test_inspect_clone_is_read_only_and_finds_vendor_logs(self):
         cloned = runner.prepare_clone()
@@ -201,12 +108,16 @@ class DCompWineRunnerTests(unittest.TestCase):
             wine.assert_not_called()
         self.assertTrue((root / "unrelated.txt").exists())
 
-    def test_requires_express_consent_before_any_wine_or_copy(self):
-        with patch.object(runner, "prepare_clone") as copier, patch.object(runner, "_cmd") as wine:
-            with self.assertRaisesRegex(ValueError, "approvals"):
-                runner.run(self.wine,self.cabinet)
-            copier.assert_not_called()
+    def test_retired_runner_cannot_execute_vendor(self):
+        import sys
+        with (patch.object(sys, "argv", ["dcomp-runner"]),
+              patch.object(runner, "_cmd") as wine,
+              patch.object(runner, "prepare_clone") as clone):
+            with self.assertRaises(SystemExit) as result:
+                runner.main()
+            self.assertEqual(result.exception.code, 2)
             wine.assert_not_called()
+            clone.assert_not_called()
 
     def test_clone_does_not_overwrite_unmarked_folder(self):
         existing=runner.location()

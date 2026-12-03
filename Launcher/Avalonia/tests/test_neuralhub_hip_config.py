@@ -111,8 +111,27 @@ class NeuralHubHipSettingsTests(unittest.TestCase):
     def test_existing_journal_not_overwritten(self):
         self.target.write_bytes(b"[Compute]\nBackend=Auto\n")
         config.apply(self.target, self.journal, approved=True)
+        receipt = self.journal / config.RECEIPT
+        original = self.journal / config.ORIGINAL
+        saved = (receipt.read_bytes(), original.read_bytes(), self.target.read_bytes())
+        repeat = config.apply(self.target, self.journal, approved=True)
+        self.assertFalse(repeat["changed"])
+        self.assertTrue(repeat["already_configured"])
+        self.assertTrue(repeat["recovery_required"])
+        self.assertEqual(saved, (receipt.read_bytes(), original.read_bytes(), self.target.read_bytes()))
+        self.target.write_bytes(b"[Compute]\nBackend=Auto\n")
         with self.assertRaisesRegex(ValueError, "recovery journal"):
             config.apply(self.target, self.journal, approved=True)
+        self.assertEqual(saved[:2], (receipt.read_bytes(), original.read_bytes()))
+
+    def test_existing_journal_rejects_corrupted_backup(self):
+        self.target.write_bytes(b"[Compute]\nBackend=Auto\n")
+        config.apply(self.target, self.journal, approved=True)
+        (self.journal / config.ORIGINAL).write_bytes(b"corrupted")
+        before = self.target.read_bytes()
+        with self.assertRaisesRegex(ValueError, "missing or corrupt"):
+            config.apply(self.target, self.journal, approved=True)
+        self.assertEqual(before, self.target.read_bytes())
 
     def test_wrong_game_local_ini_path_rejected(self):
         unrelated = self.root / "Game/NeuralHub/settings.ini"
