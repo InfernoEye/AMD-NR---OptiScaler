@@ -54,6 +54,8 @@ class RuntimeFamilyUiTests(unittest.TestCase):
         self.assertIn('RunWithProgressAsync(args, progress)', lifecycle)
         self.assertIn('phase is not ("manager_ready" or "manager_closed" or "prepared")', lifecycle)
         self.assertIn('"--bridge-launch-neuralhub-manager"', lifecycle)
+        self.assertIn('"--bridge-neuralhub-smoke"', lifecycle)
+        self.assertIn('neuralSmoke.Click += async (_, _) => await ManageNeuralHub("smoke")', self.setup)
         self.assertIn('actualInstalledRuntime != version || actualInstalledHost != host', lifecycle)
         self.assertIn('rendering is not verified', lifecycle)
 

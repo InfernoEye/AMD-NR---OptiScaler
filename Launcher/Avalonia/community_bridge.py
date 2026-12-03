@@ -1519,6 +1519,20 @@ def prepare_neuralhub(exe: Path, approved: bool, runtime: str, host: str, *,
             "steam_modified": False, "rendering_verified": False}
 
 
+def validate_neuralhub_gpu(exe: Path, approved: bool, runtime: str, host: str, *,
+                           proton=None, appid=None, model=None) -> dict:
+    import neuralhub_steam
+    from neuralhub_provision import gpu_smoke
+    from neuralhub_transition import operation, require_idle
+    host, runtime = validate_pair(host, runtime)
+    if not is_neuralhub(runtime):
+        raise ValueError("Select a NeuralHub runtime before testing HIP.")
+    ctx = neuralhub_steam.resolve(exe, proton=proton, appid=appid)
+    with operation(cache_dir(), exe):
+        require_idle(exe)
+        return gpu_smoke(cache_dir(), ctx, host, runtime, model=model, approved=approved)
+
+
 def launch_neuralhub_manager(exe: Path, approved: bool, runtime: str, host: str, *,
                              proton=None, appid=None, model=None, compiler=None) -> dict:
     import neuralhub_steam

@@ -208,6 +208,21 @@ class OfficialProvisionTests(unittest.TestCase):
                             for p in self.workspace.glob("retired-game-stage-*")))
         self.assertTrue(self.vendor.is_dir())
 
+    def test_gpu_smoke_uses_exact_bundle_and_preserves_game(self):
+        from tools import neuralhub09_hip_kernel_smoke as smoke
+        self.ctx.client = self.root / "Steam"
+        record = provision._binding(self.ctx, self.host, self.runtime)
+        provision._write(self.workspace, record, "manager_ready")
+        with patch.object(provision.prep.launch, "verify") as verify, \
+                patch.object(smoke, "probe", return_value={"passed": True, "gpu_arch": "gfx1030"}) as probe:
+            report = provision.gpu_smoke(self.cache, self.ctx, self.host, self.runtime, approved=True)
+        self.assertTrue(report["passed"])
+        verify.assert_called_once_with(self.workspace/provision.prep.LINUX_BUNDLE, self.ctx.proton)
+        self.assertEqual(probe.call_args.kwargs["linux_bundle"], self.workspace/provision.prep.LINUX_BUNDLE)
+        self.assertEqual(probe.call_args.kwargs["steam_client"], self.ctx.client)
+        self.assertTrue(provision.status(self.cache, self.ctx, self.host, self.runtime)["gpu_smoke"]["passed"])
+        self.assertEqual((self.live/"version.dll").read_bytes(), b"existing AMDNR")
+
     def test_manager_launch_keeps_workflow_pending_until_completion(self):
         record = {**provision._binding(self.ctx, self.host, self.runtime),
                   "setup": ["setup", "digest", 1]}

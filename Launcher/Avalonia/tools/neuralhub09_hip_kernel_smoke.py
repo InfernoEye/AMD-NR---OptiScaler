@@ -78,6 +78,16 @@ int main(int argc, char **argv) {
           launch && unload && sync && copy)) {
         stage("missing HIP module or launch export", -1); return 1;
     }
+    if (argc == 4) {
+        hip_count_t runtime_version = (hip_count_t)GetProcAddress(h, "hipRuntimeGetVersion");
+        hip_count_t driver_version = (hip_count_t)GetProcAddress(h, "hipDriverGetVersion");
+        if (!runtime_version || !driver_version) { stage("missing HIP version exports", -1); return 1; }
+        int runtime_raw = 0, driver_raw = 0;
+        REQUIRE("hipRuntimeGetVersion", runtime_version(&runtime_raw));
+        REQUIRE("hipDriverGetVersion", driver_version(&driver_raw));
+        if (runtime_raw <= 0 || driver_raw <= 0) { stage("invalid HIP version result", -1); return 1; }
+        fprintf(stderr, "HIP versions runtime=%d driver=%d\n", runtime_raw, driver_raw);
+    }
     REQUIRE("hipInit", init(0));
     int devices = 0;
     REQUIRE("hipGetDeviceCount", count(&devices));
@@ -209,7 +219,8 @@ def normalize_code_object(path: Path, arch: str) -> str:
 
 def probe(proton: Path, package: Path | None, *, gpu_arch: str = "auto",
           native_hip: Path | None = None, linux_bundle: Path | None = None,
-          hipcc: str = "hipcc", winegcc: str = "winegcc", timeout: int = 180) -> dict:
+          hipcc: str = "hipcc", winegcc: str = "winegcc", timeout: int = 180,
+          steam_client: Path | None = None) -> dict:
     # The GPU identity comes from local DRM/ROCm, never a guess based on
     # a marketing name or the user manually typing an ISA code.
     selection = hip_gpu_arch.select_local_gpu()
@@ -319,7 +330,7 @@ def probe(proton: Path, package: Path | None, *, gpu_arch: str = "auto",
             "XDG_CACHE_HOME": str(scratch / "cache"),
             "XDG_CONFIG_HOME": str(scratch / "config"),
             "STEAM_COMPAT_DATA_PATH": str(compat),
-            "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(Path.home() / ".steam/root"),
+            "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(steam_client or (Path.home() / ".steam/root")),
             "WINEPREFIX": str(compat / "pfx"),
             "WINEARCH": "win64",
             "SteamAppId": "0", "SteamGameId": "0",

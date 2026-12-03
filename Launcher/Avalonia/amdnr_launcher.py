@@ -2865,6 +2865,7 @@ def doctor_report(executable: Path | None, archive: Path | None) -> dict[str, ob
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--backend-info-json", action="store_true", help="Report launcher protocol and executable identity")
     parser.add_argument("--list", action="store_true", help="List detected Steam games")
     parser.add_argument("--other-stores-json", action="store_true", help="Discover Heroic/Lutris installed games")
     parser.add_argument("--releases-json", action="store_true", help="Show upstream AMDNR release packages as JSON")
@@ -3014,6 +3015,7 @@ def main() -> int:
                         help="Select lmxxf, latest, or an exact Daniel version; versions above 0.6.0 use NeuralHub")
     parser.add_argument("--bridge-prepare-neuralhub", action="store_true", help="Install official NeuralHub manager and Linux compatibility dependencies")
     parser.add_argument("--bridge-launch-neuralhub-manager", action="store_true", help="Launch the selected patched manager for model import and game deployment")
+    parser.add_argument("--bridge-neuralhub-smoke", action="store_true", help="Test the prepared HIP bridge in a disposable Proton prefix")
     parser.add_argument("--bridge-proton", type=Path, help="Use this Proton launcher for NeuralHub preparation/installation")
     parser.add_argument("--bridge-appid", help="Override automatic Steam AppID discovery (must match the game)")
     parser.add_argument("--bridge-model", type=Path, help="Select a user-owned NVIDIA NR source DLL for NeuralHub")
@@ -3040,6 +3042,13 @@ def main() -> int:
     parser.add_argument("--exe", type=Path, help="Full path to Windows game executable")
     parser.add_argument("--alias", default="dxgi.dll", choices=ALIASES)
     args = parser.parse_args()
+    if args.backend_info_json:
+        entry = Path(__file__).resolve()
+        version_path = entry.parent / "VERSION"
+        print(json.dumps({"protocol": 2, "backend": str(entry), "python": sys.executable,
+                          "version": version_path.read_text(encoding="utf-8").strip() if version_path.is_file() else "unknown",
+                          "backend_sha256": hashlib.sha256(entry.read_bytes()).hexdigest()}))
+        return 0
     if args.neuralhub_readiness_json:
         import neuralhub_readiness
         print(json.dumps(neuralhub_readiness.inspect(), ensure_ascii=False))
@@ -3130,7 +3139,7 @@ def main() -> int:
     if args.bridge_experimental_hip7 and args.bridge_prepare is None and not (
             args.bridge_status_json or args.bridge_install):
         parser.error("--bridge-experimental-hip7 requires --bridge-prepare, --bridge-status-json or --bridge-install")
-    if args.bridge_discover_json or args.bridge_status_json or args.bridge_hosts_json or args.bridge_steam_preview_json or args.bridge_check_updates_json or args.bridge_prepare is not None or args.bridge_prepare_neuralhub or args.bridge_launch_neuralhub_manager or args.bridge_install or args.bridge_update or args.bridge_switch_proxy or args.bridge_remove or args.bridge_recover_migration:
+    if args.bridge_discover_json or args.bridge_status_json or args.bridge_hosts_json or args.bridge_steam_preview_json or args.bridge_check_updates_json or args.bridge_prepare is not None or args.bridge_prepare_neuralhub or args.bridge_launch_neuralhub_manager or args.bridge_neuralhub_smoke or args.bridge_install or args.bridge_update or args.bridge_switch_proxy or args.bridge_remove or args.bridge_recover_migration:
         try:
             import community_bridge
             community_bridge.load_discovered_hosts()
@@ -3147,66 +3156,87 @@ def main() -> int:
                     print("Daniel refresh unavailable; using saved releases: " + str(exc), file=sys.stderr)
             host = args.bridge_host_version or community_bridge.DEFAULT_HOST_VERSION
             neural_inputs = dict(proton=args.bridge_proton, appid=args.bridge_appid, model=args.bridge_model)
-            if args.bridge_discover_json:
-                if args.exe is None:
-                    parser.error("--bridge-discover-json requires --exe")
-                import bridge_discovery
-                result = bridge_discovery.discover(args.exe)
-            elif args.bridge_status_json:
-                result = community_bridge.status(args.exe, args.bridge_runtime, host,
-                    experimental_hip7=args.bridge_experimental_hip7,
-                    **neural_inputs)
-            elif args.bridge_hosts_json:
-                result = community_bridge.hosts_catalog()
-            elif args.bridge_check_updates_json:
-                result = community_bridge.check_releases()
-            elif args.bridge_steam_preview_json:
-                if args.exe is None:
-                    parser.error("--bridge-steam-preview-json requires --exe")
-                from bridge_migration import game_root
-                report = steam_launch_options_for_directory(game_root(args.exe), "dxgi.dll")
-                result = community_bridge.steam_launch_preview(
-                    args.exe, steam_report=report,
-                    manual_options=args.bridge_existing_options)
-            elif args.bridge_launch_neuralhub_manager:
-                if args.exe is None:
-                    parser.error("NeuralHub manager launch requires --exe")
-                result = community_bridge.launch_neuralhub_manager(args.exe, args.approve_bridge_install,
-                    args.bridge_runtime, host, **neural_inputs)
-            elif args.bridge_prepare is not None or args.bridge_prepare_neuralhub:
-                runtime = community_bridge.validate_pair(host, args.bridge_runtime)[1]
-                if args.bridge_prepare_neuralhub or community_bridge.is_neuralhub(runtime):
+            from contextlib import nullcontext
+            from launcher_operation_log import record_operation
+            operation = next((name for name, enabled in (
+                ("prepare-neuralhub", args.bridge_prepare_neuralhub),
+                ("launch-manager", args.bridge_launch_neuralhub_manager),
+                ("hip-smoke", args.bridge_neuralhub_smoke),
+                ("prepare", args.bridge_prepare is not None),
+                ("install", args.bridge_install), ("update", args.bridge_update),
+                ("switch-proxy", args.bridge_switch_proxy), ("remove", args.bridge_remove),
+                ("recover", args.bridge_recover_migration)) if enabled), None)
+            log = record_operation(community_bridge.cache_dir() / "operation-logs", operation,
+                                   exe=args.exe, host=host, runtime=args.bridge_runtime) if operation else nullcontext()
+            with log:
+                if args.bridge_discover_json:
                     if args.exe is None:
-                        parser.error("NeuralHub preparation requires --exe")
-                    if args.bridge_experimental_hip7:
-                        parser.error("NeuralHub uses a dedicated HIP7 bundle, not --bridge-experimental-hip7")
-                    result = community_bridge.prepare_neuralhub(args.exe, args.approve_bridge_install,
-                        runtime, host, compiler=args.bridge_prepare, **neural_inputs)
-                else:
-                    result = community_bridge.prepare(args.bridge_prepare, runtime, host,
-                        experimental_hip7=args.bridge_experimental_hip7)
-            else:
-                if args.exe is None:
-                    parser.error("--bridge-install/--bridge-remove require --exe")
-                if args.bridge_install:
-                    result = community_bridge.install(args.exe, args.approve_bridge_install, args.bridge_runtime,
-                        replace_existing=args.bridge_backup_and_replace, host=host,
-                        experimental_hip7=args.bridge_experimental_hip7, proxy=args.bridge_proxy, **neural_inputs)
-                elif args.bridge_switch_proxy:
-                    result = community_bridge.switch_proxy(args.exe, args.approve_bridge_install, args.bridge_proxy)
-                elif args.bridge_update:
-                    result = community_bridge.switch_version(args.exe, args.approve_bridge_install,
+                        parser.error("--bridge-discover-json requires --exe")
+                    import bridge_discovery
+                    result = bridge_discovery.discover(args.exe)
+                elif args.bridge_status_json:
+                    result = community_bridge.status(args.exe, args.bridge_runtime, host,
+                        experimental_hip7=args.bridge_experimental_hip7,
+                        **neural_inputs)
+                elif args.bridge_hosts_json:
+                    result = community_bridge.hosts_catalog()
+                elif args.bridge_check_updates_json:
+                    result = community_bridge.check_releases()
+                elif args.bridge_steam_preview_json:
+                    if args.exe is None:
+                        parser.error("--bridge-steam-preview-json requires --exe")
+                    from bridge_migration import game_root
+                    report = steam_launch_options_for_directory(game_root(args.exe), "dxgi.dll")
+                    result = community_bridge.steam_launch_preview(
+                        args.exe, steam_report=report,
+                        manual_options=args.bridge_existing_options)
+                elif args.bridge_neuralhub_smoke:
+                    if args.exe is None:
+                        parser.error("NeuralHub GPU testing requires --exe")
+                    result = community_bridge.validate_neuralhub_gpu(args.exe, args.approve_bridge_install,
                         args.bridge_runtime, host, **neural_inputs)
-                elif args.bridge_recover_migration:
-                    result = community_bridge.recover_migration(args.exe, args.approve_bridge_remove)
+                    if not result.get("passed"):
+                        raise ValueError("Proton HIP GPU test failed: " + str(result.get("error") or result.get("stage"))
+                                         + "\n" + str(result.get("stderr_tail", "")))
+                elif args.bridge_launch_neuralhub_manager:
+                    if args.exe is None:
+                        parser.error("NeuralHub manager launch requires --exe")
+                    result = community_bridge.launch_neuralhub_manager(args.exe, args.approve_bridge_install,
+                        args.bridge_runtime, host, **neural_inputs)
+                elif args.bridge_prepare is not None or args.bridge_prepare_neuralhub:
+                    runtime = community_bridge.validate_pair(host, args.bridge_runtime)[1]
+                    if args.bridge_prepare_neuralhub or community_bridge.is_neuralhub(runtime):
+                        if args.exe is None:
+                            parser.error("NeuralHub preparation requires --exe")
+                        if args.bridge_experimental_hip7:
+                            parser.error("NeuralHub uses a dedicated HIP7 bundle, not --bridge-experimental-hip7")
+                        result = community_bridge.prepare_neuralhub(args.exe, args.approve_bridge_install,
+                            runtime, host, compiler=args.bridge_prepare, **neural_inputs)
+                    else:
+                        result = community_bridge.prepare(args.bridge_prepare, runtime, host,
+                            experimental_hip7=args.bridge_experimental_hip7)
                 else:
-                    result = community_bridge.remove(args.exe, args.approve_bridge_remove,
-                                                     restore_previous=not args.bridge_remove_all,
-                                                     force=args.bridge_force_remove)
-            print(json.dumps(result, ensure_ascii=False))
-            # Bridge commands are complete CLI actions, not a precursor to the
-            # legacy Tkinter UI. Never fall through to gui() after success.
-            return 0
+                    if args.exe is None:
+                        parser.error("--bridge-install/--bridge-remove require --exe")
+                    if args.bridge_install:
+                        result = community_bridge.install(args.exe, args.approve_bridge_install, args.bridge_runtime,
+                            replace_existing=args.bridge_backup_and_replace, host=host,
+                            experimental_hip7=args.bridge_experimental_hip7, proxy=args.bridge_proxy, **neural_inputs)
+                    elif args.bridge_switch_proxy:
+                        result = community_bridge.switch_proxy(args.exe, args.approve_bridge_install, args.bridge_proxy)
+                    elif args.bridge_update:
+                        result = community_bridge.switch_version(args.exe, args.approve_bridge_install,
+                            args.bridge_runtime, host, **neural_inputs)
+                    elif args.bridge_recover_migration:
+                        result = community_bridge.recover_migration(args.exe, args.approve_bridge_remove)
+                    else:
+                        result = community_bridge.remove(args.exe, args.approve_bridge_remove,
+                                                         restore_previous=not args.bridge_remove_all,
+                                                         force=args.bridge_force_remove)
+                print(json.dumps(result, ensure_ascii=False))
+                # Bridge commands are complete CLI actions, not a precursor to the
+                # legacy Tkinter UI. Never fall through to gui() after success.
+                return 0
         except (OSError, ValueError, TypeError, KeyError, TimeoutError,
                 RuntimeError, subprocess.SubprocessError, zipfile.BadZipFile) as exc:
             print(f"ERROR: {exc}", file=sys.stderr)

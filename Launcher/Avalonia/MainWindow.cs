@@ -2311,20 +2311,37 @@ public sealed class MainWindow : Window
         var neuralPrepare = Button("1. INSTALL NEURALHUB & DEPENDENCIES");
         var neuralManager = Button("2. LAUNCH NEURALHUB MANAGER");
         var neuralSetup = Button("3. COMPLETE AMDNR INTEGRATION", true);
+        var neuralSmoke = Button("TEST HIP BRIDGE & GPU");
         var neuralRemove = Button("UNINSTALL NEURALHUB");
         var neuralRecover = Button("RECOVER INTERRUPTED OPERATION");
         var neuralRefresh = Button("REFRESH NEURALHUB STATUS");
-        var neuralButtons = new WrapPanel { ItemSpacing = 8, LineSpacing = 8 };
-        foreach (var action in new[] { neuralPrepare, neuralManager, neuralSetup, neuralRemove, neuralRecover, neuralRefresh })
+        var neuralDependencyStage = Text("1. Dependencies: checking…", 12, MutedBrush);
+        var neuralVendorStage = Text("2. Vendor model / staging: checking…", 12, MutedBrush);
+        var neuralLiveStage = Text("3. Live game: checking…", 12, MutedBrush);
+        var neuralGpuStage = Text("Optional validation: not tested.", 12, MutedBrush);
+        var neuralButtons = new StackPanel { Spacing = 6 };
+        foreach (var item in new (TextBlock Status, Button Action)[] {
+            (neuralDependencyStage, neuralPrepare), (neuralVendorStage, neuralManager),
+            (neuralLiveStage, neuralSetup), (neuralGpuStage, neuralSmoke) })
+        {
+            item.Action.IsEnabled = false;
+            neuralButtons.Children.Add(item.Status);
+            neuralButtons.Children.Add(item.Action);
+        }
+        var maintenanceButtons = new WrapPanel { ItemSpacing = 8, LineSpacing = 8 };
+        foreach (var action in new[] { neuralRemove, neuralRecover, neuralRefresh })
         {
             action.IsEnabled = false;
-            neuralButtons.Children.Add(action);
+            maintenanceButtons.Children.Add(action);
         }
+        neuralButtons.Children.Add(maintenanceButtons);
         neuralPanel.Children.Add(neuralButtons);
         var neuralProgress = new ProgressBar { IsIndeterminate = true, IsVisible = false, Height = 4 };
         neuralPanel.Children.Add(neuralProgress);
         var neuralFeedback = Text("", 13, ForegroundBrush);
         neuralPanel.Children.Add(neuralFeedback);
+        var neuralIdentity = Text("Checking backend identity…", 11, MutedBrush);
+        neuralPanel.Children.Add(new Expander { Header = "Launcher / backend identity", Content = neuralIdentity });
         var neuralOverrides = new StackPanel { Spacing = 8 };
         neuralOverrides.Children.Add(Text("Leave these blank for automatic discovery. A verified Steam " +
             "game prefix is still required. Use only a Proton runner and model DLL you trust and own.", 12, MutedBrush));
@@ -2438,6 +2455,8 @@ public sealed class MainWindow : Window
         string neuralDeploymentWindows = "";
         bool neuralImportReady = false;
         bool neuralStageVerified = false;
+        bool neuralNativeVerified = false;
+        string neuralLastGpuTest = "Not run; native HIP is not proof of Proton GPU execution.";
         string neuralImportVersion = "";
         bool bootstrappingCatalog = false;
         int bridgeStatusRequest = 0;
@@ -2654,6 +2673,16 @@ public sealed class MainWindow : Window
                 (neuralProvisionPhase == "prepared" || (neuralProvisionPhase == "manager_closed" && neuralStageVerified)) &&
                 neuralApproval.IsChecked == true;
             neuralSetup.Content = sameNeuralPair && neuralPrepared ? "3. REPAIR NEURALHUB" : "3. COMPLETE AMDNR INTEGRATION";
+            neuralSmoke.IsEnabled = neuralWritable && managerReady && neuralApproval.IsChecked == true;
+            neuralDependencyStage.Text = "1. Dependencies: " + (neuralProvisionPhase == "staging_stale" ? "refresh required" :
+                managerReady ? (neuralNativeVerified ? "prepared; native HIP probe recorded" : "workspace recorded; run step 1 to verify native HIP") : "not verified");
+            neuralVendorStage.Text = "2. Vendor model / staging: " + (neuralPrepared || neuralStageVerified ? "verified" :
+                neuralProvisionPhase == "manager_closed" ? "verification failed — reopen manager" : "not verified");
+            neuralLiveStage.Text = "3. Live game: " + (sameNeuralPair && !neuralNeedsAttention ? "selected payload verified; rendering untested" :
+                sameNeuralPair ? "repair required" : "current runtime: " + (actualInstalledRuntime ?? "none") + " — integration required");
+            neuralGpuStage.Text = "Optional HIP GPU validation: " + neuralLastGpuTest;
+            if (neuralApproval.IsChecked != true)
+                neuralDependencyStage.Text += " · approval required";
             neuralRemove.IsVisible = neuralManaged && !migrationPending;
             neuralRecover.IsVisible = bridgeStatusKnown && migrationPending;
             neuralRemoveApproval.IsVisible = neuralManaged || neuralRecover.IsVisible;
@@ -2896,6 +2925,8 @@ public sealed class MainWindow : Window
             neuralDeploymentWindows = "";
             neuralImportReady = false;
             neuralStageVerified = false;
+            neuralNativeVerified = false;
+            neuralLastGpuTest = "Not run; native HIP is not proof of Proton GPU execution.";
             neuralImportVersion = "";
             neuralPreparationStatus.Text = "";
             Buttons();
@@ -2909,6 +2940,7 @@ public sealed class MainWindow : Window
                     args.AddRange(new[] { "--bridge-proton", neuralProton.Text.Trim() });
                 if (!string.IsNullOrWhiteSpace(neuralModel.Text))
                     args.AddRange(new[] { "--bridge-model", neuralModel.Text.Trim() });
+                neuralIdentity.Text = await _backend.IdentityAsync();
                 var result = await _backend.RunWithProgressAsync(args);
                 if (request != neuralStatusRequest || Host() != host || SelectedNeural() != choice) return;
                 if (result.ExitCode != 0) throw new InvalidOperationException(result.FailureMessage());
@@ -2928,6 +2960,11 @@ public sealed class MainWindow : Window
                     neuralImportReady = provision.TryGetProperty("import_ready", out var importReady) && importReady.ValueKind == JsonValueKind.True;
                     neuralImportVersion = BridgeRuntimeCatalog.ReadString(provision, "model_version") ?? "";
                     neuralStageVerified = provision.TryGetProperty("stage_verified", out var staged) && staged.ValueKind == JsonValueKind.True;
+                    neuralNativeVerified = provision.TryGetProperty("native_hip_probe", out var native) && native.ValueKind == JsonValueKind.Object;
+                    if (provision.TryGetProperty("gpu_smoke", out var smoke) && smoke.ValueKind == JsonValueKind.Object)
+                        neuralLastGpuTest = (smoke.TryGetProperty("passed", out var passed) && passed.ValueKind == JsonValueKind.True)
+                            ? "Last test passed (" + (BridgeRuntimeCatalog.ReadString(smoke, "gpu_arch") ?? "GPU") + "); rendering untested."
+                            : "Last test failed: " + (BridgeRuntimeCatalog.ReadString(smoke, "error") ?? BridgeRuntimeCatalog.ReadString(smoke, "stage") ?? "see operation log");
                 }
                 var provisionError = root.TryGetProperty("vendor_provision", out var details)
                     ? BridgeRuntimeCatalog.ReadString(details, "error") : null;
@@ -2975,6 +3012,7 @@ public sealed class MainWindow : Window
             var restoring = removing || recovering;
             var preparing = action == "prepare";
             var launchingManager = action == "manager";
+            var testing = action == "smoke";
             var provisioning = preparing || launchingManager;
             var choice = SelectedNeural();
             var host = Host();
@@ -2982,7 +3020,7 @@ public sealed class MainWindow : Window
             if (restoring ? ((!recovering && !neuralManaged) || neuralRemoveApproval.IsChecked != true)
                 : (!neuralPreparationKnown || choice?.Installable != true || neuralApproval.IsChecked != true)) return;
             var command = recovering ? "--bridge-recover-migration" : removing ? "--bridge-remove" :
-                preparing ? "--bridge-prepare-neuralhub" : launchingManager ? "--bridge-launch-neuralhub-manager" : bridgeInstalled ? "--bridge-update" : "--bridge-install";
+                preparing ? "--bridge-prepare-neuralhub" : launchingManager ? "--bridge-launch-neuralhub-manager" : testing ? "--bridge-neuralhub-smoke" : bridgeInstalled ? "--bridge-update" : "--bridge-install";
             var args = new List<string> { command,
                 restoring ? "--approve-bridge-remove" : "--approve-bridge-install", "--exe", gameExe };
             if (!restoring)
@@ -3011,9 +3049,11 @@ public sealed class MainWindow : Window
             neuralFeedback.Text = restoring ? "Restoring the managed game files and Proton settings…"
                 : preparing ? "Installing NeuralHub and compiling Linux compatibility dependencies…"
                 : launchingManager ? @"In NeuralHub: import C:\AMDNR-Import\nvngx_dlssnr.dll. Then Add Game: " + neuralDeploymentWindows
+                : testing ? "Testing HIP module execution in an isolated Proton prefix…"
                 : "Verifying the vendor deployment and integrating with AMDNR…";
             _status.Text = neuralFeedback.Text;
             var acceptProgress = true;
+            string operationLog = "";
             try
             {
                 var progress = new Progress<string>(message =>
@@ -3024,6 +3064,7 @@ public sealed class MainWindow : Window
                 });
                 var result = await _backend.RunWithProgressAsync(args, progress);
                 acceptProgress = false;
+                operationLog = result.Diagnostics.Split('\n').LastOrDefault(line => line.StartsWith("Operation log: ", StringComparison.Ordinal))?.Trim() ?? "";
                 if (result.ExitCode != 0) throw new InvalidOperationException(result.FailureMessage());
                 if (provisioning)
                 {
@@ -3037,14 +3078,16 @@ public sealed class MainWindow : Window
                     throw new InvalidOperationException("The resulting state could not be verified. Refresh NeuralHub status before retrying.");
                 if (removing && neuralManaged)
                     throw new InvalidOperationException("A managed NeuralHub record remains. Check the recovery details before retrying.");
-                if (!restoring && !provisioning && (!neuralManaged || !bridgeInstalled || neuralNeedsAttention ||
+                if (!restoring && !provisioning && !testing && (!neuralManaged || !bridgeInstalled || neuralNeedsAttention ||
                     actualInstalledRuntime != version || actualInstalledHost != host))
                     throw new InvalidOperationException("The selected installation is not confirmed or needs attention. See managed status above.");
                 neuralFeedback.Text = recovering ? "Interrupted operation recovered. Review the current managed status above."
                     : removing ? "Managed NeuralHub removed. Shared add-ons were not removed. Review any copied launcher command in Steam manually."
                     : preparing ? "Official manager and compatibility dependencies ready. Launch NeuralHub next."
                     : launchingManager ? "Manager closed. Staging is not the live game. Step 3 must verify the model and deploy the runtime before playing."
+                    : testing ? "HIP GPU module execution and readback passed in Proton. This does not verify NeuralHub frames."
                     : "Managed NeuralHub payload and prefix verified. Review Steam launch options below; rendering is not verified.";
+                if (operationLog.Length > 0) neuralFeedback.Text += Environment.NewLine + operationLog;
                 _status.Text = neuralFeedback.Text;
                 await LoadOptionalAddons();
             }
@@ -3053,6 +3096,8 @@ public sealed class MainWindow : Window
                 acceptProgress = false;
                 await Check();
                 neuralFeedback.Text = "NeuralHub operation stopped: " + ex.Message;
+                if (operationLog.Length > 0 && !neuralFeedback.Text.Contains(operationLog))
+                    neuralFeedback.Text += Environment.NewLine + operationLog;
                 _status.Text = "NeuralHub operation needs attention.";
             }
             finally
@@ -3930,6 +3975,7 @@ public sealed class MainWindow : Window
         neuralPrepare.Click += async (_, _) => await ManageNeuralHub("prepare");
         neuralManager.Click += async (_, _) => await ManageNeuralHub("manager");
         neuralSetup.Click += async (_, _) => await ManageNeuralHub("setup");
+        neuralSmoke.Click += async (_, _) => await ManageNeuralHub("smoke");
         neuralRemove.Click += async (_, _) => await ManageNeuralHub("remove");
         neuralRecover.Click += async (_, _) => await ManageNeuralHub("recover");
         neuralRefresh.Click += async (_, _) =>

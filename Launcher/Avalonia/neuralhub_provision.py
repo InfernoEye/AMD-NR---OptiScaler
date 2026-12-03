@@ -6,10 +6,12 @@ normal runtime-switch transaction. Wine is not a security sandbox.
 """
 from __future__ import annotations
 
+import configparser
 import hashlib
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 
@@ -226,11 +228,12 @@ def status(cache, ctx, host, runtime, *, model=None, compiler=None):
         try:
             capture(workspace, ctx, runtime, model)
             stage_verified = True
-        except (OSError, ValueError, RuntimeError, KeyError) as exc:
+        except (OSError, ValueError, RuntimeError, KeyError, configparser.Error) as exc:
             error = "Vendor deployment not verified: " + str(exc)
     return {"phase": phase, "error": error,
             "stage_verified": stage_verified,
             "native_hip_probe": record.get("native_hip_probe") if record else None,
+            "gpu_smoke": record.get("gpu_smoke") if record else None,
             "workspace": str(workspace), "deployment_target": str(_target(workspace, ctx)),
             "deployment_windows": "C:\\AMDNR-Game\\" + ctx.executable.name,
             "model_source": str(model) if model else None,
@@ -239,8 +242,10 @@ def status(cache, ctx, host, runtime, *, model=None, compiler=None):
             "model_version": record.get("model_version") if record else None}
 
 
-def _probe_bundle(workspace):
-    report = prep.linux.probe_native_hip(workspace / prep.LINUX_BUNDLE / "hip/native-libs/libamdhip64.so.7")
+def _probe_bundle(workspace, ctx):
+    bundle = workspace / prep.LINUX_BUNDLE
+    prep.launch.verify(bundle, ctx.proton)
+    report = prep.linux.probe_native_hip(bundle / "hip/native-libs/libamdhip64.so.7")
     _progress("Native HIP runtime and driver verified; visible GPU count: " + str(report["device_count"])
               + "; raw runtime version: " + str(report["runtime_version_raw"]))
     return report
@@ -274,7 +279,7 @@ def provision(cache, ctx, host, runtime, *, model=None, compiler=None, approved=
                 _progress("Refreshing incomplete cached NeuralHub preparation: " + str(error))
                 _write(workspace, record, "preparing")
             else:
-                record["native_hip_probe"] = _probe_bundle(workspace)
+                record["native_hip_probe"] = _probe_bundle(workspace, ctx)
                 record.update(prepare_import_drive(cache, workspace, model))
                 _write(workspace, record, record["phase"])
                 return status(cache, ctx, host, runtime, model=model, compiler=compiler)
@@ -289,11 +294,14 @@ def provision(cache, ctx, host, runtime, *, model=None, compiler=None, approved=
             except (OSError, ValueError, RuntimeError):
                 retired = Path(tempfile.mkdtemp(prefix="retired-bundle-", dir=workspace))
                 bundle.rename(retired / bundle.name)
+                record.pop("gpu_smoke", None)
+                record.pop("native_hip_probe", None)
         if not bundle.exists():
+            record.pop("gpu_smoke", None)
             _progress("Building HIP7, native ROCm, signal guard and Cabinet compatibility before starting NeuralHub…")
             prep.linux.prepare(ctx.proton, prep.linux.discover_native_hip(), bundle,
                                approved=True, source_archive=archive)
-        record["native_hip_probe"] = _probe_bundle(workspace)
+        record["native_hip_probe"] = _probe_bundle(workspace, ctx)
         # Release acquisition expects (url, sha256, exact_size, byte_limit).
         # The lab identity intentionally has only three fields. Published
         # setup metadata uses the exact asset size as its download limit.
@@ -318,6 +326,31 @@ def provision(cache, ctx, host, runtime, *, model=None, compiler=None, approved=
         _write(workspace, record, "manager_ready")
         _progress("NeuralHub ready. In its manager select this staging game, not the live game: " + str(target))
         return status(cache, ctx, host, runtime, model=model, compiler=compiler)
+
+
+def gpu_smoke(cache, ctx, host, runtime, *, model=None, compiler=None, approved=False):
+    """Run the exact prepared bridge in a disposable prefix, never the game."""
+    if not approved:
+        raise ValueError("Approve the isolated HIP GPU execution test first.")
+    from tools import neuralhub09_hip_kernel_smoke as smoke
+    ctx.guard()
+    workspace = workspace_for(cache, ctx, host, runtime, model=model, compiler=compiler)
+    prep._guard(workspace)
+    with lifecycle.lock(workspace):
+        record = _read(workspace, ctx, host, runtime)
+        if not record or record["phase"] not in ("manager_ready", "manager_closed", "prepared"):
+            raise ValueError("Prepare NeuralHub dependencies before testing the bridge.")
+        _require_current_stage(workspace, ctx)
+        bundle = workspace / prep.LINUX_BUNDLE
+        prep.launch.verify(bundle, ctx.proton)
+        _progress("Testing real HIP module execution and readback in a disposable Proton prefix…")
+        try:
+            report = smoke.probe(ctx.proton, None, linux_bundle=bundle, steam_client=ctx.client)
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+            report = {"passed": False, "error": str(exc)}
+        record["gpu_smoke"] = report
+        _write(workspace, record, record["phase"])
+        return report
 
 
 def launch_manager(cache, ctx, host, runtime, *, model=None, compiler=None, approved=False):
@@ -404,7 +437,7 @@ def complete(cache, ctx, host, runtime, *, model=None, compiler=None, approved=F
         if not record or record["phase"] not in ("manager_closed", "prepared"):
             raise ValueError("Launch the official manager, import the model, install to the staging game, and close it first.")
         _require_current_stage(workspace, ctx)
-        record["native_hip_probe"] = _probe_bundle(workspace)
+        record["native_hip_probe"] = _probe_bundle(workspace, ctx)
         _write(workspace, record, record["phase"])
         if record["phase"] == "prepared":
             try:

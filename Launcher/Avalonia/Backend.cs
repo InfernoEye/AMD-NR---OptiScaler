@@ -32,7 +32,9 @@ internal sealed record BackendCommandResult(int ExitCode, string Output, string 
 /// <summary>Adapter to the independent, tested Linux installation manager.</summary>
 public sealed class Backend
 {
+    private const int BackendProtocol = 2;
     private readonly string _script;
+    private readonly Lazy<Task<string>> _identity;
 
     public Backend()
     {
@@ -49,16 +51,40 @@ public sealed class Backend
         _script = candidates.FirstOrDefault(p => !string.IsNullOrEmpty(p) && File.Exists(p))
             ?? throw new FileNotFoundException(
                 "Linux installer backend not found. Run from repository root or set AMDNR_AVALONIA_BACKEND.");
+        _identity = new Lazy<Task<string>>(InspectBackendAsync);
     }
 
-    public Task<(int ExitCode, string Output)> RunAsync(
-        IEnumerable<string> arguments, CancellationToken token = default) =>
-        RunScriptAsync(_script, arguments, token);
+    private async Task<string> InspectBackendAsync()
+    {
+        var result = await RunCommandAsync(_script, new[] { "--backend-info-json" }, CancellationToken.None);
+        if (result.ExitCode != 0)
+            throw new InvalidOperationException("Incompatible launcher backend at " + _script + ": " + result.FailureMessage());
+        using var doc = JsonDocument.Parse(result.Output);
+        var root = doc.RootElement;
+        if (!root.TryGetProperty("protocol", out var protocol) || !protocol.TryGetInt32(out var number) || number != BackendProtocol)
+            throw new InvalidOperationException("Launcher/backend protocol mismatch. Use a matching package: " + _script);
+        return "Backend protocol " + number + " · " + BridgeRuntimeCatalog.ReadString(root, "version") +
+            Environment.NewLine + "Backend: " + BridgeRuntimeCatalog.ReadString(root, "backend") +
+            Environment.NewLine + "Python: " + BridgeRuntimeCatalog.ReadString(root, "python") +
+            Environment.NewLine + "Backend SHA-256: " + BridgeRuntimeCatalog.ReadString(root, "backend_sha256");
+    }
+
+    public Task<string> IdentityAsync(CancellationToken token = default) => _identity.Value.WaitAsync(token);
+
+    public async Task<(int ExitCode, string Output)> RunAsync(
+        IEnumerable<string> arguments, CancellationToken token = default)
+    {
+        await IdentityAsync(token);
+        return await RunScriptAsync(_script, arguments, token);
+    }
 
     // Structured commands return JSON on stdout and stage progress on stderr.
-    internal Task<BackendCommandResult> RunWithProgressAsync(IEnumerable<string> arguments,
-        IProgress<string>? progress = null, CancellationToken token = default) =>
-        RunCommandAsync(_script, arguments, token, progress);
+    internal async Task<BackendCommandResult> RunWithProgressAsync(IEnumerable<string> arguments,
+        IProgress<string>? progress = null, CancellationToken token = default)
+    {
+        await IdentityAsync(token);
+        return await RunCommandAsync(_script, arguments, token, progress);
+    }
 
     // Only the reviewed read-only NeuralHub preview is exposed here.
     public Task<(int ExitCode, string Output)> PreviewNeuralHubAsync(
@@ -80,7 +106,8 @@ public sealed class Backend
         string script, IEnumerable<string> arguments, CancellationToken token)
     {
         var result = await RunCommandAsync(script, arguments, token);
-        return (result.ExitCode, string.IsNullOrWhiteSpace(result.Diagnostics)
+        // Never append stderr to successful JSON replies.
+        return (result.ExitCode, result.ExitCode == 0 && !string.IsNullOrWhiteSpace(result.Output)
             ? result.Output : (result.Output + Environment.NewLine + result.Diagnostics).Trim());
     }
 
