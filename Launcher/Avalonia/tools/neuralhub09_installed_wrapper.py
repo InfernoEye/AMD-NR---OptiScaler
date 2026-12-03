@@ -21,7 +21,7 @@ exec python3 -I -B -- "$root/launch.py" "$@"
 
 
 def stage(root: Path, *, executable: Path, proton: Path, prefix: Path,
-          bundle: Path, proxy: str) -> dict[str, str]:
+          bundle: Path, proxy: str, host_manifest: dict | None = None) -> dict[str, str]:
     """Append verified activation files to an isolated full game payload.
 
     The installer owns deployment and rollback. This function only writes the
@@ -55,6 +55,11 @@ def stage(root: Path, *, executable: Path, proton: Path, prefix: Path,
               "prefix_identity": runtime.identity(prefix), "proton": str(proton),
               "proton_sha256": runtime.digest(proton), "proxy": proxy,
               "game_files": game_files, "files": local, "prefix_cabinet": cabinet}
+    if host_manifest is not None:
+        host_files = {name: sha for name, sha in host_manifest.items()
+                      if name == "OptiScaler.ini" or name.startswith(runtime.HOST_PRIVATE + "/")}
+        runtime.verify_host_payload(root, host_files, allow_config_edits=False)
+        record.update(schema=3, host_files=host_files)
     target = root / WRAPPER
     target.mkdir(mode=0o700)
     for name, sha in local.items():

@@ -12,6 +12,8 @@ The optional **Test HIP Bridge & GPU** action uses the exact verified compatibil
 
 The optional native HIP7 library selector applies in step 1. The source path and hashes of native ROCm/LZMS inputs are checked before reuse; if they change, step 1 retires the old private compatibility bundle and rebuilds it. Runtime switches can prepare a missing legacy rollback package before removing anything from the game.
 
+Production activation receipts include the private host/model manifest so Steam launch verifies its immutable files too; user configuration edits remain allowed and disabled NR settings are reported separately.
+
 The staging executable is revalidated against the live executable before manager launch and integration. If the game changes, repeat step 1 to refresh staging while retaining the manager and verified dependencies. A corrupt assembled payload can be rebuilt from the verified vendor deployment. Before runtime switching, remove overlapping optional add-ons using Apply Changes; the runtime transaction does not silently remove them. A completed installation verifies the full live payload; changed user configuration is reported separately from missing or damaged runtime files.
 
 The staging layout and vendor manager acceptance must be validated with a genuine manager session. If the manager refuses the staging target or uses an unexpected payload layout, keep the workspace and report the exact error; do not install over a managed live game to bypass it. A manager exit alone is not proof of a model import or game deployment.

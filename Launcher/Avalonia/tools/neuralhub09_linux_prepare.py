@@ -185,6 +185,8 @@ def verify_native_source(bundle: Path, expected: Path | None = None) -> Path:
         if sources["libamdhip64.so.7"]["source"] != str(native):
             raise ValueError("Native HIP source receipt mismatch.")
         for group in (sources, receipt["lzms_dependencies"]):
+            if not isinstance(group, dict):
+                raise ValueError("Invalid native dependency inventory.")
             for entry in group.values():
                 source = Path(entry["source"])
                 if (not source.is_absolute() or source.resolve(strict=True) != source

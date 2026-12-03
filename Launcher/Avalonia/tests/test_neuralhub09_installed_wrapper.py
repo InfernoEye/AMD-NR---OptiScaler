@@ -74,6 +74,27 @@ class InstalledWrapperTests(unittest.TestCase):
         self.assertFalse((self.game / "cabinet.dll").exists())
         self.assertTrue(os.access(self.installed / "run.sh", os.X_OK))
 
+    def test_schema3_verifies_host_and_model_without_rejecting_user_config_edits(self):
+        private = runtime.HOST_PRIVATE
+        model = private + "/data/nr-" + "0" * 64 + ".dll"
+        names = runtime.HOST_CONFIGS | {private + "/neuralhub_host.dll", private + "/data/index.ini", model}
+        host_files = {}
+        for name in names:
+            path = self.game / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(name.encode())
+            host_files[name] = runtime.digest(path)
+        activation = self.installed / runtime.RECEIPT
+        record = json.loads(activation.read_text())
+        record.update(schema=3, host_files=host_files)
+        activation.write_text(json.dumps(record))
+        self.assertEqual(wrapper.verify_installed(self.game)["schema"], 3)
+        (self.game / "OptiScaler.ini").write_bytes(b"user preferences")
+        wrapper.verify_installed(self.game)
+        (self.game / model).unlink()
+        with self.assertRaises((ValueError, OSError)):
+            wrapper.verify_installed(self.game)
+
     def test_actual_installed_wrapper_exec_preserves_arguments_and_environment(self):
         original = {'PATH': os.defpath, 'STEAM_COMPAT_DATA_PATH': str(self.prefix.parent),
                     'WINEDLLOVERRIDES': 'MSVCP140,*ddraw=n,b;dxgi=n',

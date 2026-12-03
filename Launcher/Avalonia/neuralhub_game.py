@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+import configparser
 import hashlib
 import json
 from pathlib import Path
@@ -62,6 +63,21 @@ def verify_live_payload(root: Path, record: dict, *, allow_config_edits=False) -
     return modified
 
 
+def configuration_warnings(root: Path) -> list:
+    """Distinguish a valid installed runtime from a disabled in-game profile."""
+    cfg = configparser.ConfigParser(interpolation=None, strict=False, inline_comment_prefixes=(";", "#"))
+    try:
+        with check.checked(root, "OptiScaler.ini", maximum=4*1024**2).open(encoding="utf-8-sig") as stream:
+            cfg.read_file(stream)
+    except (OSError, ValueError, configparser.Error) as error:
+        return ["Cannot read neural configuration: " + str(error)]
+    required = {"DLSS": {"NeuralHubEnabled": "true", "NeuralHubNrSelected": "true", "NeuralHubNrEnabled": "true"},
+                "DlssNr": {"NrBackend": "daniel"}}
+    return [f"[{section}] {key}={cfg.get(section, key, fallback='missing')} (expected {value} for enabled NeuralHub NR)"
+            for section, keys in required.items() for key, value in keys.items()
+            if cfg.get(section, key, fallback="").strip().casefold() != value]
+
+
 def inventory(exe: Path) -> dict | None:
     record = state(exe)
     if not record or record.get("phase") == "restored":
@@ -70,6 +86,7 @@ def inventory(exe: Path) -> dict | None:
     phase = record.get("phase")
     problems = []
     modified_configs = []
+    config_warnings = []
     if phase == "staged":
         from tools.neuralhub09_installed_wrapper import verify_installed
         try:
@@ -77,6 +94,7 @@ def inventory(exe: Path) -> dict | None:
             if activation.get("executable") != str(exe.resolve()):
                 raise ValueError("NeuralHub wrapper is bound to another executable.")
             modified_configs = verify_live_payload(exe.resolve().parent, record, allow_config_edits=True)
+            config_warnings = configuration_warnings(exe.resolve().parent)
         except (OSError, ValueError, RuntimeError) as error:
             problems.append(str(error))
     else:
@@ -87,6 +105,7 @@ def inventory(exe: Path) -> dict | None:
         "installed_host_version": meta["host"], "installed_proxy": PROXY,
         "recovery_pending": phase != "staged", "problems": problems,
         "modified_configs": modified_configs,
+        "configuration_warnings": config_warnings,
         "files": len(record.get("hashes", {})), "rendering_verified": False,
         "removal": "Use --bridge-remove (or the launcher) to restore the game and scoped prefix files.",
     }
@@ -256,7 +275,7 @@ def install(ctx, host: str, runtime: str, assets: dict) -> dict:
         payload = Path(temp)
         _copy_payload(src, payload, hashes)
         wrapper_files = stage(payload, executable=ctx.executable, proton=ctx.proton,
-                              prefix=ctx.prefix, bundle=bundle, proxy=PROXY)
+                              prefix=ctx.prefix, bundle=bundle, proxy=PROXY, host_manifest=hashes)
         if hashes.keys() & wrapper_files.keys():
             raise ValueError("NeuralHub host payload overlaps the compatibility wrapper.")
         hashes.update(wrapper_files)

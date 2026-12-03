@@ -26,6 +26,8 @@ REQUIRED_LOCAL = frozenset({
 PREFIX_CABINET = ("cabinet.dll", "cabinet_original.dll", "amdnr_lzms.dll")
 PROXIES = frozenset({"version.dll"})
 SCRIPT_NAMES = ("run.sh", "launch.py")
+HOST_PRIVATE = "AMDNR-NeuralHub-090"
+HOST_CONFIGS = {"OptiScaler.ini", HOST_PRIVATE + "/settings.ini", HOST_PRIVATE + "/neuralhub.ini"}
 _SHA = re.compile(r"[a-f0-9]{64}")
 EXE_NAME = re.compile(r"[A-Za-z0-9_. -]{1,180}\.exe", re.I)
 
@@ -114,6 +116,21 @@ def check_prefix_hip(system: Path, expected: str, *, required: bool = False) -> 
             checked_file(path, expected)
 
 
+def verify_host_payload(root: Path, manifest: dict, *, allow_config_edits=True) -> None:
+    """Verify immutable Host Link files at activation; allow edited preferences."""
+    required = HOST_CONFIGS | {HOST_PRIVATE + "/neuralhub_host.dll", HOST_PRIVATE + "/data/index.ini"}
+    if (not isinstance(manifest, dict) or not required <= manifest.keys()
+            or not any(re.fullmatch(re.escape(HOST_PRIVATE) + r"/data/nr-[a-f0-9]{64}\.dll", name)
+                       for name in manifest if isinstance(name, str))):
+        raise ValueError("Incomplete NeuralHub host/model activation manifest.")
+    for name, sha in manifest.items():
+        if (not isinstance(name, str) or not valid_digest(sha) or "\\" in name
+                or (name != "OptiScaler.ini" and not name.startswith(HOST_PRIVATE + "/"))
+                or ".." in Path(name).parts or Path(name).as_posix() != name):
+            raise ValueError("Unsafe NeuralHub host activation entry.")
+        checked_file(root / name, None if allow_config_edits and name in HOST_CONFIGS else sha)
+
+
 def verify(root: Path) -> dict:
     root = checked_path(root, directory=True)
     loader_root(root)
@@ -121,8 +138,10 @@ def verify(root: Path) -> dict:
     record = json.loads(checked_file(bundle / RECEIPT, limit=1024**2).read_text(encoding="utf-8"))
     required_keys = {"schema", "executable", "prefix", "prefix_identity", "proton", "proton_sha256",
                      "proxy", "game_files", "files", "prefix_cabinet"}
+    if isinstance(record, dict) and record.get("schema") == 3:
+        required_keys.add("host_files")
     if (not isinstance(record, dict) or set(record) != required_keys or
-            type(record["schema"]) is not int or record["schema"] not in (1, 2) or
+            type(record["schema"]) is not int or record["schema"] not in (1, 2, 3) or
             any(not isinstance(record[name], str) for name in ("executable", "proton", "prefix")) or
             not valid_digest(record["proton_sha256"])):
         raise ValueError("Invalid NeuralHub activation receipt.")
@@ -168,7 +187,7 @@ def verify(root: Path) -> dict:
     if actual != set(files) | {RECEIPT} or not os.access(bundle / "run.sh", os.X_OK):
         raise ValueError("Missing or untracked game-local activation files.")
     system = checked_path(prefix / "drive_c/windows/system32", directory=True)
-    check_prefix_hip(system, game_files[HIP_DLL], required=record["schema"] == 2)
+    check_prefix_hip(system, game_files[HIP_DLL], required=record["schema"] >= 2)
     for path in system.iterdir():
         if path.name.casefold() in cabinet and path.name not in cabinet:
             raise ValueError(f"Conflicting prefix Cabinet file: {path}")
@@ -177,6 +196,8 @@ def verify(root: Path) -> dict:
     checked_file(proton.parent / "files/lib/wine/x86_64-windows/cabinet.dll",
                  cabinet["cabinet_original.dll"])
     cabinet_scope(prefix, exe.name)
+    if record["schema"] == 3:
+        verify_host_payload(root, record["host_files"])
     return record
 
 

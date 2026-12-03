@@ -178,6 +178,14 @@ class RoutingTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "was replaced"):
                 ctx.guard()
 
+    def test_configuration_disabled_is_reported_without_forcing_preferences(self):
+        cfg = self.root / "OptiScaler.ini"
+        cfg.write_text("[DLSS]\nNeuralHubEnabled=false\nNeuralHubNrSelected=true\nNeuralHubNrEnabled=true\n[DlssNr]\nNrBackend=daniel\n")
+        warnings = modern.configuration_warnings(self.root)
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("NeuralHubEnabled=false", warnings[0])
+        self.assertIn("NeuralHubEnabled=false", cfg.read_text())
+
     def test_legacy_recovery_uses_backup_and_replace(self):
         choice = {"host": self.host, "runtime": "lmxxf", "proxy": "winmm.dll"}
         with patch.object(bridge, "_install_legacy", return_value={"installed": True}) as install:
