@@ -146,7 +146,8 @@ def _remove(exe, choice):
     import community_bridge as bridge
     import neuralhub_game as modern
     if bridge.is_neuralhub(choice["runtime"]):
-        return modern.restore(exe)
+        # An approved switch/recovery must preserve externally changed owned files.
+        return modern.restore(exe, force=True)
     # The upstream manager restores legacy HIP/compiler state before we
     # activate NeuralHub. Quarantine-only fallback is not safe during a switch.
     return bridge._remove_legacy(exe, True, restore_previous=False, force=True,

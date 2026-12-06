@@ -409,6 +409,28 @@ class RoutingTests(unittest.TestCase):
         self.assertTrue(result["partial"])
         self.assertIn("broken addon", result["issues"][0])
 
+
+    def test_interrupted_neuralhub_switch_preserves_modified_managed_files(self):
+        old = {"host": self.host, "runtime": "0.9.0", "proxy": "version.dll"}
+        target = {"host": self.host, "runtime": "0.10.0", "proxy": "version.dll"}
+        stat = self.root.stat()
+        journal = {"schema": 1, "executable": str(self.exe),
+                   "root_identity": [stat.st_dev, stat.st_ino], "old": old, "target": target}
+        transition._save(self.exe, journal, "removing")
+        installed = {"community_installed": True, "installed_host_version": self.host,
+                     "installed_runtime": "0.9.0"}
+        with patch.object(bridge, "status", return_value=installed), \
+                patch.object(transition, "_source", return_value="verified old assets") as load, \
+                patch.object(transition, "_install") as install, \
+                patch.object(modern, "restore", return_value={"removed": True}) as restore:
+            result = transition.recover(self.exe, journal)
+        load.assert_called_once_with(self.exe, old)
+        restore.assert_called_once_with(self.exe, force=True)
+        install.assert_called_once_with(self.exe, old, "verified old assets")
+        self.assertTrue(result["recovered"])
+        self.assertIsNone(transition.pending_switch(self.exe))
+
+
     def test_interrupted_switch_restores_old_runtime(self):
         old = {"host": self.host, "runtime": "lmxxf", "proxy": "winmm.dll"}
         new = {"host": self.host, "runtime": "0.9.0", "proxy": "version.dll"}

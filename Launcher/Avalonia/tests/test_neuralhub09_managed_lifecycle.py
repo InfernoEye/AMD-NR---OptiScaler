@@ -446,6 +446,30 @@ class ManagedLifecycleTests(unittest.TestCase):
         self.assertEqual(unrelated.read_bytes(), b"save")
         self.assert_recovery(tx)
 
+
+    def test_force_restore_preserves_externally_replaced_owned_shader(self):
+        name = "dlssnr-amd/aco/shaders/accumulation.txt"
+        source = self.payload / name
+        source.parent.mkdir(parents=True)
+        source.write_bytes(b"staged shader")
+        self.assets[name] = b"staged shader"
+        self.hashes[name] = managed.files.digest(source)
+
+        tx = self.tx()
+        tx.install()
+        target = self.game / name
+        target.unlink()
+        target.write_bytes(b"external edit")
+
+        result = self.recover().restore(force_owned=True)
+
+        self.assertFalse(target.exists())
+        saved = Path(result["preserved_configs"][name])
+        self.assertEqual(saved.read_bytes(), b"external edit")
+        self.assertEqual(source.read_bytes(), b"staged shader")
+        self.assert_recovery(tx)
+
+
     def test_approved_repair_preserves_changed_proxy(self):
         for replace_inode in (False, True):
             with self.subTest(replace_inode=replace_inode):

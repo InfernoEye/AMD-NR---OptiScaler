@@ -30,6 +30,11 @@ Daniel versions through 0.6.0 use legacy pass DLLs. Releases above 0.6.0 use Neu
 - The launcher keeps the same `amdnr-linux/run.sh` path for the managed Linux runtimes. NeuralHub's wrapper verifies the game-local PE/Unix pair, native dependencies, selected Proton, and scoped Cabinet files before passing Steam's arguments through. It does not run the legacy wrapper or edit Steam settings. An existing override for a managed DLL that conflicts with the selected runtime produces an error; unrelated overrides and wrappers stay intact.
 
 The runtime-switch journal and the NeuralHub lifecycle receipts record game/prefix ownership and recovery state. Keep them until the launcher finishes recovery. Repair or uninstall retains edited managed config in a recovery directory. The lifecycle borrows existing Cabinet files if all three match the selected compatibility bundle. Otherwise it backs up existing Cabinet DLLs and aliases, replaces them automatically, and restores the original file or symlink state on managed removal. It never uses an already-patched prefix proxy as the input for generating a new proxy. Use a clean prefix for final acceptance testing; preserve saves before recreating any Proton prefix. Don't delete ownership journals to work around a conflict.
+During an explicitly approved runtime switch or interrupted-switch recovery,
+externally replaced managed game files are retained in transaction recovery
+storage before managed payload files are restored or removed. Unrelated game
+files remain untouched.
+
 
 ## Subnautica 2 hardware test
 
