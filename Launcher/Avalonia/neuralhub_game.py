@@ -112,10 +112,19 @@ def configuration_warnings(root: Path) -> list:
         return ["Cannot read neural configuration: " + str(error)]
     required = {"DLSS": {"NeuralHubEnabled": "true", "NeuralHubNrSelected": "true", "NeuralHubNrEnabled": "true"},
                 "DlssNr": {"NrBackend": "daniel"}}
+    disabled = cfg.get("DLSS", "NeuralHubNrEnabled", fallback="").strip().casefold() == "false"
+    otherwise_enabled = all(
+        cfg.get(section, key, fallback="").strip().casefold() == value
+        for section, keys in required.items()
+        for key, value in keys.items()
+        if (section, key) != ("DLSS", "NeuralHubNrEnabled")
+    )
+    if disabled and otherwise_enabled:
+        return ["NeuralHub NR is disabled at startup; Daniel remains selected in configuration. "
+                "This inactive profile does not mean the Daniel payload is missing."]
     return [f"[{section}] {key}={cfg.get(section, key, fallback='missing')} (expected {value} for enabled NeuralHub NR)"
             for section, keys in required.items() for key, value in keys.items()
             if cfg.get(section, key, fallback="").strip().casefold() != value]
-
 
 def runtime_warnings(runtime: str) -> list:
     if runtime == "0.9.0":

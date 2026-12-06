@@ -226,6 +226,18 @@ class RoutingTests(unittest.TestCase):
         self.assertIn("NeuralHubEnabled=false", warnings[0])
         self.assertIn("NeuralHubEnabled=false", cfg.read_text())
 
+
+    def test_nr_disabled_at_startup_is_not_reported_as_missing_payload(self):
+        cfg = self.root / "OptiScaler.ini"
+        original = ("[DLSS]\nNeuralHubEnabled=true\nNeuralHubNrSelected=true\n"
+                    "NeuralHubNrEnabled=false\n[DlssNr]\nNrBackend=daniel\n")
+        cfg.write_text(original)
+        warnings = modern.configuration_warnings(self.root)
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("disabled at startup", warnings[0])
+        self.assertIn("not mean the Daniel payload is missing", warnings[0])
+        self.assertEqual(cfg.read_text(), original)
+
     def test_subnautica_upscaler_mismatch_is_reported_without_editing_settings(self):
         prefix = self.root / "prefix"
         settings = prefix / modern.SUBNAUTICA2_SETTINGS
