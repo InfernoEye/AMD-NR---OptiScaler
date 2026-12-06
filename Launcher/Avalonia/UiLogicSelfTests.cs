@@ -122,6 +122,11 @@ internal static class UiLogicSelfTests
         System.IO.File.WriteAllText(script, """
             import json, sys, time
             from pathlib import Path
+            if len(sys.argv) > 1 and sys.argv[1] == "--backend-info-json":
+                print(json.dumps({"protocol": 2, "backend": "fixture",
+                                  "python": "python3", "version": "test",
+                                  "backend_sha256": "0" * 64}))
+                sys.exit(0)
             print('Verifying fixture', file=sys.stderr, flush=True)
             ack = Path(sys.argv[1])
             for i in range(120):
