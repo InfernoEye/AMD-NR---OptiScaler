@@ -149,6 +149,46 @@ class RoutingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "neuralhub_host.dll"):
             modern.verify_live_payload(self.root, record, allow_config_edits=True)
 
+    def test_live_payload_accepts_verified_component_replacement_and_restoration(self):
+        import hashlib
+        import zipfile
+        from tools import neuralhub09_managed_game as game
+
+        license_file = self.root / "LICENSE"
+        host_file = self.root / modern.check.PRIVATE / "neuralhub_host.dll"
+        host_file.parent.mkdir()
+        license_file.write_bytes(b"Daniel host license")
+        host_file.write_bytes(b"verified host")
+        record = {"game_identity": game.identity(self.root),
+                  "hashes": {path.relative_to(self.root).as_posix():
+                             hashlib.sha256(path.read_bytes()).hexdigest()
+                             for path in (license_file, host_file)},
+                  "metadata": {"executable": str(self.exe)}}
+        tag, asset = "Alpha0.3.5.8.30", "AMDNR-WrongGPU-test.zip"
+        cache = self.cache / tag
+        cache.mkdir(parents=True)
+        archive = cache / asset
+        with zipfile.ZipFile(archive, "w") as stream:
+            stream.writestr("LICENSE", b"WrongGPU add-on license")
+            stream.writestr("wronggpu.dll", b"WrongGPU payload")
+
+        with (patch.dict("os.environ", {"XDG_STATE_HOME": str(self.cache / "state")}),
+              patch.object(cli, "download_release", return_value=archive),
+              patch.object(cli, "_release_cache_dir", return_value=self.cache)):
+            cli.install_component(self.exe, tag, asset, replace_conflicts=True)
+            self.assertEqual(modern.verify_live_payload(self.root, record), [])
+            self.assertEqual(cli.installed_components(self.exe)[0]["modified"], [])
+
+            license_file.write_bytes(b"untracked edit")
+            with self.assertRaisesRegex(ValueError, "LICENSE"):
+                modern.verify_live_payload(self.root, record)
+            license_file.write_bytes(b"WrongGPU add-on license")
+
+            cli.remove_component(self.exe, asset)
+            self.assertEqual(license_file.read_bytes(), b"Daniel host license")
+            self.assertFalse((self.root / "wronggpu.dll").exists())
+            self.assertEqual(modern.verify_live_payload(self.root, record), [])
+
     def test_missing_legacy_rollback_is_prepared_before_game_mutation(self):
         import neuralhub_prepare
         choice = {"host": self.host, "runtime": "lmxxf", "proxy": "winmm.dll"}

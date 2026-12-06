@@ -33,6 +33,11 @@ SPECS={
     SETUP:("https://github.com/danielblnc/DLSS-NR-on-AMD/releases/download/v0.9.0/"+SETUP,
            "a8923446226db558c1c4662e0308b37ec9bf17f0c89a6fd70703e0b67f4d8df4",30925039,30925039),
 }
+REVIEWED_HOST_SPECS = {
+    version: (spec["sha256"], spec.get("size"))
+    for version, spec in community.HOST_SPECS.items()
+}
+
 HOSTS={"github.com","release-assets.githubusercontent.com","objects.githubusercontent.com"}
 HOST_REPO = "3zwr1/AMD-NR---OptiScaler"
 DANIEL_REPO = "danielblnc/DLSS-NR-on-AMD"
@@ -86,8 +91,14 @@ def _exact(repo, tag, name, maximum, opener=None):
 def host_asset(version, *, opener=None):
     if not isinstance(version, str) or not HOST_VERSION.fullmatch(version):
         raise ValueError(f"Invalid AMDNR host version: {version!r}.")
+    reviewed = REVIEWED_HOST_SPECS.get(version)
+    if reviewed is None:
+        raise ValueError(f"No reviewed AMDNR host archive identity for {version}.")
     name = f"AMDNR-v{version}.zip"
-    return name, _exact(HOST_REPO, "Alpha" + version, name, 1024**3, opener)
+    spec = _exact(HOST_REPO, "Alpha" + version, name, 1024**3, opener)
+    if spec[1] != reviewed[0] or (reviewed[1] is not None and spec[2] != reviewed[1]):
+        raise ValueError(f"AMDNR {version} release asset differs from its reviewed archive identity.")
+    return name, spec
 
 
 def setup_asset(version, *, opener=None):

@@ -46,19 +46,54 @@ def active(exe: Path) -> bool:
     return record is not None and record.get("phase") != "restored"
 
 
+def _verified_component_overrides(root: Path, record: dict, manifest: dict) -> dict[str, str]:
+    metadata = record.get("metadata")
+    raw_executable = metadata.get("executable") if isinstance(metadata, dict) else None
+    if not isinstance(raw_executable, str):
+        return {}
+    executable = Path(raw_executable)
+    if executable.resolve(strict=True).parent != root.resolve(strict=True):
+        raise ValueError("Managed executable differs from game root.")
+    from amdnr_launcher import _component_records, installed_components
+    records = _component_records(executable)
+    if not records:
+        return {}
+    states = {item["asset"]: item for item in installed_components(executable)}
+    overrides = {}
+    for asset, component in records.items():
+        state = states.get(asset)
+        if state is None or state["modified"]:
+            continue
+        for name, info in component.get("replaced", {}).items():
+            if manifest.get(name) != info.get("original_sha256"):
+                continue
+            if name in overrides:
+                raise ValueError("Multiple managed components replace " + name)
+            overrides[name] = info["sha256"]
+    return overrides
+
+
 def verify_live_payload(root: Path, record: dict, *, allow_config_edits=False) -> list:
-    """Check all deployed bytes, not just the compatibility wrapper."""
+    """Check all deployed bytes, including backup-verified component overlays."""
     from tools import neuralhub09_managed_game as game
     if record.get("game_identity") != game.identity(root):
         raise ValueError("Managed game directory identity changed.")
     manifest = game.manifest(record.get("hashes"))
     modified = []
+    mismatches = {}
     for name, digest in manifest.items():
         path = check.checked(root, name, maximum=1024**3)
-        if check.digest(path) != digest:
-            if allow_config_edits and name in game.PRESERVABLE_CONFIGS:
-                modified.append(name)
-            else:
+        actual = check.digest(path)
+        if actual == digest:
+            continue
+        if allow_config_edits and name in game.PRESERVABLE_CONFIGS:
+            modified.append(name)
+        else:
+            mismatches[name] = actual
+    if mismatches:
+        overrides = _verified_component_overrides(root, record, manifest)
+        for name, actual in mismatches.items():
+            if overrides.get(name) != actual:
                 raise ValueError("Missing or modified managed payload: " + name)
     return modified
 
