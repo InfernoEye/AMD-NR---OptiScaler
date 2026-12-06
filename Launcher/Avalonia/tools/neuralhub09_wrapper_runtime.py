@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import tempfile
 
 WRAPPER = "amdnr-linux"
 RECEIPT = "activation.json"
@@ -129,6 +130,86 @@ def verify_host_payload(root: Path, manifest: dict, *, allow_config_edits=True) 
                 or ".." in Path(name).parts or Path(name).as_posix() != name):
             raise ValueError("Unsafe NeuralHub host activation entry.")
         checked_file(root / name, None if allow_config_edits and name in HOST_CONFIGS else sha)
+
+
+def normalize_managed_host_paths(root: Path) -> bool:
+    """Replace only transient S: aliases to this game's managed NeuralHub files."""
+    config = checked_file(root / "OptiScaler.ini", limit=4 * 1024**2)
+    raw = config.read_bytes()
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")) or b"\0" in raw:
+        return False
+
+    bom = b"\xef\xbb\xbf" if raw.startswith(b"\xef\xbb\xbf") else b""
+    text = raw[len(bom):].decode("utf-8", errors="surrogateescape")
+    suffixes = {
+        "nvngxpath": "neuralhub_host.dll",
+        "nvngxfeaturepath": "data",
+        "nvngxdlsspath": "data",
+    }
+    lines = text.splitlines(keepends=True)
+    section = ""
+    changed = False
+    changed_keys: set[str] = set()
+    for index, line in enumerate(lines):
+        content = line.rstrip("\r\n")
+        newline = line[len(content):]
+        header = re.fullmatch(r"\s*\[([^\]]+)\]\s*", content)
+        if header:
+            section = header[1].casefold()
+            continue
+        if section != "libraries":
+            continue
+        match = re.match(
+            r"^(?P<prefix>[ \t]*(?P<key>NvngxPath|NvngxFeaturePath|NvngxDlssPath)[ \t]*=[ \t]*)"
+            r"(?P<value>.*?)(?P<trailing>[ \t]*)$",
+            content,
+            re.IGNORECASE,
+        )
+        if not match:
+            continue
+        key = match["key"].casefold()
+        suffix = f"{HOST_PRIVATE}\\{suffixes[key]}"
+        value = match["value"].strip()
+        quoted = len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'"
+        path = value[1:-1] if quoted else value
+        path = path.replace("/", "\\").rstrip("\\").casefold()
+        if not path.startswith("s:\\") or not path.endswith("\\" + suffix.casefold()):
+            continue
+
+        stable_root = "Z:" + str(root).replace("/", "\\")
+        if not stable_root.endswith("\\"):
+            stable_root += "\\"
+        replacement = stable_root + suffix
+        rendered = f'"{replacement}"' if quoted else replacement
+        lines[index] = match["prefix"] + rendered + match["trailing"] + newline
+        changed = True
+        changed_keys.add(key)
+
+    if not changed:
+        return False
+    host_root = root / HOST_PRIVATE
+    if "nvngxpath" in changed_keys:
+        checked_file(host_root / "neuralhub_host.dll")
+    if changed_keys & {"nvngxfeaturepath", "nvngxdlsspath"}:
+        checked_path(host_root / "data", directory=True)
+
+    import stat
+
+    fd, temporary = tempfile.mkstemp(prefix=".OptiScaler.ini.", dir=root)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            os.fchmod(stream.fileno(), stat.S_IMODE(config.stat().st_mode))
+            stream.write(bom + "".join(lines).encode("utf-8", errors="surrogateescape"))
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, config)
+    except Exception:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+    return True
 
 
 def verify(root: Path) -> dict:
@@ -330,7 +411,10 @@ def main(argv: list[str]) -> None:
     record = verify(root)
     env = dict(os.environ)
     check_command(argv, env, record)
+    normalized_host_paths = record["schema"] == 3 and normalize_managed_host_paths(root)
     activated = launch_environment(root, env, record["proxy"])
+    if normalized_host_paths:
+        log_launch(root, "Normalized stale S: NeuralHub library paths to stable Z: game paths.")
     log_launch(root, "Starting Proton with verified NeuralHub HIP7 pair and scoped Cabinet compatibility; rendering unverified.")
     os.execvpe(argv[0], argv, activated)
 

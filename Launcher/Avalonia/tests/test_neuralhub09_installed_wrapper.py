@@ -95,6 +95,92 @@ class InstalledWrapperTests(unittest.TestCase):
         with self.assertRaises((ValueError, OSError)):
             wrapper.verify_installed(self.game)
 
+    def test_transient_s_drive_host_paths_are_migrated_without_other_changes(self):
+        private = runtime.HOST_PRIVATE
+        host_root = self.game / private
+        host_root.mkdir()
+        (host_root / "neuralhub_host.dll").write_bytes(b"managed host")
+        (host_root / "data").mkdir()
+        original = (
+            "[General]\nEnabled=false\n"
+            "[Libraries]\n"
+            "NvngxPath = S:\\common\\Subnautica2\\Subnautica2\\Binaries\\Win64\\"
+            "AMDNR-NeuralHub-090\\neuralhub_host.dll\n"
+            "NvngxFeaturePath=S:\\common\\Subnautica2\\Subnautica2\\Binaries\\Win64\\"
+            "AMDNR-NeuralHub-090\\data\n"
+            "NvngxDlssPath=S:\\common\\Subnautica2\\Subnautica2\\Binaries\\Win64\\"
+            "AMDNR-NeuralHub-090\\data\n"
+            "CustomPath=S:\\user\\custom.dll\n"
+        )
+        config = self.game / "OptiScaler.ini"
+        config.write_text(original)
+
+        self.assertTrue(runtime.normalize_managed_host_paths(self.game))
+
+        updated = config.read_text()
+        stable_root = "Z:" + str(self.game).replace("/", "\\")
+        self.assertIn(f"NvngxPath = {stable_root}\\{private}\\neuralhub_host.dll", updated)
+        self.assertIn(f"NvngxFeaturePath={stable_root}\\{private}\\data", updated)
+        self.assertIn(f"NvngxDlssPath={stable_root}\\{private}\\data", updated)
+        self.assertIn("[General]\nEnabled=false\n", updated)
+        self.assertIn("CustomPath=S:\\user\\custom.dll\n", updated)
+        self.assertFalse(runtime.normalize_managed_host_paths(self.game))
+
+    def test_unrelated_s_drive_library_path_is_not_rewritten(self):
+        config = self.game / "OptiScaler.ini"
+        original = "[Libraries]\nNvngxPath=S:\\other\\neuralhub_host.dll\n"
+        config.write_text(original)
+
+        self.assertFalse(runtime.normalize_managed_host_paths(self.game))
+        self.assertEqual(config.read_text(), original)
+
+    def test_installed_wrapper_migrates_managed_paths_before_proton_launch(self):
+        private = runtime.HOST_PRIVATE
+        model = private + "/data/nr-" + "0" * 64 + ".dll"
+        names = runtime.HOST_CONFIGS | {
+            private + "/neuralhub_host.dll",
+            private + "/data/index.ini",
+            model,
+        }
+        config = (
+            "[Libraries]\n"
+            "NvngxPath=S:\\common\\Subnautica2\\Subnautica2\\Binaries\\Win64\\"
+            "AMDNR-NeuralHub-090\\neuralhub_host.dll\n"
+            "NvngxFeaturePath=S:\\common\\Subnautica2\\Subnautica2\\Binaries\\Win64\\"
+            "AMDNR-NeuralHub-090\\data\n"
+            "NvngxDlssPath=S:\\common\\Subnautica2\\Subnautica2\\Binaries\\Win64\\"
+            "AMDNR-NeuralHub-090\\data\n"
+            "[DlssNr]\nEnabled=false\n"
+        )
+        host_files = {}
+        for name in names:
+            path = self.game / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if name == "OptiScaler.ini":
+                path.write_text(config)
+            else:
+                path.write_bytes(name.encode())
+            host_files[name] = runtime.digest(path)
+
+        activation = self.installed / runtime.RECEIPT
+        record = json.loads(activation.read_text())
+        record.update(schema=3, host_files=host_files)
+        activation.write_text(json.dumps(record))
+        environment = {"PATH": os.defpath,
+                       "STEAM_COMPAT_DATA_PATH": str(self.prefix.parent)}
+        args = ["waitforexitandrun", str(self.exe)]
+        subprocess.run(
+            [str(self.installed / "run.sh"), "/usr/bin/env", str(self.proton), *args],
+            env=environment, capture_output=True, text=True, timeout=15, check=True,
+        )
+
+        updated = (self.game / "OptiScaler.ini").read_text()
+        stable_root = "Z:" + str(self.game).replace("/", "\\")
+        self.assertIn(f"NvngxPath={stable_root}\\{private}\\neuralhub_host.dll", updated)
+        self.assertIn(f"NvngxFeaturePath={stable_root}\\{private}\\data", updated)
+        self.assertIn("[DlssNr]\nEnabled=false\n", updated)
+
+
     def test_actual_installed_wrapper_exec_preserves_arguments_and_environment(self):
         original = {'PATH': os.defpath, 'STEAM_COMPAT_DATA_PATH': str(self.prefix.parent),
                     'WINEDLLOVERRIDES': 'MSVCP140,*ddraw=n,b;dxgi=n',
