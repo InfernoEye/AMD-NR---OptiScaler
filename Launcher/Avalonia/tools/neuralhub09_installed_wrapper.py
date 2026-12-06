@@ -56,8 +56,11 @@ def stage(root: Path, *, executable: Path, proton: Path, prefix: Path,
               "proton_sha256": runtime.digest(proton), "proxy": proxy,
               "game_files": game_files, "files": local, "prefix_cabinet": cabinet}
     if host_manifest is not None:
+        if "d3dcompiler_47.dll" not in host_manifest:
+            raise ValueError("Verified native d3dcompiler_47.dll is required for NeuralHub activation.")
         host_files = {name: sha for name, sha in host_manifest.items()
-                      if name == "OptiScaler.ini" or name.startswith(runtime.HOST_PRIVATE + "/")}
+                      if name in {"OptiScaler.ini", "d3dcompiler_47.dll"}
+                      or name.startswith(runtime.HOST_PRIVATE + "/")}
         runtime.verify_host_payload(root, host_files, allow_config_edits=False)
         record.update(schema=3, host_files=host_files)
     target = root / WRAPPER

@@ -118,7 +118,7 @@ def check_prefix_hip(system: Path, expected: str, *, required: bool = False) -> 
 
 
 def verify_host_payload(root: Path, manifest: dict, *, allow_config_edits=True) -> None:
-    """Verify immutable Host Link files at activation; allow edited preferences."""
+    """Verify managed NeuralHub host/compiler files; allow edited preferences."""
     required = HOST_CONFIGS | {HOST_PRIVATE + "/neuralhub_host.dll", HOST_PRIVATE + "/data/index.ini"}
     if (not isinstance(manifest, dict) or not required <= manifest.keys()
             or not any(re.fullmatch(re.escape(HOST_PRIVATE) + r"/data/nr-[a-f0-9]{64}\.dll", name)
@@ -126,7 +126,8 @@ def verify_host_payload(root: Path, manifest: dict, *, allow_config_edits=True) 
         raise ValueError("Incomplete NeuralHub host/model activation manifest.")
     for name, sha in manifest.items():
         if (not isinstance(name, str) or not valid_digest(sha) or "\\" in name
-                or (name != "OptiScaler.ini" and not name.startswith(HOST_PRIVATE + "/"))
+                or (name not in {"OptiScaler.ini", "d3dcompiler_47.dll"}
+                    and not name.startswith(HOST_PRIVATE + "/"))
                 or ".." in Path(name).parts or Path(name).as_posix() != name):
             raise ValueError("Unsafe NeuralHub host activation entry.")
         checked_file(root / name, None if allow_config_edits and name in HOST_CONFIGS else sha)
@@ -291,9 +292,11 @@ def mode_name(mode: str) -> tuple[str, ...]:
     return tuple(abbreviations.get(part.strip().casefold(), part.strip().casefold()) for part in mode.split(","))
 
 
-def merge_overrides(existing: str, proxy: str) -> str:
+def merge_overrides(existing: str, proxy: str, *, native_compiler: bool = False) -> str:
     wanted = {"amdhip64_7": "b,n", "dxgi": "n", proxy.removesuffix(".dll"): "n,b",
               "d3d12": "n,b", "d3d12core": "n,b", "cabinet_original": "n,b", "amdnr_lzms": "b,n"}
+    if native_compiler:
+        wanted["d3dcompiler_47"] = "n,b"
     present: set[str] = set()
     for entry in existing.split(";"):
         names, separator, mode = entry.partition("=")
@@ -317,11 +320,14 @@ def merge_paths(managed: tuple[str, ...], current: str, split: str = ":") -> str
     return split.join([*managed, *(value for value in values if value not in managed)])
 
 
-def launch_environment(root: Path, original: dict[str, str], proxy: str) -> dict[str, str]:
+def launch_environment(root: Path, original: dict[str, str], proxy: str, *,
+                       native_compiler_sha: str | None = None) -> dict[str, str]:
     bundle = root / WRAPPER
     hip = str(bundle / HIP)
     if original.get("AMDNR_HIP_LIBRARY") not in (None, "", hip):
         raise ValueError("AMDNR_HIP_LIBRARY selects a different runtime; review the Steam options.")
+    if native_compiler_sha is not None:
+        checked_file(root / "d3dcompiler_47.dll", native_compiler_sha)
     guard = bundle / GUARD
     preload = original.get("LD_PRELOAD", "")
     for entry in re.split(r"[: \t]+", preload):
@@ -339,7 +345,8 @@ def launch_environment(root: Path, original: dict[str, str], proxy: str) -> dict
                        guard.name + (":" + preload if preload else "")),
         "WINEDLLPATH": merge_paths((str(bundle / "hip"), str(bundle / "cabinet")),
                                   original.get("WINEDLLPATH", "")),
-        "WINEDLLOVERRIDES": merge_overrides(original.get("WINEDLLOVERRIDES", ""), proxy),
+        "WINEDLLOVERRIDES": merge_overrides(original.get("WINEDLLOVERRIDES", ""), proxy,
+                                            native_compiler=native_compiler_sha is not None),
     })
     return result
 
@@ -412,7 +419,8 @@ def main(argv: list[str]) -> None:
     env = dict(os.environ)
     check_command(argv, env, record)
     normalized_host_paths = record["schema"] == 3 and normalize_managed_host_paths(root)
-    activated = launch_environment(root, env, record["proxy"])
+    compiler_sha = record.get("host_files", {}).get("d3dcompiler_47.dll")
+    activated = launch_environment(root, env, record["proxy"], native_compiler_sha=compiler_sha)
     if normalized_host_paths:
         log_launch(root, "Normalized stale S: NeuralHub library paths to stable Z: game paths.")
     log_launch(root, "Starting Proton with verified NeuralHub HIP7 pair and scoped Cabinet compatibility; rendering unverified.")

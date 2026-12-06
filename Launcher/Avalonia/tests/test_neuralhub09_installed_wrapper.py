@@ -95,6 +95,61 @@ class InstalledWrapperTests(unittest.TestCase):
         with self.assertRaises((ValueError, OSError)):
             wrapper.verify_installed(self.game)
 
+
+    def test_staged_host_activation_selects_verified_native_compiler(self):
+        root = self.root / "Game with native compiler"
+        root.mkdir()
+        exe = root / "Example Game.exe"
+        exe.write_bytes(b"game")
+        scratch = self.root / "Native staging"
+        scratch.mkdir()
+        for name in ("version.dll", "d3d12.dll", "d3d12core.dll", "d3dcompiler_47.dll"):
+            (scratch / name).write_bytes(name.encode())
+
+        private = runtime.HOST_PRIVATE
+        model = private + "/data/nr-" + "0" * 64 + ".dll"
+        names = runtime.HOST_CONFIGS | {
+            "d3dcompiler_47.dll",
+            private + "/neuralhub_host.dll",
+            private + "/data/index.ini",
+            model,
+        }
+        host_manifest = {}
+        for name in names:
+            path = scratch / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(name.encode())
+            host_manifest[name] = runtime.digest(path)
+
+        wrapper.stage(scratch, executable=exe, prefix=self.prefix, proton=self.proton,
+                      bundle=self.bundle, proxy="version.dll", host_manifest=host_manifest)
+        shutil.copytree(scratch, root, dirs_exist_ok=True)
+        record = wrapper.verify_installed(root)
+        self.assertEqual(record["host_files"]["d3dcompiler_47.dll"],
+                         host_manifest["d3dcompiler_47.dll"])
+
+
+        original = {"PATH": os.defpath, "WINEDLLOVERRIDES": "MSVCP140=n,b"}
+        for enabled in ("false", "true"):
+            (root / "OptiScaler.ini").write_text(f"[General]\nEnabled={enabled}\n")
+            wrapper.verify_installed(root)
+            environment = runtime.launch_environment(
+                root, original, "version.dll",
+                native_compiler_sha=host_manifest["d3dcompiler_47.dll"],
+            )
+            overrides = environment["WINEDLLOVERRIDES"].split(";")
+            self.assertIn("d3dcompiler_47=n,b", overrides)
+            self.assertIn("MSVCP140=n,b", overrides)
+        with self.assertRaisesRegex(ValueError, "Conflicting DLL override: d3dcompiler_47"):
+            runtime.launch_environment(
+                root, {"WINEDLLOVERRIDES": "d3dcompiler_47=b"}, "version.dll",
+                native_compiler_sha=host_manifest["d3dcompiler_47.dll"],
+            )
+        with self.assertRaises((ValueError, OSError)):
+            runtime.launch_environment(
+                root, original, "version.dll", native_compiler_sha="0" * 64
+            )
+
     def test_transient_s_drive_host_paths_are_migrated_without_other_changes(self):
         private = runtime.HOST_PRIVATE
         host_root = self.game / private
