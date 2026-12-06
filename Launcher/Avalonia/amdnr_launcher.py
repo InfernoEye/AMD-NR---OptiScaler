@@ -838,6 +838,90 @@ def _component_backup_dir(executable: Path, asset: str) -> Path:
     manifest = _component_manifest(executable)
     return manifest.parent / (manifest.stem + ".backups") / hashlib.sha256(asset.encode()).hexdigest()
 
+def _archive_orphan_component_backup(executable: Path, asset: str,
+                                    backup_dir: Path,
+                                    entries: list[zipfile.ZipInfo]) -> Path | None:
+    """Retain an unregistered backup only when it exactly matches live originals."""
+    if backup_dir.is_symlink():
+        raise ValueError("Component backup path is a symlink; preserve it and inspect before retrying")
+    if not backup_dir.exists():
+        return None
+    if not backup_dir.is_dir() or backup_dir.parent.is_symlink():
+        raise ValueError("Component backup path is unsafe; preserve it and inspect before retrying")
+
+    expected_files = {
+        _component_install_name(asset, entry.filename).casefold() for entry in entries
+    }
+    expected_dirs = set()
+    for name in expected_files:
+        for parent in PurePosixPath(name).parents:
+            if parent != PurePosixPath("."):
+                expected_dirs.add(parent.as_posix().casefold())
+
+    root = executable.resolve().parent
+    verified_files = []
+    for path in backup_dir.rglob("*"):
+        if path.is_symlink():
+            raise ValueError("Component backup contains a symlink; preserve it and inspect before retrying")
+        relative = path.relative_to(backup_dir).as_posix()
+        folded = relative.casefold()
+        if path.is_dir():
+            if folded not in expected_dirs:
+                raise ValueError("Component backup contains an unexpected path; preserve it and inspect before retrying")
+            continue
+        if not path.is_file() or folded not in expected_files:
+            raise ValueError("Component backup contains an unexpected path; preserve it and inspect before retrying")
+        target = _component_target(root, relative)
+        backup_sha = _digest(path)
+        if target.is_symlink() or not target.is_file() or _digest(target) != backup_sha:
+            raise ValueError(
+                "Component backup does not match the live game; preserve it at " +
+                str(backup_dir) + " and inspect before retrying")
+        verified_files.append({"path": relative, "sha256": backup_sha})
+
+    manifest = _component_manifest(executable)
+    if manifest.parent.is_symlink():
+        raise ValueError("Component state directory is a symlink; inspect before retrying")
+    history = manifest.parent / "retired-components"
+    if history.is_symlink():
+        raise ValueError("Component recovery directory is a symlink; inspect before retrying")
+    history.mkdir(mode=0o700, parents=True, exist_ok=True)
+    retired = history / (manifest.stem + "-orphaned-" + uuid.uuid4().hex)
+    retired.mkdir(mode=0o700)
+    metadata = retired / "orphan.json"
+    temporary = None
+    destination = retired / backup_dir.name
+    try:
+        with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", dir=retired,
+                prefix=".orphan-", suffix=".tmp", delete=False) as stream:
+            temporary = Path(stream.name)
+            json.dump({
+                "format": 1,
+                "asset": asset,
+                "reason": "unregistered backup; every file matches the live game",
+                "verified_files": sorted(verified_files, key=lambda item: item["path"]),
+            }, stream, indent=2, sort_keys=True)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, metadata)
+        temporary = None
+        backup_dir.rename(destination)
+    except Exception as exc:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+        if backup_dir.exists() and not backup_dir.is_symlink():
+            metadata.unlink(missing_ok=True)
+            try:
+                retired.rmdir()
+            except OSError:
+                pass
+        raise ValueError(
+            "Could not safely archive the existing component backup; preserve it at " +
+            str(backup_dir) + " and inspect before retrying: " + str(exc)) from exc
+    return destination
+
 
 def _write_component_file(source: zipfile.ZipFile, entry: zipfile.ZipInfo,
                           destination: Path) -> str:
@@ -903,15 +987,16 @@ def install_component(executable: Path, tag: str, asset: str,
         raise ValueError("Insufficient free disk space for extracted component")
 
     backup_dir = _component_backup_dir(executable, asset)
+    orphan_backup = None
+    if backup_dir.is_symlink() or backup_dir.exists():
+        if not replace_conflicts or not preview["conflict_count"]:
+            raise ValueError("Component backup directory already exists; inspect before retrying")
+        orphan_backup = _archive_orphan_component_backup(executable, asset, backup_dir, entries)
     if backup_dir.is_symlink() or backup_dir.exists():
         raise ValueError("Component backup directory already exists; inspect before retrying")
 
     added, replaced, hashes = [], {}, {}
-    created_backup = False
     try:
-        if replace_conflicts and preview["conflict_count"]:
-            backup_dir.mkdir(parents=True, exist_ok=False)
-            created_backup = True
         with zipfile.ZipFile(archive) as source:
             for entry in entries:
                 name = _component_install_name(asset, entry.filename)
@@ -977,7 +1062,8 @@ def install_component(executable: Path, tag: str, asset: str,
         raise
     return {"status": "installed", "asset": asset, "files": len(added),
             "replaced_files": len(replaced),
-            "existing_identical_kept": len(entries) - len(added) - len(replaced)}
+            "existing_identical_kept": len(entries) - len(added) - len(replaced),
+            "orphan_backup_retired": str(orphan_backup) if orphan_backup else None}
 
 
 def installed_components(executable: Path) -> list:

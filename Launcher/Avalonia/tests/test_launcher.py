@@ -411,6 +411,70 @@ class LauncherTests(unittest.TestCase):
             self.assertFalse((self.game / "components" / "LICENSE.txt").exists())
             self.assertEqual(launcher.installed_components(self.exe), [])
 
+
+    def test_orphan_component_backup_is_archived_when_live_files_match(self):
+        tag, asset = "Alpha1", "AMDNR-Mochi-test.zip"
+        archive = self.root / tag / asset
+        archive.parent.mkdir(parents=True)
+        with zipfile.ZipFile(archive, "w") as stream:
+            stream.writestr("components/MochizukiNrRuntime.dll", b"component")
+        target = self.game / "components" / "MochizukiNrRuntime.dll"
+        target.parent.mkdir()
+        target.write_bytes(b"original")
+        state = self.root / "state"
+        with (patch.dict("os.environ", {"XDG_STATE_HOME": str(state)}),
+              patch.object(launcher, "download_release", return_value=archive),
+              patch.object(launcher, "_release_cache_dir", return_value=self.root)):
+            backup = launcher._component_backup_dir(self.exe, asset)
+            backup_file = backup / "components" / "MochizukiNrRuntime.dll"
+            backup_file.parent.mkdir(parents=True)
+            backup_file.write_bytes(b"original")
+
+            result = launcher.install_component(
+                self.exe, tag, asset, replace_conflicts=True)
+
+            self.assertEqual(target.read_bytes(), b"component")
+            retired_backup = Path(result["orphan_backup_retired"])
+            retained = retired_backup / "components" / "MochizukiNrRuntime.dll"
+            self.assertEqual(retained.read_bytes(), b"original")
+            metadata = json.loads((retired_backup.parent / "orphan.json").read_text())
+            self.assertEqual(metadata["asset"], asset)
+            self.assertEqual(metadata["verified_files"][0]["path"],
+                             "components/MochizukiNrRuntime.dll")
+            self.assertEqual(backup_file.read_bytes(), b"original")
+
+            launcher.remove_component(self.exe, asset)
+            self.assertEqual(target.read_bytes(), b"original")
+
+    def test_orphan_component_backup_that_differs_from_live_game_is_preserved(self):
+        tag, asset = "Alpha1", "AMDNR-Mochi-test.zip"
+        archive = self.root / tag / asset
+        archive.parent.mkdir(parents=True)
+        with zipfile.ZipFile(archive, "w") as stream:
+            stream.writestr("components/MochizukiNrRuntime.dll", b"component")
+        target = self.game / "components" / "MochizukiNrRuntime.dll"
+        target.parent.mkdir()
+        target.write_bytes(b"live")
+        state = self.root / "state"
+        with (patch.dict("os.environ", {"XDG_STATE_HOME": str(state)}),
+              patch.object(launcher, "download_release", return_value=archive),
+              patch.object(launcher, "_release_cache_dir", return_value=self.root)):
+            backup = launcher._component_backup_dir(self.exe, asset)
+            backup_file = backup / "components" / "MochizukiNrRuntime.dll"
+            backup_file.parent.mkdir(parents=True)
+            backup_file.write_bytes(b"old backup")
+
+            with self.assertRaisesRegex(ValueError, "Component would overwrite game files"):
+                launcher.install_component(self.exe, tag, asset)
+            self.assertEqual(backup_file.read_bytes(), b"old backup")
+
+            with self.assertRaisesRegex(ValueError, "does not match the live game"):
+                launcher.install_component(
+                    self.exe, tag, asset, replace_conflicts=True)
+
+            self.assertEqual(target.read_bytes(), b"live")
+            self.assertEqual(backup_file.read_bytes(), b"old backup")
+
     def test_reinstalled_game_ignores_old_addon_receipt_and_preserves_backup(self):
         tag, asset = "Alpha1", "AMDNR-Mochi-test.zip"
         archive = self.root / tag / asset
