@@ -152,6 +152,8 @@ def reuse_or_fetch_pinned_ubuntu_packages(cache: Path,
                 break
             except (OSError, ValueError, urllib.error.URLError) as exc:
                 errors.append(f"{mirror.split('/')[2]}: {exc}")
+                if isinstance(exc, urllib.error.HTTPError):
+                    exc.close()
             finally:
                 if pending is not None:
                     Path(pending).unlink(missing_ok=True)

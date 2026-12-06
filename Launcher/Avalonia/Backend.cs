@@ -10,10 +10,31 @@ using System.Threading.Tasks;
 
 namespace Amdnr.Linux.Desktop;
 
+internal sealed record BackendCommandResult(int ExitCode, string Output, string Diagnostics)
+{
+    internal string FailureMessage()
+    {
+        if (!string.IsNullOrWhiteSpace(Output))
+        {
+            try
+            {
+                using var document = JsonDocument.Parse(Output);
+                var root = document.RootElement;
+                return root.ValueKind == JsonValueKind.Object
+                    ? BridgeRuntimeCatalog.ReadString(root, "error") ?? Output : Output;
+            }
+            catch (JsonException) { return Output; }
+        }
+        return string.IsNullOrWhiteSpace(Diagnostics) ? "Backend exited with code " + ExitCode : Diagnostics;
+    }
+}
+
 /// <summary>Adapter to the independent, tested Linux installation manager.</summary>
 public sealed class Backend
 {
+    private const int BackendProtocol = 2;
     private readonly string _script;
+    private readonly Lazy<Task<string>> _identity;
 
     public Backend()
     {
@@ -30,10 +51,68 @@ public sealed class Backend
         _script = candidates.FirstOrDefault(p => !string.IsNullOrEmpty(p) && File.Exists(p))
             ?? throw new FileNotFoundException(
                 "Linux installer backend not found. Run from repository root or set AMDNR_AVALONIA_BACKEND.");
+        _identity = new Lazy<Task<string>>(InspectBackendAsync);
     }
+
+    private async Task<string> InspectBackendAsync()
+    {
+        var result = await RunCommandAsync(_script, new[] { "--backend-info-json" }, CancellationToken.None);
+        if (result.ExitCode != 0)
+            throw new InvalidOperationException("Incompatible launcher backend at " + _script + ": " + result.FailureMessage());
+        using var doc = JsonDocument.Parse(result.Output);
+        var root = doc.RootElement;
+        if (!root.TryGetProperty("protocol", out var protocol) || !protocol.TryGetInt32(out var number) || number != BackendProtocol)
+            throw new InvalidOperationException("Launcher/backend protocol mismatch. Use a matching package: " + _script);
+        return "Backend protocol " + number + " · " + BridgeRuntimeCatalog.ReadString(root, "version") +
+            Environment.NewLine + "Backend: " + BridgeRuntimeCatalog.ReadString(root, "backend") +
+            Environment.NewLine + "Python: " + BridgeRuntimeCatalog.ReadString(root, "python") +
+            Environment.NewLine + "Backend SHA-256: " + BridgeRuntimeCatalog.ReadString(root, "backend_sha256");
+    }
+
+    public Task<string> IdentityAsync(CancellationToken token = default) => _identity.Value.WaitAsync(token);
 
     public async Task<(int ExitCode, string Output)> RunAsync(
         IEnumerable<string> arguments, CancellationToken token = default)
+    {
+        await IdentityAsync(token);
+        return await RunScriptAsync(_script, arguments, token);
+    }
+
+    // Structured commands return JSON on stdout and stage progress on stderr.
+    internal async Task<BackendCommandResult> RunWithProgressAsync(IEnumerable<string> arguments,
+        IProgress<string>? progress = null, CancellationToken token = default)
+    {
+        await IdentityAsync(token);
+        return await RunCommandAsync(_script, arguments, token, progress);
+    }
+
+    // Only the reviewed read-only NeuralHub preview is exposed here.
+    public Task<(int ExitCode, string Output)> PreviewNeuralHubAsync(
+        string executable, string appId, string workspace, string proton, string existing,
+        CancellationToken token = default)
+    {
+        var script = Path.Combine(Path.GetDirectoryName(_script)!, "tools", "neuralhub09_live_install.py");
+        if (!File.Exists(script))
+            throw new FileNotFoundException("NeuralHub preview backend is missing.", script);
+        return RunScriptAsync(script, new[] {
+            "--game", executable, "--appid", appId,
+            "--payload", Path.Combine(workspace, "payload-v3"),
+            "--linux-bundle", Path.Combine(workspace, "linux"),
+            "--proton", proton, "--existing=" + existing, "--action", "preview"
+        }, token);
+    }
+
+    private static async Task<(int ExitCode, string Output)> RunScriptAsync(
+        string script, IEnumerable<string> arguments, CancellationToken token)
+    {
+        var result = await RunCommandAsync(script, arguments, token);
+        // Never append stderr to successful JSON replies.
+        return (result.ExitCode, result.ExitCode == 0 && !string.IsNullOrWhiteSpace(result.Output)
+            ? result.Output : (result.Output + Environment.NewLine + result.Diagnostics).Trim());
+    }
+
+    private static async Task<BackendCommandResult> RunCommandAsync(string script,
+        IEnumerable<string> arguments, CancellationToken token, IProgress<string>? progress = null)
     {
         using var process = new Process();
         process.StartInfo = new ProcessStartInfo
@@ -44,17 +123,33 @@ public sealed class Backend
             RedirectStandardError = true,
             CreateNoWindow = true,
         };
-        process.StartInfo.ArgumentList.Add(_script);
+        process.StartInfo.ArgumentList.Add(script);
         foreach (var argument in arguments)
             process.StartInfo.ArgumentList.Add(argument);
+        if (progress is not null)
+            process.StartInfo.Environment["PYTHONUNBUFFERED"] = "1";
         process.Start();
         var output = process.StandardOutput.ReadToEndAsync(token);
-        var errors = process.StandardError.ReadToEndAsync(token);
+        var errors = progress is null ? process.StandardError.ReadToEndAsync(token)
+            : ReadProgressAsync(process.StandardError, progress, token);
         await process.WaitForExitAsync(token);
-        var text = await output;
-        var errorText = await errors;
-        return (process.ExitCode, string.IsNullOrWhiteSpace(errorText)
-            ? text.Trim() : (text + Environment.NewLine + errorText).Trim());
+        return new BackendCommandResult(process.ExitCode, (await output).Trim(), (await errors).Trim());
+    }
+
+    private static async Task<string> ReadProgressAsync(StreamReader stream, IProgress<string> progress,
+        CancellationToken token)
+    {
+        var recent = new Queue<string>();
+        while (await stream.ReadLineAsync(token).ConfigureAwait(false) is { } line)
+        {
+            if (string.IsNullOrWhiteSpace(line)) continue;
+            var message = line.Trim();
+            if (message.Length > 1000) message = message[..1000];
+            if (recent.Count == 20) recent.Dequeue();
+            recent.Enqueue(message);
+            progress.Report(message);
+        }
+        return string.Join(Environment.NewLine, recent);
     }
 
     public async Task<IReadOnlyList<IndexedGameEntry>> DifferentialGamesAsync(
@@ -177,7 +272,8 @@ public sealed class Backend
                 StringValue("alias"),
                 row.GetProperty("tracked_files").GetInt32(),
                 StringValue("source_archive"),
-                row.GetProperty("custom").GetBoolean()));
+                row.GetProperty("custom").GetBoolean(), StringValue("record_kind"),
+                StringValue("installed_runtime")));
         }
         return results;
     }
@@ -635,7 +731,7 @@ public sealed record SteamUserOptions(string Status, string? Existing,
 
 public sealed record InstalledGameSummary(string Name, string Folder,
     string Executable, string Status, string? Alias, int TrackedFiles,
-    string? SourceArchive, bool Custom);
+    string? SourceArchive, bool Custom, string? RecordKind = null, string? Runtime = null);
 
 public sealed record ManagedComponent(string Asset, string Tag, int FileCount,
     IReadOnlyList<string> Modified);

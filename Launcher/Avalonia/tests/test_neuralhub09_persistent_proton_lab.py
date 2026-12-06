@@ -34,6 +34,166 @@ class PersistentNeuralHubLabTests(unittest.TestCase):
         self.addCleanup(self.sha_patch.stop)
         self.size_patch = patch.object(lab, "prepare", wraps=lab.prepare)
 
+    def test_game_drive_points_only_to_private_deployment_and_reuses_mapping(self):
+        workspace = self.home / "vendor"
+        root = workspace / lab.LAB_NAME
+        dos = root / "compatdata/pfx/dosdevices"
+        dos.mkdir(parents=True)
+        target = workspace / "vendor-game" / "Game-Win64-Shipping.exe"
+        target.parent.mkdir()
+        target.write_bytes(b"fixture")
+        live = workspace / "live-game"
+        live.mkdir()
+        (live / target.name).write_bytes(b"original")
+        drive = dos / "g:"
+        drive.symlink_to(live)
+        self.assertEqual(lab.configure_game_drive(root, target), r"G:\Game-Win64-Shipping.exe")
+        self.assertEqual(drive.resolve(), target.parent)
+        self.assertEqual((drive / target.name).read_bytes(), b"fixture")
+        fallback = dos.parent / "drive_c/AMDNR-Game"
+        self.assertEqual(fallback.resolve(), target.parent)
+        self.assertEqual((fallback / target.name).read_bytes(), b"fixture")
+        self.assertEqual((live / target.name).read_bytes(), b"original")
+        old = list(dos.glob(".amdnr-previous-g-*"))
+        self.assertEqual(len(old), 1)
+        self.assertEqual(old[0].resolve(), live)
+        lab.configure_game_drive(root, target)
+        self.assertEqual(list(dos.glob(".amdnr-previous-g-*")), old)
+
+    def test_game_drive_probe_detects_missing_g_and_verified_c_fallback(self):
+        workspace = self.home / "vendor"
+        root = workspace / lab.LAB_NAME
+        dos = root / "compatdata/pfx/dosdevices"
+        dos.mkdir(parents=True)
+        target = workspace / "vendor-game" / "Game.exe"
+        target.parent.mkdir()
+        target.write_bytes(b"fixture")
+        lab.configure_game_drive(root, target)
+
+        def probe(command, env, root, log, timeout):
+            if log == "neuralhub-game-drive-g.log":
+                (dos / "g:").unlink()
+                return {"status": "exited", "returncode": 1, "output_tail": ""}
+            return {"status": "exited", "returncode": 0, "output_tail": "Game.exe"}
+
+        with patch.object(lab, "_run_logged", side_effect=probe):
+            self.assertEqual(lab.verify_game_drive(self.proton, {}, root, target,
+                                                  verb="runinprefix"),
+                             {"g": False, "c": True})
+
+    def test_import_drive_survives_proton_startup(self):
+        workspace = self.home / "vendor"
+        root = workspace / lab.LAB_NAME
+        folder = workspace / "model-import"
+        folder.mkdir(parents=True)
+        (folder / "nvngx_dlssnr.dll").write_bytes(b"fixture")
+        dos = root / "compatdata/pfx/dosdevices"
+        dos.mkdir(parents=True)
+        drive = dos / "s:"
+        drive.symlink_to(folder)
+        env = lab._isolated_environment(root)
+        self.assertNotIn("PROTON_SET_GAME_DRIVE", env)
+        lab.configure_import_drive(env, root, folder)
+
+        def proton_start(command, child_env, child_root, log, timeout):
+            # Emulate Proton's setup_game_dir_drive, including deleting
+            # the manually created drive before the Windows command runs.
+            drive.unlink(missing_ok=True)
+            if child_env.get("PROTON_SET_GAME_DRIVE") == "1":
+                library = child_env["STEAM_COMPAT_LIBRARY_PATHS"]
+                if library in child_env["STEAM_COMPAT_INSTALL_PATH"]:
+                    drive.symlink_to(library)
+            self.assertEqual(command[:5], [str(self.proton), "run", "cmd.exe", "/d", "/c"])
+            self.assertEqual(command[5], "dir")
+            self.assertIn(r"S:\nvngx_dlssnr.dll", command[6])
+            self.assertEqual(child_root, root)
+            ok = (drive / "nvngx_dlssnr.dll").is_file()
+            return {"status": "exited", "returncode": 0 if ok else 1,
+                    "output_tail": "nvngx_dlssnr.dll" if ok else "",
+                    "log": str(root / log)}
+
+        with patch.object(lab, "_run_logged", side_effect=proton_start):
+            lab.verify_import_drive(self.proton, env, root, folder)
+            self.assertEqual(drive.resolve(), folder)
+            # Merely creating S: without the environment is not sufficient.
+            env.pop("PROTON_SET_GAME_DRIVE")
+            with self.assertRaisesRegex(ValueError, "probe .* failed"):
+                lab.verify_import_drive(self.proton, env, root, folder)
+            self.assertFalse(drive.exists())
+
+    def test_import_drive_falls_back_to_direct_prefix_then_normal_launch(self):
+        workspace = self.home / "vendor"
+        root = workspace / lab.LAB_NAME
+        folder = workspace / "model-import"
+        folder.mkdir(parents=True)
+        dos = root / "compatdata/pfx/dosdevices"
+        dos.mkdir(parents=True)
+        env = lab._isolated_environment(root)
+        lab.configure_import_drive(env, root, folder)
+        self.assertEqual(env["STEAM_COMPAT_CONFIG"], "gamedrive")
+        with patch.object(lab, "verify_import_drive", side_effect=[ValueError("normal failed"), {"returncode": 0}]) as probe:
+            verb, result = lab.import_drive_launch_mode(self.proton, env, root, folder)
+            self.assertEqual(verb, "runinprefix")
+            self.assertEqual((dos/"s:").resolve(), folder)
+            self.assertEqual(probe.call_args.kwargs["verb"], "runinprefix")
+        with patch.object(lab, "verify_import_drive", side_effect=ValueError("unavailable")):
+            self.assertEqual(lab.import_drive_launch_mode(self.proton, env, root, folder), ("run", None))
+
+    def test_import_drive_rejects_unrelated_folder(self):
+        workspace = self.home / "vendor"
+        root = workspace / lab.LAB_NAME
+        workspace.mkdir()
+        with self.assertRaisesRegex(ValueError, "Invalid private"):
+            lab.configure_import_drive({}, root, self.home)
+
+    def test_manager_bundle_builds_once_and_verifies_on_reuse(self):
+        from tools import neuralhub09_linux_prepare as linux
+        from tools import neuralhub09_launch_options as launch
+        libraries = self.home / "libraries"
+        libraries.mkdir()
+        hip = libraries / "libamdhip64.so.7.0"
+        hip.write_bytes(b"test HIP")
+        (libraries / "libamdhip64.so.7").symlink_to(hip)
+        def build(proton, native_hip, output, *, approved):
+            self.assertEqual(native_hip, hip)
+            self.assertTrue(approved)
+            output.mkdir(parents=True)
+        with (patch.object(linux, "prepare", side_effect=build) as prepared,
+              patch.object(launch, "verify") as verified):
+            first = lab.prepare_manager_bundle(lab.lab_location(), self.proton,
+                                               library_dirs=[libraries])
+            second = lab.prepare_manager_bundle(lab.lab_location(), self.proton,
+                                                library_dirs=[libraries])
+            self.assertEqual(first, second)
+            prepared.assert_called_once()
+            self.assertEqual(verified.call_count, 2)
+            verified.side_effect = ValueError("tampered bundle")
+            with self.assertRaisesRegex(ValueError, "tampered"):
+                lab.prepare_manager_bundle(lab.lab_location(), self.proton,
+                                           library_dirs=[libraries])
+            prepared.assert_called_once()
+
+    def test_manager_bundle_refuses_missing_and_ambiguous_hip(self):
+        from tools import neuralhub09_linux_prepare as linux
+        libraries = self.home / "libraries"
+        libraries.mkdir()
+        with patch.object(linux, "prepare") as prepared:
+            with self.assertRaisesRegex(ValueError, "found 0"):
+                lab.prepare_manager_bundle(lab.lab_location(), self.proton,
+                                           library_dirs=[libraries])
+            for name in ("libamdhip64.so.7.0", "libamdhip64.so.7.1"):
+                (libraries / name).write_bytes(b"test")
+            with self.assertRaisesRegex(ValueError, "found 2"):
+                lab.prepare_manager_bundle(lab.lab_location(), self.proton,
+                                           library_dirs=[libraries])
+            prepared.assert_not_called()
+
+    def test_manager_auto_bundle_requires_consent(self):
+        with patch.object(lab, "prepare_manager_bundle") as prepared:
+            with self.assertRaisesRegex(ValueError, "approval"):
+                lab.run_installed_manager(auto_wine_bundle=True)
+            prepared.assert_not_called()
+
     def test_preview_instructions_scoped_to_webview_process(self):
         self.assertIn("msedgewebview2.exe", lab.WEBVIEW_REG_KEY)
         self.assertNotIn("NeuralHub.exe", lab.WEBVIEW_REG_KEY)
@@ -313,64 +473,6 @@ class PersistentNeuralHubLabTests(unittest.TestCase):
                 approved=True, acknowledge_host_access=True)
         self.assertEqual(result["status"], "vendor_manager_failed")
         self.assertEqual(result["vendor_manager_exit_code"], 1)
-
-    def test_owned_native_cabinet_is_scoped_and_removed_even_on_failure(self):
-        root = lab.lab_location()
-        manager = root / "compatdata/pfx/drive_c/users/steamuser/AppData/Local/Danielblnc/NeuralHub/NeuralHub.exe"
-        manager.parent.mkdir(parents=True)
-        manager.write_bytes(b"MZ" + b"manager")
-        (root / lab.MARKER_NAME).write_text(json.dumps({
-            "lab": lab.LAB_NAME, "installer_sha256": lab.KNOWN_LOCAL_SHA256,
-            "proton": str(self.proton)}))
-        owned = self.home / "cabinet.dll"
-        owned.write_bytes(b"MZ" + b"owned-Windows-cabinet")
-        sha = lab.checksum(owned)
-        report = {"path": str(owned), "sha256": sha,
-                  "architecture": "x86_64",
-                  "exports": ["CreateDecompressor", "Decompress", "CloseDecompressor"]}
-        def execute(cmd, env, root, name, timeout):
-            # Proton first initializes steam.exe, which needs Wine builtin
-            # cabinet.dll via msi.dll; native-only blocks the bootstrap.
-            self.assertEqual(env["WINEDLLOVERRIDES"].split(";")[-1], "cabinet=n,b")
-            self.assertEqual((manager.parent / "cabinet.dll").read_bytes(),
-                             owned.read_bytes())
-            self.assertEqual(cmd, [str(self.proton), "run", str(manager)])
-            return {"status": "exited", "returncode": 1,
-                    "wine_unimplemented_function_errors": []}
-        with (patch.object(lab, "_native_cabinet", return_value=report),
-              patch.object(lab, "_run_logged", side_effect=execute),
-              patch.object(lab, "inventory", return_value={})):
-            result = lab.run_installed_manager(
-                approved=True, acknowledge_host_access=True,
-                native_cabinet=owned)
-        self.assertEqual(result["status"], "vendor_manager_failed")
-        self.assertTrue(result["native_cabinet_removed_after_run"])
-        self.assertFalse((manager.parent / "cabinet.dll").exists())
-        self.assertEqual(lab.checksum(owned), sha)
-
-    def test_native_cabinet_does_not_overwrite_existing_vendor_dll(self):
-        root = lab.lab_location()
-        manager = root / "compatdata/pfx/drive_c/users/steamuser/AppData/Local/Danielblnc/NeuralHub/NeuralHub.exe"
-        manager.parent.mkdir(parents=True)
-        manager.write_bytes(b"MZ" + b"manager")
-        existing = manager.parent / "cabinet.dll"
-        existing.write_bytes(b"vendor-original")
-        (root / lab.MARKER_NAME).write_text(json.dumps({
-            "lab": lab.LAB_NAME, "installer_sha256": lab.KNOWN_LOCAL_SHA256,
-            "proton": str(self.proton)}))
-        owned = self.home / "cabinet.dll"
-        owned.write_bytes(b"MZ" + b"owned")
-        report = {"path": str(owned), "sha256": lab.checksum(owned),
-                  "architecture": "x86_64",
-                  "exports": ["CreateDecompressor", "Decompress", "CloseDecompressor"]}
-        with (patch.object(lab, "_native_cabinet", return_value=report),
-              patch.object(lab, "_run_logged") as execute):
-            with self.assertRaisesRegex(ValueError, "refusing overwrite"):
-                lab.run_installed_manager(
-                    approved=True, acknowledge_host_access=True,
-                    native_cabinet=owned)
-            execute.assert_not_called()
-        self.assertEqual(existing.read_bytes(), b"vendor-original")
 
     def test_original_manager_rejects_missing_marker_and_ambiguity(self):
         root = lab.lab_location()

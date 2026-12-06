@@ -165,6 +165,7 @@ class BridgeTests(unittest.TestCase):
         name = "libelf1_fake_amd64.deb"
         expected = hashlib.sha256(blob).hexdigest()
         requested = []
+        not_found = []
 
         class Response(io.BytesIO):
             def geturl(self):
@@ -173,7 +174,10 @@ class BridgeTests(unittest.TestCase):
         def opener(url, timeout):
             requested.append(url)
             if "mirrors.edge.kernel.org" not in url:
-                raise __import__("urllib").error.HTTPError(url, 404, "Not Found", None, None)
+                error = __import__("urllib").error.HTTPError(
+                    url, 404, "Not Found", None, None)
+                not_found.append(error)
+                raise error
             return Response(blob)
 
         with patch.object(deps, "UBUNTU_PACKAGES", ((name, expected, "e/elfutils"),)):
@@ -181,6 +185,8 @@ class BridgeTests(unittest.TestCase):
                 self.root / "mirror-verified", self.root / "missing", opener=opener)
         self.assertIn("SHA-256 verified", result[0])
         self.assertTrue(any("mirrors.edge.kernel.org" in url for url in requested))
+        self.assertEqual(len(not_found), 3)
+        self.assertTrue(all(error.fp.closed for error in not_found))
         self.assertEqual((self.root / "mirror-verified" / name).read_bytes(), blob)
 
     def test_ubuntu_pin_mirror_recovery_checks_hash(self):
@@ -264,6 +270,56 @@ class BridgeTests(unittest.TestCase):
             bridge.check_releases(opener=lambda *_a, **_kw: Response(
                 b"x" * (256 * 1024 + 1), "https://api.github.com/releases"))
 
+
+    def test_dynamic_host_discovery_persistence_and_staging(self):
+        def release(host, prerelease=False):
+            return {"tag_name": "Alpha" + host, "prerelease": prerelease,
+                    "assets": [
+                        {"name": f"AMDNR-v{host}.zip", "size": 1234,
+                         "digest": "sha256:" + "a" * 64},
+                        {"name": "AMDNR-lmxxf-0.4.6.2.zip", "size": 5678,
+                         "digest": "sha256:" + "b" * 64}]}
+        releases = [release("0.3.5.8.31"), release("0.3.5.8.100"),
+                    release("0.3.5.8.101", prerelease=True)]
+        bad = release("0.3.5.8.102")
+        bad["assets"][0].pop("digest")
+        releases.append(bad)
+        with patch.dict(bridge.HOST_SPECS, clear=False):
+            with patch.object(bridge.urllib.request, "urlopen",
+                              return_value=io.BytesIO(json.dumps(releases).encode())):
+                discovered = bridge.refresh_host_specs()
+            self.assertEqual(set(discovered), {"0.3.5.8.31", "0.3.5.8.100"})
+            self.assertEqual(bridge.hosts_catalog()["default"], "0.3.5.8.100")
+            self.assertEqual(bridge.compatible_runtimes("0.3.5.8.31"),
+                             ("lmxxf", *bridge.DANIEL_VERSIONS, *bridge.NEURALHUB_RELEASES, "latest"))
+            self.assertEqual(bridge.validate_pair("0.3.5.8.31", "latest"),
+                             ("0.3.5.8.31", "0.9.0"))
+            for version in bridge.DANIEL_VERSIONS:
+                self.assertEqual(bridge.validate_pair("0.3.5.8.100", version),
+                                 ("0.3.5.8.100", version))
+            for host in discovered:
+                del bridge.HOST_SPECS[host]
+            cache = bridge.cache_dir() / "discovered-hosts.json"
+            saved = json.loads(cache.read_text())
+            saved["0.3.5.8.31"]["daniel"] = []
+            cache.write_text(json.dumps(saved))
+            bridge.load_discovered_hosts()
+            self.assertEqual(bridge.compatible_runtimes("0.3.5.8.31"),
+                             ("lmxxf", *bridge.DANIEL_VERSIONS, *bridge.NEURALHUB_RELEASES, "latest"))
+            self.assertEqual(bridge.HOST_SPECS["0.3.5.8.31"]["lmxxf_size"], 5678)
+            self.assertEqual(bridge.hosts_catalog()["default"], "0.3.5.8.100")
+            src = self.root / "source"
+            (src / "linux").mkdir(parents=True)
+            manager = src / "linux/manage.py"
+            manager.write_text(bridge.UPSTREAM_HOST_ENTRY + "\n" +
+                               bridge.UPSTREAM_LMXXF_ENTRY + "\n}\n")
+            setup = src / "linux/setup.py"
+            setup.write_text(bridge.UPSTREAM_DEFAULT_HOST + "\n")
+            self.assertTrue(bridge.apply_current_amdnr_pin(src, "0.3.5.8.31"))
+            self.assertIn('"0.3.5.8.31": runtimes.Download(', manager.read_text())
+            self.assertIn('"'+ "b" * 64 + '", 5678)', manager.read_text())
+            self.assertIn('RELEASE_VERSION = "0.3.5.8.31"', setup.read_text())
+            self.assertFalse(bridge.apply_current_amdnr_pin(src, "0.3.5.8.31"))
 
     def test_version_catalog_supports_reviewed_hosts_with_host_specific_runtimes(self):
         catalog = bridge.hosts_catalog()
@@ -446,7 +502,7 @@ class BridgeTests(unittest.TestCase):
             capture_output=True, text=True, timeout=15)
         self.assertEqual(completed.returncode, 0, completed.stderr)
         payload = json.loads(completed.stdout)
-        self.assertEqual(payload["default"], "0.3.5.8.29")
+        self.assertEqual(payload["default"], "0.3.5.8.30")
         self.assertIn("0.3.5.8.28", [x["version"] for x in payload["hosts"]])
         self.assertFalse((self.root / "cache").exists())
 
@@ -769,17 +825,14 @@ class BridgeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "incomplete or modified"):
             bridge.apply_neuralhub_hip_exports(src)
 
-    def test_newer_neuralhub_is_listed_but_cannot_be_installed(self):
+    def test_newer_neuralhub_is_listed_with_strategy_not_rendering_claim(self):
         catalog = bridge.hosts_catalog()
         versions = {item["version"] for item in catalog["newer_runtime_options"]}
         self.assertEqual(versions, {"0.8.0", "0.9.0"})
         for entry in catalog["newer_runtime_options"]:
-            self.assertFalse(entry["installable"])
-            self.assertTrue(entry["reason"])
-            with self.assertRaisesRegex(ValueError, "cannot be installed"):
-                bridge.validate_pair(bridge.DEFAULT_HOST_VERSION, entry["version"])
-            self.assertNotIn(entry["version"],
-                             bridge.compatible_runtimes(bridge.DEFAULT_HOST_VERSION))
+            self.assertTrue(entry["installable"])
+            self.assertIn("requires a game test", entry["reason"])
+            self.assertIn(entry["version"], bridge.compatible_runtimes(bridge.DEFAULT_HOST_VERSION))
 
     def test_legacy_hosts_do_not_offer_missing_lmxxf_runtime(self):
         for host in ("0.3.4.2", "0.3.5.5R4", "0.3.5.6", "0.3.5.8"):
@@ -800,14 +853,11 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(len(bridge.LMXXF_SHA256), 64)
         self.assertNotEqual(bridge.prepared_path(), bridge.cache_dir() / "package")
 
-    def test_daniel_runtime_choices_are_pinned_to_060_or_older(self):
-        self.assertIn("lmxxf", bridge.RUNTIME_CHOICES)
-        self.assertIn("0.6.0", bridge.RUNTIME_CHOICES)
-        self.assertIn("0.4.0", bridge.RUNTIME_CHOICES)
-        self.assertNotIn("0.8.0", bridge.RUNTIME_CHOICES)
-        self.assertNotIn("0.9.0", bridge.RUNTIME_CHOICES)
-        with self.assertRaisesRegex(ValueError, "Unsupported neural runtime"):
-            bridge.validate_runtime("0.8.0")
+    def test_legacy_daniel_profiles_are_pinned_to_060_or_older(self):
+        self.assertIn("0.6.0", bridge.DANIEL_VERSIONS)
+        self.assertIn("0.4.0", bridge.DANIEL_VERSIONS)
+        self.assertFalse(any(bridge.is_neuralhub(v) for v in bridge.DANIEL_VERSIONS))
+        self.assertEqual(bridge.validate_runtime("0.8.0"), "0.8.0")
 
     def test_daniel_packages_have_separate_verified_receipts(self):
         original = bridge.prepared_path()
@@ -827,8 +877,8 @@ class BridgeTests(unittest.TestCase):
         self.assertTrue(bridge.package_is_ready(daniel, "0.6.0"))
         self.assertFalse(bridge.package_is_ready(daniel, "lmxxf"))
         self.assertFalse(bridge.package_is_ready(daniel, "0.5.1"))
-        with self.assertRaisesRegex(ValueError, "cannot be installed"):
-            bridge.status(runtime="0.8.0")
+        self.assertFalse(bridge.package_is_ready(daniel, "0.8.0"))
+        self.assertFalse(bridge.status(runtime="0.8.0")["prepared"])
 
     def test_bridge_migration_snapshots_root_and_nested_hooks(self):
         exe = self.exe()

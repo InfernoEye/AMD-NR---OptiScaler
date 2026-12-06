@@ -580,8 +580,11 @@ def probe(proton: Path, *, package: Path | None = None,
         if build.returncode:
             raise ValueError("D3D12 Windows PE compilation failed: " +
                              (build.stdout + "\n" + build.stderr)[-5000:])
-        if not exe.is_file() or exe.open("rb").read(2) != b"MZ":
+        if not exe.is_file():
             raise ValueError("Compiler did not produce an x64 PE file.")
+        with exe.open("rb") as executable:
+            if executable.read(2) != b"MZ":
+                raise ValueError("Compiler did not produce an x64 PE file.")
         compat = scratch / "compatdata"
         compat.mkdir(mode=0o700)
         env = os.environ.copy()

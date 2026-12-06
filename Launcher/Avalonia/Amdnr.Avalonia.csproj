@@ -13,4 +13,9 @@
     <!-- Override Avalonia.FreeDesktop transitive dependency with patched 0.21.x release. -->
     <PackageReference Include="Tmds.DBus.Protocol" Version="0.21.3" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Direct build/publish must run outside the source tree as well as in AppImage/Flatpak. -->
+    <None Update="*.py;VERSION;model-tools/**/*;tools/**/*.py;tools/**/*.c"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

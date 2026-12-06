@@ -80,8 +80,19 @@ def _manifest(snapshot: Path, document: dict) -> None:
         pending.unlink(missing_ok=True)
 
 
-def snapshot_existing(executable: Path) -> dict:
-    root, paths = candidates(executable)
+def snapshot_existing(executable: Path, *, paths_override=None) -> dict:
+    root = game_root(executable)
+    if paths_override is None:
+        _, paths = candidates(executable)
+    else:
+        paths = sorted(set(paths_override))
+        for name in paths:
+            p = Path(name)
+            if p.is_absolute() or not p.parts or p.as_posix() != name or ".." in p.parts:
+                raise ValueError("Unsafe migration target: " + name)
+            target = root / p
+            if any(parent.is_symlink() for parent in (target, *target.parents)):
+                raise ValueError("Redirected migration target: " + name)
     if not paths:
         return {"snapshot": None, "files": [], "status": "nothing_to_move"}
     base = root / SNAPSHOTS
@@ -124,6 +135,12 @@ def mark_installed(snapshot: Path) -> None:
         raise ValueError("Unexpected migration state before bridge installation.")
     doc["status"] = "installed"
     _manifest(snapshot, doc)
+    # New successful replacement owns the active migration; older originals
+    # remain recoverable on disk, but must not be automatically restored.
+    root = Path(doc["root"])
+    for previous in _installed_snapshots(root):
+        if previous != snapshot:
+            retain_after_full_uninstall(previous)
 
 
 def retain_after_full_uninstall(snapshot: Path) -> dict:
@@ -144,11 +161,10 @@ def retain_after_full_uninstall(snapshot: Path) -> dict:
             "restored_to_game": False}
 
 
-def latest_installed_snapshot(executable: Path) -> Path | None:
-    root = game_root(executable)
+def _installed_snapshots(root: Path) -> list[Path]:
     base = root / SNAPSHOTS
     if not base.exists():
-        return None
+        return []
     if base.is_symlink() or not base.is_dir():
         raise ValueError("Unsafe migration history directory.")
     installed = []
@@ -159,6 +175,48 @@ def latest_installed_snapshot(executable: Path) -> Path | None:
         document = json.loads(record.read_text(encoding="utf-8"))
         if document.get("status") == "installed":
             installed.append(folder)
+    return installed
+
+
+def retain_all_for_force_remove(executable: Path) -> dict:
+    """Abandon all historical rollback attempts without reinstalling old hooks."""
+    root = game_root(executable)
+    base = root / SNAPSHOTS
+    retained, issues = [], []
+    if not base.exists():
+        return {"retained": retained, "issues": issues}
+    if base.is_symlink() or not base.is_dir():
+        return {"retained": retained, "issues": ["Unsafe migration history: " + str(base)]}
+    for snapshot in base.iterdir():
+        try:
+            if snapshot.is_symlink() or not snapshot.is_dir():
+                raise ValueError("Unsafe snapshot")
+            path = snapshot / MANIFEST
+            if path.is_symlink() or not path.is_file():
+                raise ValueError("Missing or redirected manifest")
+            doc = json.loads(path.read_text(encoding="utf-8"))
+            if doc.get("root") != str(root):
+                raise ValueError("Wrong migration root")
+            if doc.get("status") in ("installed", "moving", "backed_up", "needs_recovery"):
+                doc["previous_status"] = doc["status"]
+                doc["status"] = "retained_after_uninstall"
+                _manifest(snapshot, doc)
+                retained.append(str(snapshot))
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            issues.append(str(snapshot) + ": " + str(error))
+    return {"retained": retained, "issues": issues}
+
+
+def retain_ambiguous_history(executable: Path) -> list[dict]:
+    """Preserve old backup bytes without guessing which originals to restore."""
+    installed = _installed_snapshots(game_root(executable))
+    if len(installed) <= 1:
+        return []
+    return [retain_after_full_uninstall(snapshot) for snapshot in installed]
+
+
+def latest_installed_snapshot(executable: Path) -> Path | None:
+    installed = _installed_snapshots(game_root(executable))
     if len(installed) > 1:
         raise ValueError("Several installed snapshots exist; select recovery manually.")
     return installed[0] if installed else None

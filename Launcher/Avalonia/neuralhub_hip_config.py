@@ -148,10 +148,26 @@ def apply(settings: Path, journal: Path, *, approved: bool = False) -> dict:
         raise ValueError("Expected the vendor's NeuralHub settings.ini, not the game's neuralhub.ini.")
     if settings.parent.is_symlink() or not settings.parent.is_dir():
         raise ValueError("Vendor configuration folder must exist without symlinks.")
-    if journal.exists() or journal.is_symlink():
-        raise ValueError("NeuralHub settings already have a recovery journal.")
     old = _safe_file(settings)
     updated = render_hip_setting(old or b"")
+    if journal.exists() or journal.is_symlink():
+        marker = journal / RECEIPT
+        if journal.is_symlink() or not journal.is_dir() or marker.is_symlink() or not marker.is_file() or marker.stat().st_size > MAX_INI_BYTES:
+            raise ValueError("NeuralHub settings recovery journal is unsafe.")
+        record = json.loads(marker.read_text(encoding="utf-8"))
+        if (record.get("settings") != str(settings) or record.get("managed") is not True
+                or record.get("runtime") != "0.9.0"):
+            raise ValueError("NeuralHub settings recovery journal does not match target.")
+        if record.get("existed") is True:
+            original = _safe_file(journal / ORIGINAL)
+            if original is None or _sha(original) != record.get("old_sha256"):
+                raise ValueError("NeuralHub settings recovery copy is missing or corrupt.")
+        elif record.get("existed") is not False or record.get("old_sha256") is not None:
+            raise ValueError("Invalid NeuralHub settings recovery journal.")
+        if old is not None and old == updated and _sha(old) == record.get("new_sha256"):
+            return {"changed": False, "settings": str(settings), "journal": str(journal),
+                    "recovery_required": True, "already_configured": True}
+        raise ValueError("NeuralHub settings already have a recovery journal; restore or inspect it before changing settings.")
     if old == updated:
         return {"changed": False, "settings": str(settings), "recovery_required": False}
     if journal.parent.is_symlink():
