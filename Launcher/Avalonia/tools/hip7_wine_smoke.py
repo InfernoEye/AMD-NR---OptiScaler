@@ -304,8 +304,11 @@ def smoke(package: Path, *, wine: str = "wine", compiler: str = "winegcc",
         if build.returncode:
             raise ValueError("PE smoke program compilation failed: " +
                              (build.stdout + "\n" + build.stderr)[-3500:])
-        if not target.is_file() or target.open("rb").read(2) != b"MZ":
+        if not target.is_file():
             raise ValueError("Wine compiler did not generate an x64 PE executable.")
+        with target.open("rb") as executable:
+            if executable.read(2) != b"MZ":
+                raise ValueError("Wine compiler did not generate an x64 PE executable.")
         # Windows searches beside the executable first. WINEPATH is not a
         # reliable replacement for installing a non-system application DLL.
         # Copy only to this disposable directory; never touch a game/prefix.

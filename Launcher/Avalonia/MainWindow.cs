@@ -748,6 +748,7 @@ public sealed class MainWindow : Window
                 15, AccentBrush, FontWeight.SemiBold));
             var healthTools = new WrapPanel { ItemSpacing = 10, LineSpacing = 8 };
             var verifyAll = Button("VERIFY ALL INSTALLED FILES", true);
+            verifyAll.IsEnabled = installed.Any(item => item.Status == "recorded");
             var healthResults = new StackPanel { Spacing = 8 };
             verifyAll.Click += async (_, _) =>
             {
@@ -5501,6 +5502,9 @@ public sealed class MainWindow : Window
             _content.Children.Add(Text(
                 "Select a game in Library first. A remembered Windows executable enables full diagnostics.",
                 14, MutedBrush));
+            var openLibrary = Button("OPEN LIBRARY", true);
+            openLibrary.Click += (_, _) => ShowLibrary();
+            _content.Children.Add(openLibrary);
             return;
         }
         var gameFolder = folder;

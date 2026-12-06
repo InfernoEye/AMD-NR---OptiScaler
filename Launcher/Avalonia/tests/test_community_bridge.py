@@ -165,6 +165,7 @@ class BridgeTests(unittest.TestCase):
         name = "libelf1_fake_amd64.deb"
         expected = hashlib.sha256(blob).hexdigest()
         requested = []
+        not_found = []
 
         class Response(io.BytesIO):
             def geturl(self):
@@ -173,7 +174,10 @@ class BridgeTests(unittest.TestCase):
         def opener(url, timeout):
             requested.append(url)
             if "mirrors.edge.kernel.org" not in url:
-                raise __import__("urllib").error.HTTPError(url, 404, "Not Found", None, None)
+                error = __import__("urllib").error.HTTPError(
+                    url, 404, "Not Found", None, None)
+                not_found.append(error)
+                raise error
             return Response(blob)
 
         with patch.object(deps, "UBUNTU_PACKAGES", ((name, expected, "e/elfutils"),)):
@@ -181,6 +185,8 @@ class BridgeTests(unittest.TestCase):
                 self.root / "mirror-verified", self.root / "missing", opener=opener)
         self.assertIn("SHA-256 verified", result[0])
         self.assertTrue(any("mirrors.edge.kernel.org" in url for url in requested))
+        self.assertEqual(len(not_found), 3)
+        self.assertTrue(all(error.fp.closed for error in not_found))
         self.assertEqual((self.root / "mirror-verified" / name).read_bytes(), blob)
 
     def test_ubuntu_pin_mirror_recovery_checks_hash(self):
