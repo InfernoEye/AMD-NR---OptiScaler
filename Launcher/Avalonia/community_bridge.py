@@ -495,7 +495,7 @@ def status(exe: Path | None = None, runtime: str = "lmxxf",
            host: str = DEFAULT_HOST_VERSION, *, experimental_hip7: bool = False,
            proton: Path | None = None, appid: str | None = None,
            model: Path | None = None) -> dict:
-    from neuralhub_game import inventory, prepared
+    from neuralhub_game import game_upscaler_warnings, inventory, prepared, runtime_warnings
     from neuralhub_transition import pending_switch
 
     host, runtime = validate_pair(host, runtime)
@@ -525,6 +525,7 @@ def status(exe: Path | None = None, runtime: str = "lmxxf",
         "prepared_package": str(package) if package else None,
         "runtime_strategy": daniel_strategy.installation_strategy(runtime).kind,
         "rendering_verified": False,
+        "configuration_warnings": runtime_warnings(runtime) if modern else [],
         "selected_runtime": runtime,
         "runtime_choices": compatible_runtimes(host),
         "host_version": host,
@@ -542,6 +543,7 @@ def status(exe: Path | None = None, runtime: str = "lmxxf",
                 import neuralhub_steam
                 from neuralhub_provision import status as provision_status
                 ctx = neuralhub_steam.resolve(exe, proton=proton, appid=appid)
+                report["configuration_warnings"].extend(game_upscaler_warnings(ctx.prefix, ctx.appid))
                 report["vendor_provision"] = provision_status(cache_dir(), ctx, host, runtime, model=model)
             except (OSError, ValueError, RuntimeError) as error:
                 report["vendor_provision"] = {"phase": "unavailable", "error": str(error)}

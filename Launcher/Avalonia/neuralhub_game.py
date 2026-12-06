@@ -18,6 +18,10 @@ import neuralhub_steam
 
 MARKER = ".amdnr-neuralhub-lifecycle"
 PROXY = "version.dll"
+SUBNAUTICA2_APPID = "1962700"
+SUBNAUTICA2_SETTINGS = (
+    "drive_c/users/steamuser/AppData/Local/Subnautica2/Saved/Config/Windows/GameUserSettings.ini"
+)
 
 
 def progress(message: str) -> None:
@@ -113,6 +117,41 @@ def configuration_warnings(root: Path) -> list:
             if cfg.get(section, key, fallback="").strip().casefold() != value]
 
 
+def runtime_warnings(runtime: str) -> list:
+    if runtime == "0.9.0":
+        return ["Daniel 0.9.0 latches Neural Rendering at startup; after turning it off in-game, "
+                "restart the game to stop inference."]
+    return []
+
+
+def game_upscaler_warnings(prefix: Path | None, appid: str | None) -> list:
+    """Report the Subnautica 2 TSR setting that prevents NeuralHub 0.9 frame input."""
+    if prefix is None or str(appid) != SUBNAUTICA2_APPID:
+        return []
+    path = prefix / SUBNAUTICA2_SETTINGS
+    for part in (path, *path.parents):
+        if part.is_symlink():
+            return ["Cannot safely inspect Subnautica 2 graphics settings: symlink at " + str(part)]
+        if part == prefix:
+            break
+    if not path.exists():
+        return []
+    try:
+        with check.checked(prefix, SUBNAUTICA2_SETTINGS, maximum=1024**2).open(
+                encoding="utf-8-sig") as stream:
+            cfg = configparser.ConfigParser(interpolation=None, strict=False)
+            cfg.read_file(stream)
+    except (OSError, ValueError, configparser.Error, UnicodeError) as error:
+        return ["Cannot inspect Subnautica 2 graphics settings: " + str(error)]
+    method = next((value.strip() for section in cfg.sections()
+                   for key, value in cfg.items(section) if key.casefold() == "upscalingmethod"), "")
+    if method.casefold() == "u_tsr":
+        return ["Subnautica 2 is configured for TSR (U_TSR), which does not provide frames to NeuralHub 0.9. "
+                "Choose DLSS in the game's graphics settings and restart the game; the launcher will not "
+                "change game settings."]
+    return []
+
+
 def inventory(exe: Path) -> dict | None:
     record = state(exe)
     if not record or record.get("phase") == "restored":
@@ -130,6 +169,8 @@ def inventory(exe: Path) -> dict | None:
                 raise ValueError("NeuralHub wrapper is bound to another executable.")
             modified_configs = verify_live_payload(exe.resolve().parent, record, allow_config_edits=True)
             config_warnings = configuration_warnings(exe.resolve().parent)
+            config_warnings.extend(runtime_warnings(meta.get("runtime", "")))
+            config_warnings.extend(game_upscaler_warnings(Path(record["prefix"]), meta.get("appid")))
         except (OSError, ValueError, RuntimeError) as error:
             problems.append(str(error))
     else:

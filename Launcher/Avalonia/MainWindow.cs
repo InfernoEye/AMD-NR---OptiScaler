@@ -2891,7 +2891,7 @@ public sealed class MainWindow : Window
                     neuralProblems.ValueKind == JsonValueKind.Array)
                     foreach (var problem in neuralProblems.EnumerateArray())
                         neuralInstalledStatus.Text += Environment.NewLine + problem.GetString();
-                if (neuralManaged && root.TryGetProperty("configuration_warnings", out var configWarnings) &&
+                if (root.TryGetProperty("configuration_warnings", out var configWarnings) &&
                     configWarnings.ValueKind == JsonValueKind.Array)
                     foreach (var warning in configWarnings.EnumerateArray())
                         neuralInstalledStatus.Text += Environment.NewLine + warning.GetString();

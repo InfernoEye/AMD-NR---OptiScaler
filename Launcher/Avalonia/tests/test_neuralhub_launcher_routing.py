@@ -226,6 +226,37 @@ class RoutingTests(unittest.TestCase):
         self.assertIn("NeuralHubEnabled=false", warnings[0])
         self.assertIn("NeuralHubEnabled=false", cfg.read_text())
 
+    def test_subnautica_upscaler_mismatch_is_reported_without_editing_settings(self):
+        prefix = self.root / "prefix"
+        settings = prefix / modern.SUBNAUTICA2_SETTINGS
+        settings.parent.mkdir(parents=True)
+        settings.write_text("[/Script/Subnautica2.Settings]\nUpscalingMethod=U_TSR\n")
+        warnings = modern.game_upscaler_warnings(prefix, modern.SUBNAUTICA2_APPID)
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("DLSS", warnings[0])
+        self.assertIn("U_TSR", settings.read_text())
+        settings.write_text("[/Script/Subnautica2.Settings]\nUpscalingMethod=U_DLSS\n")
+        self.assertEqual(modern.game_upscaler_warnings(prefix, modern.SUBNAUTICA2_APPID), [])
+
+    def test_daniel_090_live_disable_notice_requires_restart(self):
+        warnings = modern.runtime_warnings("0.9.0")
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("restart", warnings[0].casefold())
+        self.assertEqual(modern.runtime_warnings("0.8.0"), [])
+
+    def test_bridge_status_surfaces_tsr_warning_before_install(self):
+        prefix = self.root / "prefix"
+        settings = prefix / modern.SUBNAUTICA2_SETTINGS
+        settings.parent.mkdir(parents=True)
+        settings.write_text("[/Script/Subnautica2.Settings]\nUpscalingMethod=U_TSR\n")
+        ctx = SimpleNamespace(prefix=prefix, appid=modern.SUBNAUTICA2_APPID)
+        with patch.object(steam, "resolve", return_value=ctx), \
+                patch.object(modern, "prepared", return_value=True), \
+                patch("neuralhub_provision.status", return_value={}), \
+                patch.object(bridge, "game_conflicts", return_value=[]):
+            report = bridge.status(self.exe, runtime="0.9.0", host=self.host, appid=ctx.appid)
+        self.assertTrue(any("U_TSR" in warning for warning in report["configuration_warnings"]))
+
     def test_legacy_recovery_uses_backup_and_replace(self):
         choice = {"host": self.host, "runtime": "lmxxf", "proxy": "winmm.dll"}
         with patch.object(bridge, "_install_legacy", return_value={"installed": True}) as install:
