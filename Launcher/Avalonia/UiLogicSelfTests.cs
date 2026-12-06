@@ -20,6 +20,7 @@ internal static class UiLogicSelfTests
             CheckLanguageFallback();
             CheckRuntimeCatalog();
             CheckManagedRuntimeState();
+            CheckPreservedAddonOverlayFeedback();
             CheckBackendProgress();
             Console.WriteLine("UI logic self-tests passed.");
             return 0;
@@ -107,6 +108,19 @@ internal static class UiLogicSelfTests
         Assert(BridgeRuntimeCatalog.IsPrepared(state, "new-host", "2.12.3") &&
             !BridgeRuntimeCatalog.IsPrepared(state, "existing", "2.10.0"), "Prepared report was accepted for the wrong pair");
         Assert(BridgeRuntimeCatalog.RequiresRecovery(state), "Recovery state was lost");
+    }
+
+    private static void CheckPreservedAddonOverlayFeedback()
+    {
+        using var report = System.Text.Json.JsonDocument.Parse("""
+            {"preserved_addon_overlays":["LICENSE","tools/wronggpu.dll",null,4,"license"]}
+            """);
+        var files = BridgeRuntimeCatalog.ReadStringArray(report.RootElement, "preserved_addon_overlays");
+        Assert(files.SequenceEqual(new[] { "LICENSE", "tools/wronggpu.dll" }),
+            "Verified add-on overlay results were not decoded for operation feedback");
+        using var olderReport = System.Text.Json.JsonDocument.Parse("""{"installed":true}""");
+        Assert(BridgeRuntimeCatalog.ReadStringArray(olderReport.RootElement, "preserved_addon_overlays").Length == 0,
+            "Older backend results without overlay details were not accepted");
     }
 
     private sealed class InlineProgress(Action<string> update) : IProgress<string>

@@ -41,6 +41,13 @@ internal sealed record BridgeRuntimeCatalog(string DefaultHost, BridgeHostChoice
     internal static string? ReadString(JsonElement root, string key) =>
         root.TryGetProperty(key, out var item) && item.ValueKind == JsonValueKind.String ? item.GetString() : null;
 
+    internal static string[] ReadStringArray(JsonElement root, string key) =>
+        root.TryGetProperty(key, out var item) && item.ValueKind == JsonValueKind.Array
+            ? item.EnumerateArray().Where(value => value.ValueKind == JsonValueKind.String)
+                .Select(value => value.GetString()!).Where(value => !string.IsNullOrWhiteSpace(value))
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
+            : Array.Empty<string>();
+
     internal static bool ReadFlag(JsonElement root, string key) =>
         root.TryGetProperty(key, out var item) && item.ValueKind == JsonValueKind.True;
 

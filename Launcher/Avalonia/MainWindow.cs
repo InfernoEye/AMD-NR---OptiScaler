@@ -3116,12 +3116,22 @@ public sealed class MainWindow : Window
                 if (!restoring && !provisioning && !testing && (!neuralManaged || !bridgeInstalled || neuralNeedsAttention ||
                     actualInstalledRuntime != version || actualInstalledHost != host))
                     throw new InvalidOperationException("The selected installation is not confirmed or needs attention. See managed status above.");
+                var preservedAddonOverlays = Array.Empty<string>();
+                if (!restoring && !provisioning && !testing && !string.IsNullOrWhiteSpace(result.Output))
+                {
+                    using var receipt = JsonDocument.Parse(result.Output);
+                    preservedAddonOverlays = BridgeRuntimeCatalog.ReadStringArray(
+                        receipt.RootElement, "preserved_addon_overlays");
+                }
                 neuralFeedback.Text = recovering ? "Interrupted operation recovered. Review the current managed status above."
                     : removing ? "Managed NeuralHub removed. Shared add-ons were not removed. Review any copied launcher command in Steam manually."
                     : preparing ? "Official manager and compatibility dependencies ready. Launch NeuralHub next."
                     : launchingManager ? "Manager closed. Staging is not the live game. Step 3 must verify the model and deploy the runtime before playing."
                     : testing ? "HIP GPU module execution and readback passed in Proton. This does not verify NeuralHub frames."
                     : "Managed NeuralHub payload and prefix verified. Review Steam launch options below; rendering is not verified.";
+                if (preservedAddonOverlays.Length > 0)
+                    neuralFeedback.Text += Environment.NewLine + "Verified optional add-on file(s) preserved: " +
+                        string.Join(", ", preservedAddonOverlays) + ".";
                 if (operationLog.Length > 0) neuralFeedback.Text += Environment.NewLine + operationLog;
                 _status.Text = neuralFeedback.Text;
                 await LoadOptionalAddons();
