@@ -268,35 +268,54 @@ def _copy_payload(source: Path, target: Path, hashes: dict) -> None:
             shutil.copy2(src, dst)
 
 
-def remove_overlapping_addons(exe: Path, names) -> list:
-    """Replace overlapping managed add-ons using their own backup-aware removal."""
-    from amdnr_launcher import _component_records, remove_component
-    targets = {name.casefold() for name in names}
-    removed = []
-    for asset, item in list(_component_records(exe).items()):
+def require_no_overlapping_addons(exe: Path, hashes: dict) -> set[str]:
+    """Keep verified component overlays; reject overlaps without a matching base file."""
+    if not isinstance(hashes, dict):
+        raise ValueError("Invalid target payload manifest for add-on overlap checks.")
+    from amdnr_launcher import _component_records, installed_components
+    targets = {name.casefold(): (name, digest) for name, digest in hashes.items()
+               if isinstance(name, str)}
+    if len(targets) != len(hashes):
+        raise ValueError("Invalid target payload manifest for add-on overlap checks.")
+    records = _component_records(exe)
+    if not records:
+        return set()
+    states = {item["asset"]: item for item in installed_components(exe)}
+    preserved = {}
+    conflicts = set()
+    for asset, item in records.items():
         if not isinstance(item, dict):
             raise ValueError("Invalid managed add-on record: " + asset)
-        owned = {str(name).casefold() for name in (*item.get("files", {}), *item.get("replaced", {}))}
-        if owned & targets:
-            progress("Replacing overlapping managed add-on: " + asset)
-            removed.append(remove_component(exe, asset, backup_modified=True, force=True))
-    return removed
-
-
-def require_no_overlapping_addons(exe: Path, names) -> None:
-    """Do not silently remove components outside the runtime rollback journal."""
-    from amdnr_launcher import _component_records
-    targets = {name.casefold() for name in names}
-    conflicts = []
-    for asset, item in _component_records(exe).items():
-        if not isinstance(item, dict):
-            raise ValueError("Invalid managed add-on record: " + asset)
-        owned = {str(name).casefold() for name in (*item.get("files", {}), *item.get("replaced", {}))}
-        if owned & targets:
-            conflicts.append(asset)
+        state = states.get(asset)
+        if not isinstance(state, dict) or not isinstance(state.get("modified"), list):
+            raise ValueError("Invalid managed add-on state: " + asset)
+        files = item.get("files", {})
+        replaced = item.get("replaced", {})
+        if not isinstance(files, dict) or not isinstance(replaced, dict):
+            raise ValueError("Invalid managed add-on ownership: " + asset)
+        for name in files:
+            if not isinstance(name, str):
+                raise ValueError("Invalid managed add-on path: " + asset)
+            if name.casefold() in targets:
+                conflicts.add(asset)
+        for name, info in replaced.items():
+            if not isinstance(name, str) or not isinstance(info, dict):
+                raise ValueError("Invalid managed add-on replacement: " + asset)
+            key = name.casefold()
+            target = targets.get(key)
+            if target is None:
+                continue
+            if state["modified"] or info.get("original_sha256") != target[1]:
+                conflicts.add(asset)
+                continue
+            if key in preserved:
+                conflicts.update((asset, preserved[key][1]))
+            else:
+                preserved[key] = (target[0], asset)
     if conflicts:
         raise ValueError("Remove conflicting optional add-ons using Apply Changes before switching runtime: "
                          + ", ".join(sorted(conflicts)))
+    return set(preserved)
 
 
 def backup_install_conflicts(exe: Path, hashes: dict) -> dict:
@@ -349,6 +368,9 @@ def install(ctx, host: str, runtime: str, assets: dict) -> dict:
     src, hashes = verify_payload(Path(assets["payload"]))
     if hashes != assets["hashes"]:
         raise ValueError("NeuralHub payload changed after preparation.")
+    preserved_overlays = require_no_overlapping_addons(ctx.executable, hashes)
+    deployment_hashes = {name: digest for name, digest in hashes.items()
+                         if name.casefold() not in preserved_overlays}
     sources = cabinet.sources_for(bundle)
     # AMDNR R30 discovers HIP through the Windows driver location. Deploy
     # the same locally built PE in System32 under the prefix transaction.
@@ -358,27 +380,30 @@ def install(ctx, host: str, runtime: str, assets: dict) -> dict:
             "steam_client": str(ctx.client), "workspace": assets["workspace"]}
     with tempfile.TemporaryDirectory(prefix="amdnr-neuralhub-payload-") as temp:
         payload = Path(temp)
-        _copy_payload(src, payload, hashes)
+        _copy_payload(src, payload, deployment_hashes)
         wrapper_files = stage(payload, executable=ctx.executable, proton=ctx.proton,
                               prefix=ctx.prefix, bundle=bundle, proxy=PROXY, host_manifest=hashes)
         if hashes.keys() & wrapper_files.keys():
             raise ValueError("NeuralHub host payload overlaps the compatibility wrapper.")
-        hashes.update(wrapper_files)
+        deployment_hashes.update(wrapper_files)
         ctx.guard()
-        require_no_overlapping_addons(ctx.executable, hashes)
+        if require_no_overlapping_addons(ctx.executable, hashes) != preserved_overlays:
+            raise ValueError("Managed add-on ownership changed during NeuralHub preparation.")
         replaced_addons = []
         from bridge_migration import mark_installed, restore_snapshot
-        backup = backup_install_conflicts(ctx.executable, hashes)
+        backup = backup_install_conflicts(ctx.executable, deployment_hashes)
         snapshot = backup.get("snapshot")
         if snapshot:
             meta["migration_snapshot"] = snapshot
         progress("Installing verified NeuralHub runtime, HIP7 pair and scoped Cabinet compatibility…")
         try:
-            with _transaction(ctx, payload=payload, hashes=hashes, sources=sources, metadata=meta) as tx:
+            with _transaction(ctx, payload=payload, hashes=deployment_hashes, sources=sources, metadata=meta) as tx:
                 try:
                     installed = tx.install(replace_orphan=True)
                     verify_installed(ctx.executable.parent)
                     verify_live_payload(ctx.executable.parent, installed)
+                    if require_no_overlapping_addons(ctx.executable, hashes) != preserved_overlays:
+                        raise ValueError("Managed add-on overlay changed during NeuralHub integration.")
                     if snapshot:
                         mark_installed(Path(snapshot))
                 except Exception as error:
@@ -399,6 +424,8 @@ def install(ctx, host: str, runtime: str, assets: dict) -> dict:
     return {"installed": True, "selected_runtime": runtime, "host_version": host,
             "installed_proxy": PROXY, "exe": str(ctx.executable), "steam_modified": False,
             "replaced_addons": replaced_addons, "migration_snapshot": snapshot,
+            "preserved_addon_overlays": sorted(name for name in hashes
+                                               if name.casefold() in preserved_overlays),
             "launch_option_preview": f'"{wrapper}" %command%', "rendering_verified": False,
             "warning": "Compatibility files installed. Launch via Steam to verify model initialization and rendering."}
 

@@ -96,40 +96,80 @@ class RoutingTests(unittest.TestCase):
         files = payload / "files"
         files.mkdir(parents=True)
         content = b"verified-game-content"
+        license_content = b"verified-host-license"
         (files / "version.dll").write_bytes(content)
-        hashes = {"version.dll": hashlib.sha256(content).hexdigest()}
+        (files / "LICENSE").write_bytes(license_content)
+        hashes = {"version.dll": hashlib.sha256(content).hexdigest(),
+                  "LICENSE": hashlib.sha256(license_content).hexdigest()}
+        addon = {"WrongGPU.zip": {"files": {"wronggpu.dll": "b" * 64},
+                                  "replaced": {"LICENSE": {
+                                      "sha256": "c" * 64,
+                                      "original_sha256": hashes["LICENSE"]}}}}
         self.ctx.prefix = self.cache / "prefix"
         assets = {"payload": str(payload), "linux_bundle": str(self.cache / "linux"),
                   "hashes": hashes, "workspace": str(self.cache)}
 
         def check_assembled(root, **kwargs):
             self.assertEqual((root / "version.dll").read_bytes(), content)
+            self.assertFalse((root / "LICENSE").exists())
+            self.assertEqual(kwargs["host_manifest"], hashes)
             self.assertFalse((root / "files").exists())
             raise ValueError("stop before live transaction")
 
         with patch.object(composite, "verify", return_value=(files, hashes)) as verify, \
                 patch.object(cabinet, "sources_for", return_value={}), \
+                patch.object(cli, "_component_records", return_value=addon), \
+                patch.object(cli, "installed_components", return_value=[
+                    {"asset": "WrongGPU.zip", "modified": []}]), \
                 patch.object(wrapper, "stage", side_effect=check_assembled):
             with self.assertRaisesRegex(ValueError, "stop before live"):
                 modern.install(self.ctx, self.host, "0.9.0", assets)
         verify.assert_called_once_with(payload)
 
-    def test_overlapping_addons_are_replaced_without_additional_approval(self):
-        records = {"overlap.zip": {"files": {"LICENSE": "old"}, "replaced": {}},
-                   "unrelated.zip": {"files": {"other.dll": "old"}, "replaced": {}}}
-        with patch.object(cli, "_component_records", return_value=records), \
-                patch.object(cli, "remove_component", return_value={"removed": True}) as remove:
-            self.assertEqual(modern.remove_overlapping_addons(self.exe, ["license"]), [{"removed": True}])
-        remove.assert_called_once_with(self.exe, "overlap.zip", backup_modified=True, force=True)
 
     def test_conflicting_addon_preflight_never_removes_files(self):
         records = {"overlap.zip": {"files": {"LICENSE": "old"}, "replaced": {}}}
         with patch.object(cli, "_component_records", return_value=records), \
+                patch.object(cli, "installed_components", return_value=[
+                    {"asset": "overlap.zip", "modified": []}]), \
                 patch.object(cli, "remove_component") as remove:
             with self.assertRaisesRegex(ValueError, "overlap.zip"):
-                modern.require_no_overlapping_addons(self.exe, ["license"])
-            modern.require_no_overlapping_addons(self.exe, ["unrelated"])
+                modern.require_no_overlapping_addons(self.exe, {"LICENSE": "a" * 64})
+            self.assertEqual(modern.require_no_overlapping_addons(
+                self.exe, {"unrelated": "b" * 64}), set())
             remove.assert_not_called()
+
+    def test_verified_addon_overlay_survives_matching_payload_base_file(self):
+        record = {"files": {"wronggpu.dll": "b" * 64},
+                  "replaced": {"LICENSE": {
+                      "sha256": "c" * 64, "original_sha256": "a" * 64}}}
+        with patch.object(cli, "_component_records", return_value={"WrongGPU.zip": record}), \
+                patch.object(cli, "installed_components", return_value=[
+                    {"asset": "WrongGPU.zip", "modified": []}]):
+            self.assertEqual(modern.require_no_overlapping_addons(
+                self.exe, {"LICENSE": "a" * 64}), {"license"})
+            with self.assertRaisesRegex(ValueError, "WrongGPU.zip"):
+                modern.require_no_overlapping_addons(self.exe, {"LICENSE": "d" * 64})
+
+    def test_component_overlay_is_only_preserved_when_unmodified_and_unique(self):
+        record = {"files": {"wronggpu.dll": "b" * 64},
+                  "replaced": {"LICENSE": {
+                      "sha256": "c" * 64, "original_sha256": "a" * 64}}}
+        with patch.object(cli, "_component_records", return_value={"WrongGPU.zip": record}), \
+                patch.object(cli, "installed_components", return_value=[
+                    {"asset": "WrongGPU.zip", "modified": ["wronggpu.dll"]}]):
+            with self.assertRaisesRegex(ValueError, "WrongGPU.zip"):
+                modern.require_no_overlapping_addons(self.exe, {"LICENSE": "a" * 64})
+        duplicate = {"Another.zip": {"files": {}, "replaced": {"LICENSE": {
+            "sha256": "e" * 64, "original_sha256": "a" * 64}}}}
+        with patch.object(cli, "_component_records", return_value={
+            "WrongGPU.zip": record, **duplicate}), \
+                patch.object(cli, "installed_components", return_value=[
+                    {"asset": "WrongGPU.zip", "modified": []},
+                    {"asset": "Another.zip", "modified": []}]):
+            with self.assertRaisesRegex(ValueError, "Another.zip"):
+                modern.require_no_overlapping_addons(self.exe, {"LICENSE": "a" * 64})
+
 
     def test_live_payload_integrity_checks_private_host_and_allows_config_edits(self):
         import hashlib
@@ -176,10 +216,17 @@ class RoutingTests(unittest.TestCase):
               patch.object(cli, "download_release", return_value=archive),
               patch.object(cli, "_release_cache_dir", return_value=self.cache)):
             cli.install_component(self.exe, tag, asset, replace_conflicts=True)
+            self.assertEqual(modern.require_no_overlapping_addons(
+                self.exe, record["hashes"]), {"license"})
+            self.assertEqual(license_file.read_bytes(), b"WrongGPU add-on license")
+            self.assertEqual(cli.installed_components(self.exe)[0]["modified"], [])
+
             self.assertEqual(modern.verify_live_payload(self.root, record), [])
             self.assertEqual(cli.installed_components(self.exe)[0]["modified"], [])
 
             license_file.write_bytes(b"untracked edit")
+            with self.assertRaisesRegex(ValueError, asset):
+                modern.require_no_overlapping_addons(self.exe, record["hashes"])
             with self.assertRaisesRegex(ValueError, "LICENSE"):
                 modern.verify_live_payload(self.root, record)
             license_file.write_bytes(b"WrongGPU add-on license")
